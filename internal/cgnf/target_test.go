@@ -1,6 +1,7 @@
 package cgnf
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 	"testing"
@@ -447,6 +448,31 @@ func TestEmitHealthOmicsTemplate(t *testing.T) {
 	if strings.Index(pkg, "includeConfig 'conf/base.config'") > strings.Index(pkg, "params.mro2nf_image = '$1'") ||
 		strings.Index(pkg, "params.mro2nf_image = '$1'") > strings.Index(pkg, "includeConfig 'conf/healthomics.config'") {
 		t.Error("package.sh pins the image before the base config or after the profile that reads it")
+	}
+}
+
+// TestHealthOmicsDescriptions: a parameter's description ends with the
+// .mro's help text, on one line, and no description is longer than the 256
+// characters HealthOmics takes.
+func TestHealthOmicsDescriptions(t *testing.T) {
+	describe := func(help string) string {
+		src := strings.Replace(typedEntrySrc, "how many reads to keep", help, 1)
+
+		var tmpl map[string]templateParam
+		if err := json.Unmarshal([]byte(emitSource(t, src)["parameter-template.json"]), &tmpl); err != nil {
+			t.Fatal(err)
+		}
+
+		return tmpl["n"].Description
+	}
+
+	if got := describe("how many\treads to keep"); !strings.HasSuffix(got, "; how many reads to keep") {
+		t.Errorf("description %q does not end with the help text", got)
+	}
+
+	got := []rune(describe(strings.Repeat("é", 300)))
+	if len(got) != 256 || string(got[254:]) != "é…" {
+		t.Errorf("a long help text gives a description of %d characters: %s", len(got), string(got))
 	}
 }
 

@@ -47,6 +47,9 @@ type launchParam struct {
 	// gives no default: a launch form writing the default into a params file
 	// would override the profile's value.
 	hidden bool
+	// configured marks a param a -c config sets, for which the schema gives no
+	// default either: a params file holding it would override the config's.
+	configured bool
 	// omics is the param's description in the HealthOmics template, empty
 	// where a HealthOmics run cannot set it.
 	omics string
@@ -109,7 +112,7 @@ func runParams() []paramBlock {
 			comment: `// Martian 'special' scheduler-resource map (the MRO_JOBRESOURCES analog):
 // a stage's special key to the clusterOptions of a grid executor.`,
 			params: []launchParam{{
-				id: "job_resources", value: map[string]string{}, nfType: nfMap,
+				id: "job_resources", value: map[string]string{}, nfType: nfMap, configured: true,
 				schema: &types.Schema{Type: types.JSONObject, AdditionalProperties: &types.Schema{Type: types.JSONString}},
 				desc:   "a stage's special value to the clusterOptions of its tasks on a grid executor, as mrp's MRO_JOBRESOURCES",
 			}},
@@ -269,6 +272,10 @@ func (p *project) entryInput(m *syntax.StructMember, tbl *types.Table) (launchPa
 		if def, err = splitValue(def); err != nil {
 			return launchParam{}, err
 		}
+	}
+
+	if m.Help != "" {
+		lp.omics += "; " + m.Help
 	}
 
 	lp.def = def

@@ -160,8 +160,13 @@ build [its image](#your-pipelines-image).
 | `work/` | one directory per task, with the job's metadata and logs |
 | `.nextflow/`, `.nextflow.log`, `trace-<timestamp>.txt` | Nextflow's state, log and task trace |
 
-A failed run publishes nothing. `-output-dir <dir>`, or `outputDir = '<dir>'`
-in a `-c` config, publishes elsewhere, an `s3://` prefix included.
+A failed run publishes nothing, and no run clears `results/`: after a failed
+run it still holds the last successful run's outputs, and after a successful
+one also any file only an earlier run published. Trust it only when
+`nextflow run` exits 0, or give each run its own `-output-dir <dir>`.
+
+`-output-dir <dir>`, or `outputDir = '<dir>'` in a `-c` config, publishes
+elsewhere, an `s3://` prefix included.
 
 ### Resume
 
@@ -268,6 +273,9 @@ Each container runs as the invoking user with `HOME=/tmp`
 `process.containerOptions` replaces it. On rootless Docker set
 `process.containerOptions = ''`: the container's root already is you.
 
+Docker kills a container that exceeds its task's memory; `mrp` without
+`--monitor` lets a job overrun its request.
+
 ### AWS Batch
 
 Push the pipeline's image to ECR, built for the compute environment's
@@ -316,10 +324,10 @@ path, as under `mrp`, so a stage may record it for a later stage to open.
 Push the pipeline's image to a private ECR repository HealthOmics may pull from
 (the example stack's allows it).
 
-HealthOmics takes no `-c` and applies `standard`, the local profile, to a run
-that names none. So `package.sh` builds a workflow whose own config is
-`conf/base.config`, the `healthomics` profile's settings and the image pinned
-by digest, with no profiles and no executor:
+HealthOmics applies `standard`, the local profile, to a run that names none. So
+`package.sh` builds a workflow whose own config is `conf/base.config`, the
+`healthomics` profile's settings and the image pinned by digest, with no
+profiles and no executor:
 
 ```bash
 docker push <account>.dkr.ecr.<region>.amazonaws.com/<repo>:<tag>
@@ -337,8 +345,13 @@ aws omics start-run --workflow-id "$WF" --role-arn <role ARN> \
 ```
 
 - `parameter-template.json` declares the pipeline inputs and
-  `mro2nf_overrides`, all optional; a run can set nothing else, so it cannot
-  change the image.
+  `mro2nf_overrides`, all optional; a run's parameters can set nothing
+  else, so none changes the image.
+- HealthOmics' form of `-c` is a config in S3, which `start-run` takes as
+  `--engine-settings '{"engineConfig": "s3://<bucket>/site.config"}'`. It
+  overrides the workflow's own settings
+  ([AWS docs](https://docs.aws.amazon.com/omics/latest/dev/workflow-definition-nextflow.html)),
+  so it can change the image. No mro2nf workflow has run with one.
 - Settings added to `nextflow.config` stay out of the package; put them in
   `conf/base.config` or `conf/healthomics.config`.
 - A directory input is an `s3://` prefix ending in `/`.
@@ -504,7 +517,12 @@ or N GPUs (`accelerator`). For a split's chunks and join that is the
 
 - **AWS Batch** adds a GPU requirement to the job. One queue can serve both
   kinds: a CPU compute environment first, a GPU one second.
-- **HealthOmics** requests a GPU instance; the account needs the GPU quota.
+- **HealthOmics** is not tested with a GPU. The request names a count and no
+  accelerator type, where AWS's examples
+  [name one](https://docs.aws.amazon.com/omics/latest/dev/task-accelerators.html).
+  To name it, add to `conf/healthomics.config` before `package.sh`:
+  `process { withName: '<process>' { accelerator = [request: 1, type: 'nvidia-l4'] } }`.
+  The account needs the GPU quota.
 - **Local** ignores it. On a **grid**, map it:
   `params.job_resources = [gpu: '--gres=gpu:1']`.
 

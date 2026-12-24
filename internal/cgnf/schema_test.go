@@ -147,6 +147,10 @@ func TestEmitParamsSchema(t *testing.T) {
 		"cfg": in("cfg", map[string]any{"type": "object", "properties": map[string]any{"ref": file, "n": integer}, "default": map[string]any{"ref": "/data/ref.txt", "n": 3.0}}),
 	}
 
+	if special, _ := doc.Properties["job_resources"].(map[string]any); special == nil || special["default"] != nil {
+		t.Errorf("job_resources is %v, want it with no default, which would override a -c config's", special)
+	}
+
 	got := maps.Clone(doc.Properties)
 	delete(got, "job_resources")
 
