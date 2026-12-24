@@ -90,7 +90,7 @@ func (s Staged) Leaves() (Refs, error) {
 // file is written, and uploaded from an object-store work dir, once. A
 // post's fork and partner elements name the files of its outs this way.
 func (s Staged) Own(dir string) (Staged, error) {
-	ordinals, err := filepath.Glob(filepath.Join(dir, "*", bundleFiles, "*"))
+	ordinals, err := ordinalsBelow(dir)
 	if err != nil {
 		return Staged{}, fmt.Errorf("own leaves %s: %w", dir, err)
 	}
@@ -132,14 +132,60 @@ func (s Staged) ordinals() ([]string, error) {
 	var out []string
 
 	for _, d := range s.dirs {
-		for _, pattern := range []string{filepath.Join(d.abs, bundleFiles, "*"), filepath.Join(d.abs, "*", bundleFiles, "*")} {
-			ordinals, err := filepath.Glob(pattern)
+		for _, read := range []func(string) ([]string, error){ordinalsIn, ordinalsBelow} {
+			ordinals, err := read(d.abs)
 			if err != nil {
 				return nil, fmt.Errorf("staged leaves %s: %w", d.name, err)
 			}
 
 			out = append(out, ordinals...)
 		}
+	}
+
+	return out, nil
+}
+
+// ordinalsIn are the entries of the bundle's files dir, by name.
+func ordinalsIn(bundle string) ([]string, error) {
+	return entriesOf(filepath.Join(bundle, bundleFiles))
+}
+
+// ordinalsBelow are ordinalsIn of each bundle in dir, bundles by name.
+func ordinalsBelow(dir string) ([]string, error) {
+	bundles, err := entriesOf(dir)
+	if err != nil {
+		return nil, err
+	}
+
+	var out []string
+
+	for _, b := range bundles {
+		ordinals, err := ordinalsIn(b)
+		if err != nil {
+			return nil, err
+		}
+
+		out = append(out, ordinals...)
+	}
+
+	return out, nil
+}
+
+// entriesOf are the paths of dir's entries, by name; none where dir is no
+// dir.
+func entriesOf(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if namesNothing(err) {
+		return nil, nil
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("read dir: %w", err)
+	}
+
+	out := make([]string, len(entries))
+	for i, e := range entries {
+		out[i] = filepath.Join(dir, e.Name())
 	}
 
 	return out, nil
