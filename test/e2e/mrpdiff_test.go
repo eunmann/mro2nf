@@ -20,6 +20,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"flag"
 	"fmt"
 	"io/fs"
 	"os"
@@ -830,13 +831,16 @@ var mrpOutcomeCases = []mrpOutcomeCase{
 
 // TestMrpDiff runs each fixture under real mrp and under transpiled Nextflow
 // and requires the published file tree, the _outs JSON and every stage
-// invocation's _args, _outs and _jobinfo allocation to match.
+// invocation's _args, _outs and _jobinfo allocation to match. It asserts the
+// golden cases of the fixtures it runs on the same runs (mrpDiffRunsAll).
 func TestMrpDiff(t *testing.T) {
-	t.Parallel()
-
 	requireTools(t, "nextflow", "java", "python3")
 
 	bin := martianBin(t)
+
+	mrpDiffRunsAll.Store(!selectsSubtests(flag.Lookup("test.run").Value.String(), flag.Lookup("test.skip").Value.String()))
+	t.Parallel()
+
 	// mrp runs a fixture's built stage code (fixtureBinaries) before the
 	// transpile that would otherwise build it first.
 	buildBinaries(t)
@@ -969,7 +973,12 @@ func runMrpDiffCase(t *testing.T, bin string, tc mrpDiffCase) {
 	mrpFlags, nfFlags := tc.flags()
 	runMrpAt(t, bin, dir, mro, tmp, mrpFlags...)
 
-	compareStageABI(t, tc.name, tmp, diffNextflow(t, tc, tmp))
+	proj := diffNextflow(t, tc, tmp)
+	for _, golden := range tc.goldens() {
+		golden.assert(t, proj)
+	}
+
+	compareStageABI(t, tc.name, tmp, proj)
 
 	// A scratch dir is gone after its task, and with it the stage metadata
 	// the ABI comparison reads, so this leg compares the published outputs.
