@@ -125,12 +125,13 @@ The workflow requires the commit to be on `main`, merged by a PR with a green PR
 Validation.
 It builds the archives for linux/amd64 and linux/arm64 and the multi-arch
 runtime image, scans the image with Grype, and smoke-tests each on its
-platform. Only then does it tag, push `ghcr.io/eunmann/mro2nf-runtime:<version>`
-(and `latest` for a non-pre-release), and publish the GitHub release with the
-archives, `SHA256SUMS`, the notes, and GitHub's list of merged PRs. A failure
-before publishing leaves nothing behind; if publishing fails partway, delete
-what it created and dispatch again. `-f dry_run=true` builds everything and
-publishes nothing.
+platform. Only then does it tag, push `ghcr.io/eunmann/mro2nf-runtime:<version>`,
+and publish the GitHub release with the archives, `SHA256SUMS`, the notes, and
+GitHub's list of merged PRs. The highest stable version becomes `latest`, for
+the image and the GitHub release. A failure before publishing leaves nothing
+behind; if publishing fails partway, delete the tag, image and release it
+created and dispatch again. `-f dry_run=true` builds everything and publishes
+nothing.
 
 The archives are reproducible: sorted entries, root ownership, the commit's
 time, and gzip without a name or timestamp. Releases after v0.6.0 carry build
