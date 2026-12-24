@@ -2,7 +2,7 @@
 """Print a benchmark metrics table and gate on data movement and overhead.
 
 Reads the run's metrics (one JSON object per line) and a committed baseline,
-then applies four independent gates:
+then applies independent gates:
 
   * baseline gate -- per lane, `refs` (the transfer multiplier), `plumbing_tasks`,
     and `tasks` must not exceed the committed baseline: a rise is respectively a
@@ -13,10 +13,7 @@ then applies four independent gates:
     count at every width: constant orchestration overhead is acceptable,
     overhead that scales with fork width or chunk count is a bug (the CLAUDE.md
     overhead rule). This gate compares the current run against itself, so it
-    holds even when re-baselining. A group whose lanes carry `known_scaling`
-    (the open issue behind its per-fork plumbing) may differ by width — the
-    baseline gate still holds each width at or below its recorded count — but
-    fails once it is flat, so the marker is removed when the issue is fixed.
+    holds even when re-baselining.
     A group whose lanes carry `flat_staging` must also stage, into its
     largest stage task, the same bytes at every width (within STAGING_SLACK):
     a fork stages its own share of the data, never all N forks' shares.
@@ -40,9 +37,8 @@ then applies four independent gates:
 
 With BENCH_UPDATE=1 it rewrites the baseline from the current run instead of
 gating on it (used to record a new, lower baseline after a data-plane
-improvement lands) — but still refuses to record a baseline that violates the
-scaling, mrp-jobs or staged gate, or that raises a known-scaling lane's
-plumbing.
+improvement lands) — but still refuses to record a baseline that violates any
+other gate.
 """
 import json
 import os
@@ -54,6 +50,17 @@ import sys
 # bench_metrics.parse_trace); a run with a retried attempt fails in the
 # harness before it reaches this gate (runNextflow, #269).
 GATED = ("refs", "plumbing_tasks", "tasks")
+
+# What the baseline records: the gated metrics, and those fmt prints beside a
+# run's own.
+RECORDED = GATED + (
+    "stage_tasks",
+    "mrp_jobs",
+    "processes",
+    "multiplier",
+    "wchar_bytes",
+    "restaged_bytes",
+)
 
 # A lane name of one fixture run at a given width: <base>_w<N> (fork width) or
 # <base>_c<N> (chunk count). All widths of one base form a scaling group.
@@ -214,31 +221,12 @@ def check_staging(g, lanes):
 def check_group(g, lanes):
     """Gate one width group's plumbing counts (rc 1 on failure)."""
     counts = {n: m["plumbing_tasks"] for n, m in lanes.items()}
-    flat = len(set(counts.values())) == 1
-    known = {m.get("known_scaling") for m in lanes.values()}
-    if len(known) > 1:
-        print(f"SCALING[{g}]: widths disagree on known_scaling: {sorted(map(str, known))}")
-        return 1
-    issue = known.pop()
-    if issue is None:
-        if not flat:
-            print(
-                f"SCALING[{g}]: plumbing_tasks must be identical at every width "
-                f"(constant overhead only), got {counts}"
-            )
-            return 1
-        return 0
-    if flat:
+    if len(set(counts.values())) > 1:
         print(
-            f"SCALING[{g}]: marked known_scaling #{issue} but plumbing_tasks is "
-            f"now width-flat {counts}; drop knownScaling from its lanes in "
-            f"test/e2e/bench_test.go and re-record with BENCH_UPDATE=1 make bench"
+            f"SCALING[{g}]: plumbing_tasks must be identical at every width "
+            f"(constant overhead only), got {counts}"
         )
         return 1
-    print(
-        f"KNOWN-SCALING[{g}]: plumbing_tasks grows with width (#{issue}), got "
-        f"{counts}; the baseline gate holds each width at its recorded count"
-    )
     return 0
 
 
@@ -295,27 +283,6 @@ def check_publish(cur):
     return rc
 
 
-def check_known_ratchet(cur, base):
-    """Fail (rc 1) if re-recording would raise a known-scaling lane's plumbing.
-
-    Re-recording otherwise writes whatever the run measured, and a scaling
-    lane is exempt from the flatness check, so this is what keeps its per-fork
-    plumbing from growing through BENCH_UPDATE=1.
-    """
-    rc = 0
-    for name in sorted(cur):
-        b = base.get(name)
-        if "known_scaling" not in cur[name] or b is None:
-            continue
-        if cur[name]["plumbing_tasks"] > b["plumbing_tasks"]:
-            print(
-                f"KNOWN-SCALING[{name}]: plumbing_tasks {cur[name]['plumbing_tasks']} "
-                f"> baseline {b['plumbing_tasks']}; known scaling may not get worse"
-            )
-            rc = 1
-    return rc
-
-
 def check_baseline(cur, base):
     """Print the metrics table and fail (rc 1) on any gated-metric increase.
 
@@ -361,12 +328,11 @@ def main():
         bad = check_mrp_jobs(cur) or bad
         bad = check_staged(cur) or bad
         bad = check_publish(cur) or bad
-        bad = check_known_ratchet(cur, load_baseline(baseline_path)) or bad
         if bad:
             print("refusing to record a baseline that violates a gate above")
             return 1
         with open(baseline_path, "w") as h:
-            json.dump({k: cur[k] for k in sorted(cur)}, h, indent=2)
+            json.dump({k: {f: cur[k][f] for f in RECORDED} for k in sorted(cur)}, h, indent=2)
             h.write("\n")
         print(f"baseline updated: {baseline_path}")
         for name in sorted(cur):
@@ -381,7 +347,7 @@ def main():
     if rc == 0:
         print(
             "OK: no regression vs baseline (refs/plumbing_tasks/tasks); "
-            "plumbing is width-flat outside known-scaling groups; "
+            "plumbing is width-flat; "
             "restaged bytes per producer are width-flat; "
             "declared-output bytes per job byte do not grow with width; "
             "stage tasks equal mrp jobs; every lane staged its inputs; "

@@ -32,9 +32,6 @@ type benchLane struct {
 	// the lane's stage tasks must equal (TestMrpDiffBenchJobs checks the
 	// number against mrp itself).
 	mrpJobs int
-	// knownScaling is the open issue whose plumbing makes this lane's
-	// plumbing grow with width; 0 when the lane must be width-flat.
-	knownScaling int
 	// flatStaging holds the most bytes one stage task stages to the same
 	// at every width (bench_report.py check_staging): each fork stages its
 	// own share, never one that grows with the fork width.
@@ -44,8 +41,7 @@ type benchLane struct {
 // benchLanes returns each fixture invocation once. Every fixture but chain
 // runs at two widths so bench_report.py can assert the plumbing task count is
 // IDENTICAL at both — the CLAUDE.md overhead rule that orchestration cost
-// must not scale with fork width or chunk count — or, for a lane marked
-// knownScaling, that it has not got worse.
+// must not scale with fork width or chunk count.
 func benchLanes() []benchLane {
 	return []benchLane{
 		{key: "chain", dir: "chain", mro: "pipeline.mro", probe: "MRE_BENCH_CHAIN_PROBE", producers: 1, mrpJobs: 5},
@@ -219,7 +215,7 @@ func runLane(t *testing.T, l benchLane, r laneRun) ([]byte, string) {
 		"--name", l.key, "--trace", filepath.Join(proj, "trace.txt"), "--workdir", scanRoot,
 		"--probe", l.probe, "--producers", strconv.Itoa(l.producers),
 		"--stages", stages, "--dag", filepath.Join(proj, "dag.mmd"),
-		"--mrp-jobs", strconv.Itoa(l.mrpJobs), "--known-scaling", strconv.Itoa(l.knownScaling),
+		"--mrp-jobs", strconv.Itoa(l.mrpJobs),
 		"--gc-logs", r.gcLogs, "--wall-seconds", strconv.FormatFloat(wall.Seconds(), 'f', 1, 64),
 	}
 	if l.flatStaging {

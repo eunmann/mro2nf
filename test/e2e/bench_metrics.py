@@ -521,12 +521,6 @@ def parse_args():
     p.add_argument("--dag", default="", help="-with-dag mermaid file")
     p.add_argument("--mrp-jobs", required=True, type=int, help="jobs mrp runs for this invocation")
     p.add_argument(
-        "--known-scaling",
-        type=int,
-        default=0,
-        help="open issue whose plumbing grows with this lane's width (0: none)",
-    )
-    p.add_argument(
         "--flat-staging",
         action="store_true",
         help="the most bytes one stage task stages must not grow with this lane's width",
@@ -569,8 +563,6 @@ def main():
         m["driver_heap_bytes"], m["driver_heap_peak_bytes"] = driver_heap(a.gc_logs)
     if a.wall_seconds:
         m["wall_seconds"] = round(a.wall_seconds, 1)
-    if a.known_scaling:
-        m["known_scaling"] = a.known_scaling
     if a.flat_staging:
         m["flat_staging"] = True
     print(json.dumps(m))
