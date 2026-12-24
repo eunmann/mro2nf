@@ -69,7 +69,7 @@ spot capacity keeps waiting.
 
 ## Prerequisites
 
-- Node 18+ and the AWS CDK: `npm i -g aws-cdk` (or use the local `npx cdk`).
+- Node 24+ and the AWS CDK: `npm i -g aws-cdk` (or use the local `npx cdk`).
 - AWS credentials in your environment (the live test credentials).
 - Docker (to build the images) and Nextflow (for the Batch run).
 

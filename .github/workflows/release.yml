@@ -394,7 +394,7 @@ jobs:
           subject-checksums: SHA256SUMS
       - if: github.event.repository.private
         run: echo "::warning::no build provenance for the binaries or the image; GitHub attestations need a public repository here"
-      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           tag_name: ${{ inputs.version }}
           files: |
