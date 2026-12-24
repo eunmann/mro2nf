@@ -90,6 +90,8 @@ It also refuses:
 - an entry input named with a Groovy or Nextflow keyword, such as `def` or
   `class`, which Nextflow's `params` block cannot declare (divergence
   `keyword-input`);
+- a pipeline output published as `pipeline_outs.json`, the name of the outs
+  JSON at the root of `results/`;
 - a number literal `mrp` panics on: an int outside int64, a float beyond
   float64, or a `threads`, `mem_gb` or `vmem_gb` beyond float32.
 
