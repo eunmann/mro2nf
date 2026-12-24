@@ -108,7 +108,29 @@ func checkoutImage(name string) string {
 var (
 	runtimeImgOnce sync.Once
 	errRuntimeImg  error
+	// testImages holds the tag of each image this process built.
+	testImages sync.Map
 )
+
+// removeTestImages removes the images this process built, once no run uses
+// them; the build cache keeps their layers.
+func removeTestImages() {
+	args := []string{"image", "rm"}
+
+	testImages.Range(func(tag, _ any) bool {
+		args = append(args, fmt.Sprint(tag))
+
+		return true
+	})
+
+	if len(args) == 2 {
+		return
+	}
+
+	if out, err := exec.Command("docker", args...).CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "remove the test images: %v\n%s", err, out)
+	}
+}
 
 // runtimeImage builds, once per test process, the runtime image from
 // deploy/runtime/Dockerfile, the image a release publishes, and returns its
@@ -128,7 +150,11 @@ func runtimeImage(t *testing.T) string {
 
 		if out, err := cmd.CombinedOutput(); err != nil {
 			errRuntimeImg = fmt.Errorf("docker build %s: %w\n%s", tag, err, out)
+
+			return
 		}
+
+		testImages.Store(tag, nil)
 	})
 
 	if errRuntimeImg != nil {
@@ -177,6 +203,8 @@ func pipelineImage(t *testing.T, dir, name string) string {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("docker build %s: %v\n%s", tag, err, out)
 	}
+
+	testImages.Store(tag, nil)
 
 	return tag
 }

@@ -145,6 +145,7 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 
 	stopAOT()
+	removeTestImages()
 	os.Exit(code)
 }
 
