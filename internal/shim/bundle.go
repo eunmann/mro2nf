@@ -404,30 +404,29 @@ func (m leafMarker) mark(leaf string) (string, error) {
 		return leaf, nil
 	}
 
-	if held, err := m.roots.Holds(src); err != nil || held {
+	// A path that names no file, or a link that reaches none, stays the path
+	// it is: mrp nulls it only when it publishes, and a join may read the
+	// string before.
+	abs, err := kernelPath(src)
+	if errors.Is(err, fs.ErrNotExist) {
+		return leaf, nil
+	}
+
+	if err != nil {
+		return "", err
+	}
+
+	if held, err := m.roots.Holds(abs); err != nil || held {
 		return leaf, err
 	}
 
-	// A declared output file the stage legitimately never wrote: keep the path
-	// string unchanged rather than erroring on stat. Martian keeps it as-is at
-	// stage finalize and only nulls it at publish; a downstream join may still
-	// need the path string. See bug 4. os.Stat (not Lstat) follows symlinks so
-	// a dangling symlink is treated as absent too, rather than aborting the
-	// bundle in CopyTree's symlink resolution (matching publish's emitFile).
-	// The same stat records the leaf's ground-truth dir-ness for the marker;
-	// a non-IsNotExist error falls through to CopyTree, which reports it
-	// precisely.
+	// Any error but a missing file is left to the copy, which reports it.
 	info, err := os.Stat(src)
-	if os.IsNotExist(err) {
+	if errors.Is(err, fs.ErrNotExist) {
 		return leaf, nil
 	}
 
 	isDir := err == nil && info.IsDir()
-
-	abs, err := filepath.Abs(src)
-	if err != nil {
-		return "", fmt.Errorf("resolve file leaf %s: %w", src, err)
-	}
 
 	marker, origin, err := m.identify(src, abs)
 	if err != nil || marker != "" {
