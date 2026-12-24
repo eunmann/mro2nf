@@ -2,6 +2,10 @@
     "empty": {
         "rows": []
     },
+    "off": [
+        null,
+        null
+    ],
     "some": [
         {
             "rows": [

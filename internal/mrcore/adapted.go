@@ -264,8 +264,8 @@ func (node *TopNode) getParts(src *syntax.CallStm,
 	parts := boundNode.tableParts(src)
 	boundNode = boundNode.view(forkId)
 	var errs syntax.ErrorList
-	if boundNode.expandErr != nil {
-		errs = append(errs, boundNode.expandErr)
+	if err := boundNode.expandErr; err != nil && !errors.Is(err, ErrNotStaged) {
+		errs = append(errs, err)
 	}
 	if len(parts) == 1 && parts[0].Id.IndexSource() != nil &&
 		(parts[0].Range == nil || parts[0].Range.Length() >= 0) {
@@ -700,7 +700,11 @@ func (self *Fork) expandForkFromRef(must bool, i int,
 func (self *Node) GetFQName() string { return self.call.GetFqid() }
 
 // expandForks is core Node.expandForks (node.go:481), its error kept on the
-// node rather than written to the fork's metadata.
+// node rather than written to the fork's metadata. A fork whose expansion
+// reads what the task did not stage keeps its part unexpanded, as one whose
+// source is a stage output does (expandForkFromRef): a gather of a disabled
+// call's null forks needs the outer roots' forks alone, and the stages
+// deciding those below never ran. A merge that needs the part fails on it.
 func (self *Node) expandForks(must bool) bool {
 	self.ensureForks()
 
@@ -726,11 +730,14 @@ func (self *Node) expandForks(must bool) bool {
 		}
 
 		if err != nil {
-			if must && self.expandErr == nil {
+			unstaged := errors.Is(err, ErrNotStaged)
+			if must && (self.expandErr == nil || !unstaged) {
 				self.expandErr = fmt.Errorf("computing forks of %s: %w", self.GetFQName(), err)
 			}
 
-			return any
+			if !unstaged {
+				return any
+			}
 		}
 
 		if len(self.forkIds.List) > 0 {
@@ -739,6 +746,42 @@ func (self *Node) expandForks(must bool) bool {
 	}
 
 	return any
+}
+
+func (self *Fork) getDisabledSource(exp *syntax.DisabledExp) (syntax.Exp, error) {
+	// If the source was disabled, we've got a null fork.
+	ready, result, err := self.node.top.resolve(exp.Disabled,
+		self.node.top.types.Get(syntax.TypeId{Tname: syntax.KindBool}),
+		self.forkId, readSizeLimit)
+	if err != nil {
+		return nil, err
+	}
+	if !ready {
+		return nil, fmt.Errorf("disabled binding %s: %w", exp.Disabled.GoString(), self.node.top.notReady())
+	}
+	if result == nil {
+		return nil, nil
+	}
+	switch result := result.(type) {
+	case *syntax.BoolExp:
+		if result.Value {
+			return nil, nil
+		}
+		return exp.Value, nil
+	case *syntax.NullExp:
+		return nil, nil
+	case json.RawMessage:
+		var b bool
+		if err := json.Unmarshal(result, &b); err != nil {
+			return nil, err
+		}
+		if b {
+			return nil, nil
+		}
+		return exp.Value, nil
+	default:
+		panic(fmt.Sprintf("invalid type %T for disabled binding", result))
+	}
 }
 
 func (self *Fork) updateId(id ForkId) {

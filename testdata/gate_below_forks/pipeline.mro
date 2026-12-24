@@ -2,7 +2,8 @@
 # time, decides a map call's forks. mrp publishes the pipeline outs from the
 # pipestance it ran; attaching to it anew restores the map call's forks,
 # which reads the gate before the forks of its stage, and panics (core/
-# fork.go getDisabledSource). EMPTY's rows are none.
+# fork.go getDisabledSource). EMPTY's rows are none. OFF is disabled, but
+# LIST still fixes how many null rows it has, and none of its gates runs.
 stage LIST(
     in  int     n,
     out int[]   xs,
@@ -81,8 +82,17 @@ pipeline ROWS(
 pipeline GATE_BELOW_FORKS(
     out ROWS[] some,
     out ROWS   empty,
+    out ROW[]  off,
 )
 {
+    call FLAG(
+        x = 1,
+    )
+
+    call LIST(
+        n = 2,
+    )
+
     map call ROWS(
         n = split [3, 1],
     )
@@ -91,9 +101,16 @@ pipeline GATE_BELOW_FORKS(
         n = 0,
     )
 
+    map call ROW as OFF(
+        n = split LIST.xs,
+    ) using (
+        disabled = FLAG.off,
+    )
+
     return (
         some  = ROWS,
         empty = EMPTY,
+        off   = OFF,
     )
 }
 
