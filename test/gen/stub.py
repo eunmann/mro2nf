@@ -84,6 +84,28 @@ def digest(path):
     return "missing"
 
 
+PATH_STRING = "path-string-"
+
+
+def plain(v):
+    """A string or untyped map as received, each file it names by content.
+
+    A string that names a file is no file to the runtime until a stage takes
+    it as one, so its content is recorded only there.
+    """
+    if isinstance(v, dict):
+        return {k: plain(e) for k, e in v.items()}
+    if isinstance(v, list):
+        return [plain(e) for e in v]
+    if isinstance(v, str) and os.path.isabs(v):
+        name = os.path.basename(v)
+        if name.startswith(PATH_STRING):
+            return name
+        if os.path.exists(v):
+            return "%s|%s" % (name, digest(v))
+    return v
+
+
 def canon(v, t):
     """The value a stage received, by its declared type, files by content."""
     base, arr, dim = t
@@ -112,7 +134,7 @@ def canon(v, t):
         if not isinstance(v, str):
             return {"!shape": repr(v)}
         return "%s|%s" % (os.path.basename(v), digest(v))
-    return v
+    return plain(v)
 
 
 def record(values, params):
@@ -179,6 +201,13 @@ class Maker(object):
         self.write(path, base)
         return path
 
+    def path_string(self):
+        name = "%s%d.txt" % (PATH_STRING, len(self.used))
+        self.used.add(name)
+        path = os.fsdecode(martian.make_path(name))
+        self.write(path, "string")
+        return path
+
     def directory(self, preset):
         if isinstance(preset, str) and self.r.below(3):
             path = preset
@@ -214,6 +243,8 @@ class Maker(object):
         if base == "float":
             return self.r.pick(FLOATS)
         if base == "string":
+            if SPEC.get("path_strings"):
+                return self.path_string()
             return self.r.pick(STRINGS)
         if base == "bool":
             return self.r.below(2) == 0

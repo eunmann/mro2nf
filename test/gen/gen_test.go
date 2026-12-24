@@ -91,6 +91,7 @@ func TestShapesOnlyAdd(t *testing.T) {
 		}
 
 		top, was := p.EntryPipeline(), base.EntryPipeline()
+		p.Structs = p.Structs[:len(base.Structs)]
 		p.Stages, p.Entry = p.Stages[:len(base.Stages)], p.Entry[:len(base.Entry)]
 		top.In, top.Out = top.In[:len(was.In)], top.Out[:len(was.Out)]
 		top.Calls, top.Return = top.Calls[:len(was.Calls)], top.Return[:len(was.Return)]
@@ -122,6 +123,7 @@ func TestGrammarCoverage(t *testing.T) {
 		"value:float-at-most-1e-6", "value:negative-zero", "value:int-beyond-2^53", "value:marker-string",
 		"shape:gate-by-map-call", "shape:gate-by-literal", "shape:split-literal-of-calls", "shape:in-mapped-sub",
 		"shape:gated-literal-element", "shape:zip-literals-of-calls",
+		FeatureElementReads, "shape:untyped-map-beside-literal", "shape:string-as-file",
 		"key:empty", "key:tilde", "key:contains-tilde", "key:newline", "key:unicode", "key:numeric",
 	}
 

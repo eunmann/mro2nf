@@ -107,4 +107,5 @@ const (
 	typeBool   = "bool"
 	typeFile   = "file"
 	typePath   = "path"
+	typeMap    = "map"
 )
