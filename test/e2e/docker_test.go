@@ -340,8 +340,8 @@ var errNoOwner = errors.New("no owner in the file info")
 // (TestDockerEntryOverrides runs the other shapes), and files a task names by
 // reference: a join's chunk files (file_tree), a stage's input it passes
 // through (shared_out_file) and a split's input it forwards into its chunk
-// defs (split_forward_file); and a path into the code the image holds, which a stage returns and the
-// confinement keeps (code_path_out).
+// defs (split_forward_file); and a path into the code the image holds, which
+// a stage returns and the confinement keeps (code_path_out).
 var dockerCases = []string{
 	"split_test", "map_pipe", "map_file_keyed", "disabled_map", "join_resources", "special_resource",
 	"kitchen_sink", "file_chain", "map_split_file", "map_file_split", "struct_file_array", "exec_min",
@@ -350,8 +350,12 @@ var dockerCases = []string{
 	"file_tree", "shared_out_file", "split_forward_file", "code_path_out",
 }
 
+// dockerResumed is the case TestDockerIsolation also re-runs with -resume.
+const dockerResumed = "file_tree"
+
 // TestDockerIsolation runs each dockerCases golden under full container
-// isolation and requires the outs and the published tree mrp's run gave.
+// isolation and requires the outs and the published tree mrp's run gave, and
+// a -resume of dockerResumed to run nothing again.
 func TestDockerIsolation(t *testing.T) {
 	t.Parallel()
 
@@ -384,6 +388,10 @@ func TestDockerIsolation(t *testing.T) {
 
 			goldenJSON(t, tc.fixture, filepath.Join(proj, "results", "pipeline_outs.json"), filepath.Join(fixtureDir, tc.golden))
 			assertGoldenTree(t, tc.name, tc.fixture, proj)
+
+			if tc.name == dockerResumed {
+				assertResumeCachesAll(t, proj, "-profile", "docker", "-c", "iso.config", "--mro2nf_image", checkoutImage("mro2nf-pipeline-"+tc.name))
+			}
 		})
 	}
 }

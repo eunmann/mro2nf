@@ -418,8 +418,10 @@ var mrpDiffCases = []mrpDiffCase{
 	// #245: split-returned chunk args reach main as written (5.0 stays a
 	// float for an int chunk input).
 	{name: "chunk_float_int"},
-	{name: "chunk_out_filearr"},
-	{name: "chunk_out_dir"},
+	// A chunk's file[] and directory outputs, which the join reads by staging
+	// alone where no filesystem is shared.
+	{name: "chunk_out_filearr", cloud: true},
+	{name: "chunk_out_dir", cloud: true},
 	// Matrix completeness: the builtin `file` type (corpus only used custom
 	// filetypes), and a file forwarded from a stage input into a split
 	// chunk-arg (position 4).
