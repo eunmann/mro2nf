@@ -120,8 +120,8 @@ func (g *Graph) Topology() (Topology, error) {
 
 	byID := map[string]TopoNode{}
 
-	for fqid, st := range g.stages {
-		n, err := g.topoNode(st)
+	for _, fqid := range slices.Sorted(maps.Keys(g.stages)) {
+		n, err := g.topoNode(g.stages[fqid])
 		if err != nil {
 			return Topology{}, err
 		}
