@@ -201,7 +201,7 @@ One project runs on every target; `-profile <name>` picks it.
 | Profile | Runs on | Needs |
 |---|---|---|
 | `standard` (default) | the local host | `mre`, `mrjob`, Python 3 and the pipeline's code on the host |
-| `slurm`, `sge`, `lsf`, `pbs` | a grid scheduler | the same, on a filesystem the compute nodes share |
+| `slurm`, `sge`, `lsf`, `pbs` (Torque), `pbspro` | a grid scheduler | the same, on a filesystem the compute nodes share |
 | `docker` | local Docker, a container per task | `--mro2nf_image` |
 | `awsbatch` | AWS Batch over an S3 work directory | `--mro2nf_image` in ECR, `-work-dir s3://…`, `process.queue`, `aws.region` |
 | `healthomics` | AWS HealthOmics | `./package.sh <image>@sha256:<digest>` |
@@ -229,6 +229,30 @@ Every job gets `process.clusterOptions`, and a stage's job the options
 
 No live scheduler has run a project: the tests submit to a stand-in and check
 the directives of each job.
+
+#### Coming from an mrp jobmode
+
+A `-c` config takes the place of `jobmanagers/<jobmode>.template`:
+
+| `mrp` | `-c` config |
+|---|---|
+| `MRO_ACCOUNT` | the scheduler's flag in `process.clusterOptions`, such as `'--account=lab'` (Slurm) or `'-P lab'` (SGE) |
+| `MRO_JOBRESOURCES` | [`params.job_resources`](#job_resources), each value a whole flag: `[gpu: '-l gpu=1']` where `mrp`'s SGE mode takes `gpu:gpu=1` |
+| `#$ -pe <name>` in `sge.template` | `process.penv = '<name>'`. Without it, a job of more than one thread asks for `-l slots=N`, which a site may reject or ignore |
+| other lines of a template | `process.queue`, `process.time`, `process.beforeScript`, or a flag in `process.clusterOptions` |
+| `--mempercore=N` | the `cpus` below |
+| the `sge`, `pbspro` and `torque` modes, which request `vmem_gb` as the memory | the `memory` below; mro2nf requests `mem_gb` |
+
+```groovy
+process {
+    withName: 'N[0-9]+_.*' {
+        cpus = { Math.max(meta.cpus, Math.ceil(meta.mem_gb / 8) as int) }  // --mempercore=8
+        memory = { "${meta.mem_gb + 3} GB" }                               // vmem_gb, where the stage sets none
+    }
+}
+```
+
+No profile runs Singularity, Apptainer or Podman, and none was tested.
 
 ### Docker
 
@@ -647,6 +671,7 @@ Settings marked `-c` go in a config passed with `nextflow run -c <file>`.
 | `--jobmode` | `-profile` |
 | `--localcores`, `--localmem` | `-c`: `process.resourceLimits = [cpus: N, memory: <GB>.GB]` |
 | `--maxjobs=N` | `-c`: `executor.queueSize = N` |
+| `--mempercore`, `MRO_ACCOUNT`, a jobmode's template | `-c`: [Coming from an mrp jobmode](#coming-from-an-mrp-jobmode) |
 | `--jobinterval` | `-c`: `executor.submitRateLimit = '<n>/1s'` (one second at least) |
 | `--overrides` | `--mro2nf_overrides <file>` |
 | `--monitor` | `--mro2nf_monitor true` |

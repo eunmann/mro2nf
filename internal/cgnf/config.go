@@ -95,6 +95,7 @@ profiles {
     sge      { process.executor = 'sge' }
     lsf      { process.executor = 'lsf' }
     pbs      { process.executor = 'pbs' }
+    pbspro   { process.executor = 'pbspro' }
 
     // Every task in its own container of --mro2nf_image, which mounts only
     // what the task stages. The container runs as the invoking user so work/

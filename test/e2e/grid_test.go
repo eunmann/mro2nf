@@ -110,22 +110,40 @@ func TestGridSubmitsWhatTheConfigAsks(t *testing.T) {
 		plain, stage, chunk []string
 	}{
 		"slurm": {
-			"slurm", special + "process.clusterOptions = '--account=lab'\n", "#SBATCH", []string{"--account", "--partition", "-c", "--mem"},
+			"slurm", special + "process.clusterOptions = '--account=lab'\n", "#SBATCH",
+			[]string{"--account", "--partition", "-c", "--mem"},
 			[]string{"--account=lab"},
 			[]string{"-c 2", "--mem 2048M", "--account=lab --partition=highmem"},
 			[]string{"--mem 1024M", "--account=lab --partition=highmem"},
 		},
 		"slurm closure": {
-			"slurm", special + `process.clusterOptions = { "--comment=${task.process}-${task.cpus}" }` + "\n", "#SBATCH", []string{"--comment", "--partition"},
+			"slurm", special + `process.clusterOptions = { "--comment=${task.process}-${task.cpus}" }` + "\n", "#SBATCH",
+			[]string{"--comment", "--partition"},
 			[]string{"--comment=PROCESS-1"},
 			[]string{"--comment=PROCESS-2 --partition=highmem"},
 			[]string{"--comment=PROCESS-1 --partition=highmem"},
 		},
 		"sge": {
-			"sge", special + "process.penv = 'threads'\nprocess.clusterOptions = ['-P lab', '-R y']\n", "#$", []string{"-pe", "-l", "-P", "-R", "--partition"},
+			"sge", special + "process.penv = 'threads'\nprocess.clusterOptions = ['-P lab', '-R y']\n", "#$",
+			[]string{"-pe", "-l", "-P", "-R", "--partition"},
 			[]string{"-pe threads 1", "-P lab", "-R y"},
 			[]string{"-pe threads 2", "-l h_rss=2048M,mem_free=2048M", "-P lab", "-R y", "--partition=highmem"},
 			[]string{"-pe threads 1", "-l h_rss=1024M,mem_free=1024M", "-P lab", "-R y", "--partition=highmem"},
+		},
+		"pbspro": {
+			// The -c equivalents docs/usage.md gives of mrp's --mempercore and
+			// of its mem_is_vmem job managers.
+			"pbspro", `process {
+    withName: 'N[0-9]+_.*' {
+        cpus = { Math.max(meta.cpus, Math.ceil(meta.mem_gb / 0.5) as int) }
+        memory = { "${meta.mem_gb + 3} GB" }
+    }
+}
+`, "#PBS",
+			[]string{"-l"},
+			[]string{},
+			[]string{"-l select=1:ncpus=4:mem=5120mb"},
+			[]string{"-l select=1:ncpus=2:mem=4096mb"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -175,9 +193,11 @@ func TestGridRetriesALostJob(t *testing.T) {
 
 	proj := transpile(t, "diamond_min")
 
-	got := []string{}
-	for _, row := range runGrid(t, proj, "slurm", "", "N0_GEN") {
-		got = append(got, row[0]+" "+row[1])
+	rows := runGrid(t, proj, "slurm", "", "N0_GEN")
+	got := make([]string, len(rows))
+
+	for i, row := range rows {
+		got[i] = row[0] + " " + row[1]
 	}
 
 	want := []string{"PLAN COMPLETED", "N0_GEN (D.GEN) FAILED", "N0_GEN (D.GEN) COMPLETED", "N1_ADD (D.ADD) COMPLETED", "OUTS COMPLETED"}
