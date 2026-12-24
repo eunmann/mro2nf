@@ -3,6 +3,7 @@ package gen
 import (
 	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -138,7 +139,50 @@ func mapCallFeatures(p *Program, pl *Pipeline, c *Call, sub *Pipeline, f map[str
 		for _, inner := range sub.Calls {
 			f["call:map-nested"] = f["call:map-nested"] || inner.IsMap()
 		}
+
+		callShapeFeatures(p, pl, c, sub, f)
 	}
+}
+
+// callShapeFeatures records whether each fork of c, a map call of sub,
+// takes a flag that gates a call of sub, or a collection one splits, from an
+// instance of its own: a map call's, or that of the call the fork's element
+// of a literal reads.
+func callShapeFeatures(p *Program, pl *Pipeline, c *Call, sub *Pipeline, f map[string]bool) {
+	for _, b := range c.Bindings {
+		if !b.Split {
+			continue
+		}
+
+		gates, splits := inputUses(sub, b.Name)
+		literal := slices.ContainsFunc(b.Value.Elems, func(e *Expr) bool { return e.Kind == ExprRef && e.Ref != selfRef })
+		from := callByID(pl, b.Value.Ref)
+
+		for name, is := range map[string]bool{
+			"shape:gate-by-literal":        gates && literal,
+			"shape:split-literal-of-calls": splits && literal,
+			"shape:gate-by-map-call":       gates && from != nil && from.IsMap(),
+		} {
+			if is {
+				f[name] = true
+				f["shape:in-mapped-sub"] = f["shape:in-mapped-sub"] || pl != p.EntryPipeline()
+			}
+		}
+	}
+}
+
+// inputUses reports whether pl's input name gates a call of pl, and whether
+// a map call of pl splits it.
+func inputUses(pl *Pipeline, name string) (bool, bool) {
+	reads := func(e *Expr) bool { return e != nil && e.Ref == selfRef && slices.Equal(e.Path, []string{name}) }
+	gates, splits := false, false
+
+	for _, c := range pl.Calls {
+		gates = gates || reads(c.Disabled)
+		splits = splits || slices.ContainsFunc(c.Bindings, func(b *Binding) bool { return b.Split && reads(b.Value) })
+	}
+
+	return gates, splits
 }
 
 func refIsInt(p *Program, pl *Pipeline, e *Expr) bool {
