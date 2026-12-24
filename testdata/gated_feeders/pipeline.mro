@@ -3,7 +3,9 @@
 # whose own fork each reads (OFF). DEEP and FED map over a literal of one
 # stage's collection and of values, whose forks run though the stage is
 # disabled: under a map call the call graph fixes, and under one LIST fixes,
-# whose post writes them.
+# whose post writes them. FED's first row runs its gated stage: mrp's
+# resolver, reattached to a finished pipestance as TestMrpCallGraph does,
+# reads the first row's flag at every row LIST fixes.
 stage FLAG(
     in  int  x,
     out bool off,
@@ -152,7 +154,7 @@ pipeline GATED_FEEDERS(
 
     call MAYBE as NONE(
         n    = 3,
-        flag = 2,
+        flag = 1,
     )
 
     map call DEEP(
