@@ -5,10 +5,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/eunmann/mro2nf/internal/buildinfo"
 	"github.com/eunmann/mro2nf/internal/cgnf"
@@ -17,7 +19,10 @@ import (
 // version is set via -ldflags at build time.
 var version = "dev"
 
-var errUsage = errors.New("usage: mro2nf [-o dir] [-mropath path] <pipeline.mro>")
+const usage = "usage: mro2nf [-o dir] [-mropath path] <pipeline.mro>"
+
+// errUsage reports a command line that names no one transpile.
+var errUsage = errors.New("see mro2nf -h\n" + usage)
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -28,18 +33,19 @@ func main() {
 
 func run(args []string) error {
 	fs := flag.NewFlagSet("mro2nf", flag.ContinueOnError)
-	fs.Usage = func() {
-		_, _ = fmt.Fprintln(fs.Output(), errUsage)
-		fs.PrintDefaults()
-	}
 	f := defineTranspileFlags(fs)
 
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	// Parse would print an error main prints too.
+	fs.SetOutput(io.Discard)
 
-		return fmt.Errorf("parse flags: %w", err)
+	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
+		fs.SetOutput(os.Stderr)
+		_, _ = fmt.Fprintln(os.Stderr, usage)
+		fs.PrintDefaults()
+
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("%w: %w", err, errUsage)
 	}
 
 	if *f.showVersion {
@@ -49,11 +55,10 @@ func run(args []string) error {
 		return nil
 	}
 
-	if fs.NArg() != 1 {
-		return errUsage
+	src, err := source(fs.Args())
+	if err != nil {
+		return err
 	}
-
-	src := fs.Arg(0)
 
 	opts, err := f.options(src)
 	if err != nil {
@@ -67,6 +72,20 @@ func run(args []string) error {
 	slog.New(slog.NewTextHandler(os.Stderr, nil)).Info("emitted Nextflow project", "source", src, "out", opts.OutDir)
 
 	return nil
+}
+
+// source is the one .mro file args, the command line past its flags, names.
+func source(args []string) (string, error) {
+	switch {
+	case len(args) == 0:
+		return "", fmt.Errorf("no .mro file: %w", errUsage)
+	case len(args) == 1:
+		return args[0], nil
+	case strings.HasPrefix(args[1], "-"):
+		return "", fmt.Errorf("%s follows the .mro file %s, and flags come before it: %w", args[1], args[0], errUsage)
+	default:
+		return "", fmt.Errorf("want one .mro file, got %s: %w", strings.Join(args, " "), errUsage)
+	}
 }
 
 // transpileFlags collects every transpile flag in one struct, so run() reads

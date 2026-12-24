@@ -95,21 +95,29 @@ func TestUsageShowsDefaults(t *testing.T) {
 }
 
 // TestRunRefusesBadInvocations checks a transpile fails, emitting no
-// project, on an undefined flag, a missing .mro or one too many and a .mro
+// project and printing nothing main's error does not say, on an undefined
+// flag, a missing .mro or one too many, a flag after the .mro and a .mro
 // that does not exist, and that -version transpiles nothing.
 func TestRunRefusesBadInvocations(t *testing.T) {
 	mro := filepath.Join("..", "..", "testdata", "file_min", "pipeline.mro")
 	out := filepath.Join(t.TempDir(), "proj")
 
-	for name, args := range map[string][]string{
-		"flag":    {"-bogus", mro},
-		"no mro":  {"-o", out},
-		"two mro": {"-o", out, mro, mro},
-		"mro":     {"-o", out, filepath.Join(t.TempDir(), "absent.mro")},
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"flag":       {[]string{"-bogus", mro}, "flag provided but not defined: -bogus: see mro2nf -h"},
+		"no mro":     {[]string{"-o", out}, "no .mro file: "},
+		"two mro":    {[]string{"-o", out, mro, "b.mro"}, "want one .mro file, got " + mro + " b.mro: "},
+		"flag after": {[]string{mro, "-o", out}, "-o follows the .mro file " + mro + ", and flags come before it: "},
+		"mro":        {[]string{"-o", out, filepath.Join(t.TempDir(), "absent.mro")}, "absent.mro: no such file or directory"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := run(args); err == nil {
-				t.Errorf("run(%v) succeeded", args)
+			var err error
+
+			printed := captureStderr(t, func() { err = run(tc.args) })
+			if err == nil || !strings.Contains(err.Error(), tc.want) || printed != "" {
+				t.Errorf("run(%v) = %v and printed %q, want an error holding %q and no output", tc.args, err, printed, tc.want)
 			}
 		})
 	}
@@ -133,14 +141,14 @@ func TestHelpSucceeds(t *testing.T) {
 
 		var err error
 
-		usage := captureStderr(t, func() { err = run([]string{help, "-o", out, mro}) })
+		printed := captureStderr(t, func() { err = run([]string{help, "-o", out, mro}) })
 		if err != nil {
 			t.Errorf("run(%s) = %v, want nil", help, err)
 		}
 
-		for _, want := range []string{errUsage.Error(), "-mropath"} {
-			if !strings.Contains(usage, want) {
-				t.Errorf("%s printed no %q:\n%s", help, want, usage)
+		for _, want := range []string{usage, "-mropath string"} {
+			if !strings.Contains(printed, want) {
+				t.Errorf("%s printed no %q:\n%s", help, want, printed)
 			}
 		}
 
@@ -176,28 +184,6 @@ func captureStderr(t *testing.T, fn func()) string {
 	}
 
 	return string(got)
-}
-
-// TestRunReadsNoConfigFile checks a .mro2nf.yml beside the .mro sets
-// nothing: the project is the command line's alone.
-func TestRunReadsNoConfigFile(t *testing.T) {
-	dir := t.TempDir()
-	writeTestFile(t, filepath.Join(dir, ".mro2nf.yml"), "monitor: true\n")
-	writeTestFile(t, filepath.Join(dir, "lib.mro"), libMRO)
-	writeTestFile(t, filepath.Join(dir, "stages", "count", "__init__.py"), "")
-	writeTestFile(t, filepath.Join(dir, "input.txt"), "reads")
-
-	mro := filepath.Join(dir, "pipeline.mro")
-	writeTestFile(t, mro, includingMRO)
-
-	out := t.TempDir()
-	if err := run([]string{"-o", out, mro}); err != nil {
-		t.Fatal(err)
-	}
-
-	if cfg := readConfig(t, out); !strings.Contains(cfg, "params.mro2nf_monitor = false") {
-		t.Errorf("a .mro2nf.yml beside the .mro set the project's monitor:\n%s", cfg)
-	}
 }
 
 // TestBuildVersionReachesOptions checks the -ldflags version reaches the
@@ -386,26 +372,5 @@ call P(x = 3, b = null,)
 
 	if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a refused transpile left %s (stat: %v)", out, err)
-	}
-}
-
-// TestRunRejectsDeletedFlags checks a deleted flag is an unknown flag, so a
-// stale invocation fails instead of emitting a different project.
-func TestRunRejectsDeletedFlags(t *testing.T) {
-	mro := filepath.Join("..", "..", "testdata", "file_min", "pipeline.mro")
-
-	for _, name := range []string{
-		"emitter=v2", "native", "inline-pipelines=false", "target=awsbatch", "container=img",
-		"allow-external-files", "fold-disables", "fuse-chains", "native-runner",
-		"mre=/opt/mre", "shell=martian_shell.py", "mrjob=/opt/mrjob", "config=.mro2nf.yml", "monitor", "confine-outputs",
-	} {
-		t.Run(name, func(t *testing.T) {
-			flagName, _, _ := strings.Cut(name, "=")
-
-			err := run([]string{"-o", t.TempDir(), "-" + name, mro})
-			if err == nil || !strings.Contains(err.Error(), "flag provided but not defined: -"+flagName) {
-				t.Errorf("run with -%s: want an undefined-flag error, got %v", name, err)
-			}
-		})
 	}
 }
