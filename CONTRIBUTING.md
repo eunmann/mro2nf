@@ -103,13 +103,13 @@ the next live run.
 
 | Workflow | Runs | Gates |
 |---|---|---|
-| [`pr-validation.yml`](.github/workflows/pr-validation.yml) | every PR | lint, `go mod tidy`, `make vulncheck` and `make deadcode`; `make cross`; unit tests with `-race` and coverage; the e2e and docker suites; `make lint-nf`; `make bench` |
+| [`pr-validation.yml`](.github/workflows/pr-validation.yml) | every PR | lint, `go mod tidy`, `make vulncheck` and `make deadcode`; `make cross`; unit tests with `-race` and coverage; the e2e and docker suites; `make lint-nf`; `make bench`; on a change to `deploy/awsbatch-cdk`, the example stack's type-check, synth and tests |
 | [`nightly.yml`](.github/workflows/nightly.yml) | daily; weekly for the heavy tier | the e2e suites on Nextflow 26.04.0 and the latest stable, a 1,000-fork scale smoke, `make test-corpus` on the AGPL pipeline repos at pinned commits, unit tests, lint, vulnerability scans of the code and the runtime image; weekly, the full scale tier and a long `make gen-diff` |
-| [`cdk-validation.yml`](.github/workflows/cdk-validation.yml) | changes to `deploy/awsbatch-cdk` | compiles and synthesizes the example stack |
 | [`release.yml`](.github/workflows/release.yml) | dispatched by hand | cuts a release |
 
-A PR that changes only Markdown, `docs/`, `.claude/` or `LICENSE` skips the
-code jobs and runs only the tests that read those files. PR Validation does not
+A PR that changes only files no code job reads, such as Markdown, `docs/`,
+`.claude/` or the example stack, skips the code jobs and runs only the tests of
+those files; the `changes` job in `pr-validation.yml` lists them. PR Validation does not
 run again on `main`: a PR merges only when up to date with it. A failed nightly
 opens or comments on a "Nightly CI is failing" issue.
 
