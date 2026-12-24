@@ -193,9 +193,22 @@ const notEnabled = "not enabled where its gates said enabled"
 func newCGReplay(t *testing.T, fixture, dir, entry, tmp, adapters string) *cgReplay {
 	t.Helper()
 
-	mro := filepath.Join(dir, entry)
+	src, err := cg.ReadEntry(filepath.Join(dir, entry), []string{dir})
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	g, err := cg.Load(mro, "", []string{dir})
+	// The copy a project's tasks read, its environment variables expanded.
+	mro := filepath.Join(tmp, "mro", entry)
+	if err := os.MkdirAll(filepath.Dir(mro), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(mro, []byte(src.Text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	g, err := cg.Load(mro, "", []string{filepath.Dir(mro), dir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1324,7 +1337,7 @@ func publishManifest(t *testing.T, path, results string) {
 // mre runs one call-graph subcommand against the fixture's invocation, from
 // mrp's working dir, and returns its stderr.
 func (rp *cgReplay) mre(argv ...string) (string, error) {
-	cmd := exec.Command(filepath.Join(root, "mre"), slices.Concat([]string{argv[0], "-entry", rp.mro, "-mropath", rp.dir}, argv[1:])...)
+	cmd := exec.Command(filepath.Join(root, "mre"), slices.Concat([]string{argv[0], "-entry", rp.mro, "-mropath", filepath.Dir(rp.mro) + ":" + rp.dir}, argv[1:])...)
 	cmd.Dir = rp.tmp
 
 	var stderr bytes.Buffer
