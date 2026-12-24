@@ -61,15 +61,19 @@ graph to what tasks exchange:
 
 - per node: its fork roots, the outputs of other nodes it reads, the stages
   that gate it, the preflights it waits for;
-- per fork root: what fixes its forks, the entry or one stage, found by
-  walking Martian's compiled split source as `mrp`'s fork expansion does.
+- per fork root: what fixes its forks, the entry or a stage, found by walking
+  Martian's compiled split source as `mrp`'s fork expansion does. Over a
+  literal of several stages' collections, each stage fixes the forks of its
+  own elements. Those of the others are written by whatever fixes the
+  innermost map call around them, a stage or the entry, so they run though
+  the literal's stages are disabled.
 
 Each read carries [`ReadPattern`](../internal/cg/align.go)s that say which
 upstream instances a reader instance reads. A split over another map call's
 outputs is *aligned*: fork *i* of the reader reads fork *i* of the upstream,
 never all N. A merge reads the forks `mrp`'s `getParts` takes
 ([`Graph.mergeCounted`](../internal/cg/merge.go)). Shapes the tasks cannot
-exchange, such as a fork root two stages feed, fail the transpile.
+exchange, such as a fork whose count reads two stages, fail the transpile.
 
 **Emit.** [`cgnf.Emit`](../internal/cgnf/cgnf.go) writes the project:
 
@@ -115,11 +119,12 @@ and the forks of every entry-fed root.
 **Instances.** An instance is one node at one fork, keyed by its ordinal in
 each of its roots ([`internal/cg/record.go`](../internal/cg/record.go)). An
 entry-fed root's forks come from PLAN, a stage-fed root's from the elements its
-producer posted. The driver joins channels on these keys.
+producers posted. The driver joins channels on these keys.
 
 **Gates.** A disable binding is decided on the driver from PLAN's record and
-the gates each gating stage posted. A disabled instance runs no task and reads
-as null downstream, as in Martian's call graph.
+the gates each gating stage posted: those of its own fork, or of the fork its
+own is aligned with where a map call splits another's flags. A disabled
+instance runs no task and reads as null downstream, as in Martian's call graph.
 
 **Reads.** An instance gets only the outputs its `_args` read. An output whose
 type holds no file and whose JSON is at most 4 KiB
@@ -191,8 +196,9 @@ compiles the call graph once and runs three steps:
    ([`Runtime.Resources`](../internal/job/resources.go)).
 3. **Post** (a join, or a stage that does not split). It validates the outputs
    with Martian's `ValidateOutputs` and writes, one by one, only the outputs a
-   reader reads, the fork elements of each root the stage feeds, and the
-   instances its outputs disable ([`internal/cg/post.go`](../internal/cg/post.go)).
+   reader reads, the fork elements of each root the stage feeds, each with
+   only the files the types its readers take it as hold, and the instances its
+   outputs disable ([`internal/cg/post.go`](../internal/cg/post.go)).
 
 ## Moving files
 

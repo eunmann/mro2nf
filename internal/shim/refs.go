@@ -309,7 +309,7 @@ func readLink(p string) (string, bool, error) {
 func WriteItem(dir string, payload map[string]any, params []*syntax.StructMember, tbl *types.Table, opts Opts, staged Staged) ([]Ref, error) {
 	refs := []Ref{}
 
-	m := leafMarker{dir: dir, conf: opts.Confine, roots: opts.Roots, staged: staged, refs: &refs, marks: map[string]string{}}
+	m := leafMarker{dir: dir, conf: opts.Confine, roots: opts.Roots, reads: opts.Reads, readAs: opts.ReadAs, staged: staged, refs: &refs, marks: map[string]string{}}
 
 	marked, err := markFiles(m, payload, params, tbl)
 	if err != nil {

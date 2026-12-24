@@ -1,0 +1,196 @@
+# Calls disabled per fork by the bool another map call over the same
+# collection returns: the gated fork takes the flag at its own index. Over an
+# array, a map, a struct field, an empty and a null collection, one element
+# the entry or the program gives, within a mapped sub-pipeline, and beside a
+# gate of a stage outside the map.
+struct Flags(
+    bool off,
+)
+
+stage FLAG(
+    in  int   x,
+    out bool  off,
+    out Flags st,
+    src py    "stages/flag",
+)
+
+stage WORK(
+    in  int x,
+    out int y,
+    src py  "stages/work",
+)
+
+pipeline GATED(
+    in  int  x,
+    in  bool skip,
+    out int  y,
+)
+{
+    call WORK(
+        x = self.x,
+    ) using (
+        disabled = self.skip,
+    )
+
+    return (
+        y = WORK.y,
+    )
+}
+
+pipeline TWICE(
+    in  int  x,
+    in  bool a,
+    in  bool b,
+    out int  y,
+)
+{
+    call GATED(
+        x    = self.x,
+        skip = self.a,
+    ) using (
+        disabled = self.b,
+    )
+
+    return (
+        y = GATED.y,
+    )
+}
+
+pipeline OVER(
+    in  int[] xs,
+    out int[] ys,
+)
+{
+    map call FLAG(
+        x = split self.xs,
+    )
+
+    map call GATED(
+        x    = split self.xs,
+        skip = split FLAG.off,
+    )
+
+    return (
+        ys = GATED.y,
+    )
+}
+
+pipeline KEYED(
+    in  map<int> xs,
+    out map<int> ys,
+)
+{
+    map call FLAG(
+        x = split self.xs,
+    )
+
+    map call GATED(
+        x    = split self.xs,
+        skip = split FLAG.off,
+    )
+
+    return (
+        ys = GATED.y,
+    )
+}
+
+pipeline ROW(
+    in  int   n,
+    in  int[] xs,
+    out int[] ys,
+    out int[] zs,
+)
+{
+    map call FLAG(
+        x = split self.xs,
+    )
+
+    call FLAG as OUTER(
+        x = self.n,
+    )
+
+    map call GATED(
+        x    = split self.xs,
+        skip = split FLAG.st.off,
+    )
+
+    map call TWICE(
+        x = split self.xs,
+        a = split FLAG.off,
+        b = OUTER.off,
+    )
+
+    return (
+        ys = GATED.y,
+        zs = TWICE.y,
+    )
+}
+
+pipeline GATE_MAPPED(
+    in  int[]    xs,
+    in  int[]    none,
+    in  int[]    null_xs,
+    in  int[]    one,
+    in  map<int> m,
+    in  int[]    ns,
+    out OVER     over,
+    out OVER     over_none,
+    out OVER     over_null,
+    out OVER     over_one,
+    out OVER     over_lit,
+    out KEYED    keyed,
+    out ROW[]    rows,
+)
+{
+    call OVER(
+        xs = self.xs,
+    )
+
+    call OVER as OVER_NONE(
+        xs = self.none,
+    )
+
+    call OVER as OVER_NULL(
+        xs = self.null_xs,
+    )
+
+    call OVER as OVER_ONE(
+        xs = self.one,
+    )
+
+    call OVER as OVER_LIT(
+        xs = [5],
+    )
+
+    call KEYED(
+        xs = self.m,
+    )
+
+    map call ROW(
+        n  = split self.ns,
+        xs = self.xs,
+    )
+
+    return (
+        over      = OVER,
+        over_none = OVER_NONE,
+        over_null = OVER_NULL,
+        over_one  = OVER_ONE,
+        over_lit  = OVER_LIT,
+        keyed     = KEYED,
+        rows      = ROW,
+    )
+}
+
+call GATE_MAPPED(
+    xs      = [1, 2, 3, 4, 6],
+    none    = [],
+    null_xs = null,
+    one     = [2],
+    m       = {
+        "b": 1,
+        "a": 2,
+        "c": 3,
+    },
+    ns      = [1, 2, 3],
+)

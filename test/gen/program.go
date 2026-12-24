@@ -43,6 +43,8 @@ type Stage struct {
 	ChunkIn  []Param `json:"chunk_in,omitempty"`
 	ChunkOut []Param `json:"chunk_out,omitempty"`
 	Fail     *Fail   `json:"fail,omitempty"`
+	// PathStrings makes the stage's string outputs name files it writes.
+	PathStrings bool `json:"path_strings,omitempty"`
 }
 
 // Fail makes a stage fail in Phase whenever the hash of its inputs is a

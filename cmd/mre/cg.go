@@ -276,7 +276,7 @@ func (p *postFlags) post(g *cg.Graph, inst cg.Instance, done finished, staged sh
 // publishes them as mrp does: the manifest of the published tree and the
 // outs JSON naming it. It reads the staged outs' skeletons, never the
 // bytes of a file a stage task wrote.
-func runOuts(ctx context.Context, argv []string) error {
+func runOuts(_ context.Context, argv []string) error {
 	fs := flag.NewFlagSet("outs", flag.ContinueOnError)
 	gf := addGraph(fs)
 	manifest := fs.String("manifest", "publish.json", "file to write the published tree's entries to, each its path in the tree and where the task that wrote it keeps it; a file no stage task wrote is copied into external/ beside it")
@@ -320,7 +320,7 @@ func runOuts(ctx context.Context, argv []string) error {
 	}
 
 	spec := cg.OutsSpec{In: in, Values: values, Refs: *refs, Locations: locs, EntryFiles: files, Work: *work, Manifest: *manifest, OutsJSON: *outsJSON}
-	if err := g.WriteOuts(ctx, spec); err != nil {
+	if err := g.WriteOuts(spec); err != nil {
 		return fmt.Errorf("outs: %w", err)
 	}
 

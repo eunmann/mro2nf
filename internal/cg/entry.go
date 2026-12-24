@@ -527,7 +527,7 @@ func (g *Graph) entryFiles(st *syntax.CallGraphStage, n TopoNode, wt Topology, p
 	var roots []string
 
 	for _, r := range n.Roots {
-		if slices.ContainsFunc(wt.Roots, func(x TopoRoot) bool { return x.Fqid == r && x.Producer == "" }) {
+		if slices.ContainsFunc(wt.Roots, func(x TopoRoot) bool { return x.Fqid == r && len(x.Producers) == 0 }) {
 			roots = append(roots, r)
 		}
 	}

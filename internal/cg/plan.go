@@ -163,11 +163,11 @@ func EncodeElement(el Element) (string, error) {
 	return base64.StdEncoding.EncodeToString(raw), nil
 }
 
-// entryForks are the forks of the witness's entry-fed roots, and of its
-// stage-fed roots the invocation's entry fixes (TopoRoot.Entry), keyed by
-// the witness's outer roots: a root the invocation gives a fork set of
-// known length repeats it under every fork of the outer roots the
-// witness's varies with.
+// entryForks are the forks of the witness's entry-fed roots, and those of
+// its stage-fed roots the invocation's entry fixes (TopoRoot.Entry), all or
+// some, keyed by the witness's outer roots: a root the invocation gives a
+// fork set of known length repeats it under every fork of the outer roots
+// the witness's varies with.
 func (g *Graph) entryForks(wt Topology, scratch string) (map[string][]PlanFork, *plannedForks, error) {
 	dir := filepath.Join(scratch, "entry")
 	if err := g.PostEntry(dir); err != nil {
@@ -175,15 +175,26 @@ func (g *Graph) entryForks(wt Topology, scratch string) (map[string][]PlanFork, 
 	}
 
 	own := map[string][]Element{}
+
+	var partial []TopoRoot
+
 	roots := slices.Clone(wt.Roots)
 
 	for x, r := range roots {
-		if r.Producer != "" {
-			if root, ok := g.roots[r.Fqid]; !r.Entry || !ok || len(g.rootCountRefs(root)) > 0 {
+		if len(r.Producers) > 0 {
+			root, ok := g.roots[r.Fqid]
+			if !r.Entry || !ok {
 				continue
 			}
 
-			roots[x].Producer = ""
+			switch stages, plan := g.writers(root); {
+			case !plan:
+				continue
+			case len(stages) > 0:
+				partial = append(partial, r)
+			default:
+				roots[x].Producers = nil
+			}
 		}
 
 		els, err := g.readElements(filepath.Join(dir, r.Fqid))
@@ -194,7 +205,25 @@ func (g *Graph) entryForks(wt Topology, scratch string) (map[string][]PlanFork, 
 		own[r.Fqid] = els
 	}
 
-	return planEntry(roots, own)
+	forks, planned, err := planEntry(roots, own)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	sort.SliceStable(partial, func(i, j int) bool { return len(partial[i].Outer) < len(partial[j].Outer) })
+
+	for _, r := range partial {
+		if forks[r.Fqid], err = planned.plan(r, own[r.Fqid]); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	// PLAN fixes some of their forks only, so nothing else enumerates them.
+	for _, r := range partial {
+		delete(planned.by, r.Fqid)
+	}
+
+	return forks, planned, nil
 }
 
 // planEntry plans the forks own holds of each entry-fed root, outer roots
@@ -208,7 +237,7 @@ func planEntry(wtRoots []TopoRoot, own map[string][]Element) (map[string][]PlanF
 	out := map[string][]PlanFork{}
 
 	for _, r := range roots {
-		if r.Producer != "" {
+		if len(r.Producers) > 0 {
 			continue
 		}
 

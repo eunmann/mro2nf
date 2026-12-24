@@ -1,0 +1,57 @@
+{
+    "no_rows": [],
+    "one": {
+        "ms": {
+            "a": 20,
+            "b": null
+        },
+        "ys": [
+            null,
+            null,
+            null,
+            40,
+            null
+        ]
+    },
+    "rows": [
+        {
+            "ms": {
+                "a": 20,
+                "b": 10
+            },
+            "ys": [
+                10,
+                null,
+                null,
+                40,
+                50
+            ]
+        },
+        {
+            "ms": {
+                "a": 20,
+                "b": null
+            },
+            "ys": [
+                null,
+                null,
+                null,
+                40,
+                null
+            ]
+        },
+        {
+            "ms": {
+                "a": 20,
+                "b": 10
+            },
+            "ys": [
+                10,
+                null,
+                null,
+                40,
+                50
+            ]
+        }
+    ]
+}

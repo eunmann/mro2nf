@@ -249,33 +249,6 @@ func hasOutputs(st *syntax.CallGraphStage) bool {
 	return ps != nil && len(ps.List) > 0
 }
 
-// instances collects root's indices from the forks of the staged instances
-// of every stage forked on root that agree with outer.
-func (s *stagedStore) instances(root *syntax.CallGraphStage, outer Fork) []syntax.CollectionIndex {
-	seen := map[string]bool{}
-
-	var out []syntax.CollectionIndex
-
-	for _, forks := range s.forks {
-		for _, f := range forks {
-			p, ok := f.rootPart(root)
-			if !ok || !agrees(f, outer) {
-				continue
-			}
-
-			k := Fork{p}.key()
-			if !seen[k] {
-				seen[k] = true
-				out = append(out, p.Index)
-			}
-		}
-	}
-
-	slices.SortFunc(out, compareIndex)
-
-	return out
-}
-
 // agrees reports whether f and outer give every root they share the same
 // index.
 func agrees(f, outer Fork) bool {
@@ -286,23 +259,6 @@ func agrees(f, outer Fork) bool {
 	}
 
 	return true
-}
-
-// compareIndex orders indices as mrp orders forks: array position, or map
-// keys in byte order.
-func compareIndex(a, b syntax.CollectionIndex) int {
-	if a.Mode() == syntax.ModeMapCall {
-		switch {
-		case a.MapKey() < b.MapKey():
-			return -1
-		case a.MapKey() > b.MapKey():
-			return 1
-		default:
-			return 0
-		}
-	}
-
-	return a.ArrayIndex() - b.ArrayIndex()
 }
 
 func (s *stagedStore) element(root *syntax.CallGraphStage, f Fork) (json.RawMessage, bool, error) {
@@ -325,8 +281,6 @@ type emptyStore struct{}
 func (emptyStore) outs(st *syntax.CallGraphStage, f Fork) (core.LazyArgumentMap, error) {
 	return nil, fmt.Errorf("outs of %s at fork %s: %w", st.Fqid, f, ErrNotStaged)
 }
-
-func (emptyStore) instances(*syntax.CallGraphStage, Fork) []syntax.CollectionIndex { return nil }
 
 func (emptyStore) element(*syntax.CallGraphStage, Fork) (json.RawMessage, bool, error) {
 	return nil, false, nil

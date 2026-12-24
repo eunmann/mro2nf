@@ -31,9 +31,6 @@ type store interface {
 	// outs returns the outs stage st wrote at fork f (f has one part per
 	// root of st), or an error wrapping ErrNotStaged.
 	outs(st *syntax.CallGraphStage, f Fork) (core.LazyArgumentMap, error)
-	// instances returns root's indices under outer as the staged instances
-	// of the stages forked on root record them, in mrp's order.
-	instances(root *syntax.CallGraphStage, outer Fork) []syntax.CollectionIndex
 	// element returns the staged fork element of root at f, the fork of
 	// root's outer roots plus root's own part: its element of root's own
 	// source. It is false when no element is staged or it carries no value.

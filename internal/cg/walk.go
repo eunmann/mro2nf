@@ -16,6 +16,12 @@ type bindingWalk struct {
 	g      *Graph
 	reader *readerSplits
 	visit  func(ref *syntax.RefExp, ctx []splitCtx)
+	// zip, if set, is called with each partner an element of a literal is
+	// (readerSplits.element), within the splits that enclose it.
+	zip func(p partner, ctx []splitCtx)
+	// whole, if set, is called with each reader root whose split reads more
+	// of a stage's outs than its element.
+	whole func(root *syntax.CallGraphStage)
 }
 
 // splitCtx is an enclosing split over the reader root root, at its element
@@ -32,10 +38,16 @@ type splitCtx struct {
 
 // readerSplits are the splits of one reader's bindings the walk tells
 // apart: those a staged element serves, and those over the reader's own
-// roots, own. A nil one is the pipeline outs', which have neither.
+// roots, own. Of a split of the literal of collections a root's own forks
+// come from, which the root's fork element serves too, literal is what else
+// it reads (ownLiteral), and of a split of any other such literal, element
+// is the partner a split of one of its collections is, if set. A nil one is
+// the pipeline outs', which have none.
 type readerSplits struct {
-	served func(*syntax.SplitExp) bool
-	own    syntax.ForkRootList
+	served  func(*syntax.SplitExp) bool
+	literal func(*syntax.SplitExp) (syntax.Exp, bool)
+	element func(*syntax.SplitExp) (partner, bool)
+	own     syntax.ForkRootList
 }
 
 // readerSplitsOf are st's splits: a split of a stage output other than a
@@ -53,6 +65,14 @@ func (g *Graph) readerSplitsOf(st *syntax.CallGraphStage) *readerSplits {
 
 		return ok && r != nil && g.ownSource(r, ref)
 	}
+	in.literal = func(x *syntax.SplitExp) (syntax.Exp, bool) {
+		if r := in.root(x.Call); r != nil {
+			return g.ownLiteral(r, x.Value)
+		}
+
+		return nil, false
+	}
+	in.element = func(x *syntax.SplitExp) (partner, bool) { return g.partnerOf(st, x) }
 
 	return in
 }
@@ -114,7 +134,14 @@ func (w *bindingWalk) split(x *syntax.SplitExp, ctx []splitCtx) {
 			w.exp(d.Disabled, ctx)
 		}
 	case r != nil:
-		w.collection(r, x.Value, ctx)
+		v := x.Value
+		if w.reader.literal != nil {
+			if gates, ok := w.reader.literal(x); ok {
+				v = gates
+			}
+		}
+
+		w.collection(forked{r, x.Type}, v, ctx)
 	default:
 		w.exp(x.Value, ctx)
 	}
@@ -123,7 +150,7 @@ func (w *bindingWalk) split(x *syntax.SplitExp, ctx []splitCtx) {
 // merge visits x where the reader resolves it. A merge over a root whose
 // forks a stage fixes takes them from the root's source, as mrp does: the
 // instances it gathers are no count of them, as a disabled one posts none.
-// It reads what counting them reads (Graph.countReads), not the source's
+// It reads what counting them reads (Graph.countAt), not the source's
 // every value. Its fork node only names the node whose forks it gathers and
 // constrains them (core/resolve.go:330-348 resolveMerge), so no value of it
 // is read.
@@ -137,9 +164,10 @@ func (w *bindingWalk) merge(x *syntax.MergeExp, ctx []splitCtx) {
 }
 
 // countReads visits what counting the forks the merge x gathers reads
-// (Graph.mergeCounted, Graph.countReads), each at the indices of the outer
+// (Graph.mergeCounted, Graph.countAt), each at the indices of the outer
 // roots the merge's constraint fixes, where the merge resolves it
-// (mergeIndices).
+// (mergeIndices), and only at the reader's own elements of the literals its
+// roots split.
 func (w *bindingWalk) countReads(x *syntax.MergeExp, ctx []splitCtx) {
 	root, ok := w.g.mergeCounted(x, w.reader.forkRoots())
 	if !ok {
@@ -148,9 +176,19 @@ func (w *bindingWalk) countReads(x *syntax.MergeExp, ctx []splitCtx) {
 
 	constraint := mergeConstraint(x)
 
-	for _, r := range w.g.countReads(root) {
-		at := *r
-		at.Forks = maps.Clone(r.Forks)
+	fixed := map[*syntax.CallStm]syntax.CollectionIndex{}
+	if constraint != nil {
+		maps.Copy(fixed, constraint.Forks)
+	}
+
+	for _, r := range w.g.countAt(root, fixed).reads {
+		in, ok := w.within(r.within, ctx)
+		if !ok {
+			continue
+		}
+
+		at := *r.ref
+		at.Forks = maps.Clone(r.ref.Forks)
 
 		if at.Forks == nil {
 			at.Forks = map[*syntax.CallStm]syntax.CollectionIndex{}
@@ -166,60 +204,148 @@ func (w *bindingWalk) countReads(x *syntax.MergeExp, ctx []splitCtx) {
 			}
 		}
 
-		w.visit(&at, ctx)
+		w.visit(&at, in)
 	}
+}
+
+// within is ctx and the elements at that the reader's roots split, and
+// whether any fork of the reader is at all of them.
+func (w *bindingWalk) within(at []literalAt, ctx []splitCtx) ([]splitCtx, bool) {
+	out := slices.Clip(ctx)
+
+	for _, l := range at {
+		r := w.reader.root(l.call)
+		if r == nil {
+			continue
+		}
+
+		i := slices.IndexFunc(out, func(c splitCtx) bool { return c.root == r && c.merge == nil })
+
+		switch {
+		case i < 0:
+			out = append(out, splitCtx{root: r, idx: l.idx, keys: l.keys, ord: l.ord, n: l.n})
+		case out[i].ord != l.ord:
+			return nil, false
+		}
+	}
+
+	return out, true
+}
+
+// forked is a reader root a split forks, over a collection of type typ.
+type forked struct {
+	root *syntax.CallGraphStage
+	typ  syntax.Type
 }
 
 // collection visits v, the collection a split over the reader root r forks,
 // element by element. A merge there is of the forks at the reader's own
 // element, one instance its fork names, so it reads the merged value and
 // nothing counting the merge's forks reads, which grows with their number.
-func (w *bindingWalk) collection(r *syntax.CallGraphStage, v syntax.Exp, ctx []splitCtx) {
+func (w *bindingWalk) collection(r forked, v syntax.Exp, ctx []splitCtx) {
 	switch x := v.(type) {
 	case *syntax.ArrayExp:
 		for i, el := range x.Value {
-			w.exp(el, append(slices.Clip(ctx), splitCtx{root: r, idx: ArrayIndex(i), ord: i, n: len(x.Value)}))
+			w.exp(el, append(slices.Clip(ctx), splitCtx{root: r.root, idx: ArrayIndex(i), ord: i, n: len(x.Value)}))
 		}
 	case *syntax.MapExp:
 		keys := slices.Sorted(maps.Keys(x.Value))
 		for i, k := range keys {
-			w.exp(x.Value[k], append(slices.Clip(ctx), splitCtx{root: r, idx: MapKey(k), keys: x.Value, ord: i, n: len(keys)}))
+			w.exp(x.Value[k], append(slices.Clip(ctx), splitCtx{root: r.root, idx: MapKey(k), keys: x.Value, ord: i, n: len(keys)}))
 		}
 	case *syntax.MergeExp:
 		if !w.g.mergeGathersNone(x, w.reader.forkRoots()) {
-			w.exp(x.Value, append(slices.Clip(ctx), splitCtx{root: r, merge: x.Call}))
+			w.exp(x.Value, append(slices.Clip(ctx), splitCtx{root: r.root, merge: x.Call}))
 		}
 	case *syntax.DisabledExp:
 		w.exp(x.Disabled, ctx)
 		w.collection(r, x.Value, ctx)
 	case *syntax.SplitExp:
 		if o := w.reader.root(x.Call); o != nil && !w.reader.isServed(x) {
-			w.nested(r, o, x.Value, ctx)
+			w.nested(r, []forked{{o, x.Type}}, x.Value, ctx)
 		} else {
+			w.wholly(r)
 			w.split(x, ctx)
 		}
+	case *syntax.RefExp:
+		w.wholly(r)
+		w.exp(x, ctx)
 	default:
 		w.exp(v, ctx)
 	}
 }
 
-// nested visits v, a collection of r's collections, one per fork of the
-// reader root o.
-func (w *bindingWalk) nested(r, o *syntax.CallGraphStage, v syntax.Exp, ctx []splitCtx) {
+func (w *bindingWalk) wholly(r forked) {
+	if w.whole != nil {
+		w.whole(r.root)
+	}
+}
+
+// element visits v, the collection r's split forks at one element of a
+// literal, ctx: where it is a stage output r's split is a partner of, only
+// its gate.
+func (w *bindingWalk) element(r forked, v syntax.Exp, ctx []splitCtx) {
+	if w.reader.element == nil {
+		w.collection(r, v, ctx)
+
+		return
+	}
+
+	p, ok := w.reader.element(&syntax.SplitExp{Value: v, Call: r.root.Call(), Type: r.typ, Source: r.root.Split().Source})
+	if !ok {
+		w.collection(r, v, ctx)
+
+		return
+	}
+
+	if w.zip != nil {
+		w.zip(p, ctx)
+	}
+
+	if d, ok := v.(*syntax.DisabledExp); ok {
+		w.exp(d.Disabled, ctx)
+	}
+}
+
+// nested visits v, what the splits over the reader roots outers fork, the
+// innermost root's first, into r's collections: the last of them takes the
+// elements of v.
+func (w *bindingWalk) nested(r forked, outers []forked, v syntax.Exp, ctx []splitCtx) {
+	if len(outers) == 0 {
+		w.element(r, v, ctx)
+
+		return
+	}
+
+	o, rest := outers[len(outers)-1], outers[:len(outers)-1]
+
 	switch x := v.(type) {
 	case *syntax.ArrayExp:
 		for i, el := range x.Value {
-			w.collection(r, el, append(slices.Clip(ctx), splitCtx{root: o, idx: ArrayIndex(i), ord: i, n: len(x.Value)}))
+			w.nested(r, rest, el, append(slices.Clip(ctx), splitCtx{root: o.root, idx: ArrayIndex(i), ord: i, n: len(x.Value)}))
 		}
 	case *syntax.MapExp:
 		keys := slices.Sorted(maps.Keys(x.Value))
 		for i, k := range keys {
-			w.collection(r, x.Value[k], append(slices.Clip(ctx), splitCtx{root: o, idx: MapKey(k), keys: x.Value, ord: i, n: len(keys)}))
+			w.nested(r, rest, x.Value[k], append(slices.Clip(ctx), splitCtx{root: o.root, idx: MapKey(k), keys: x.Value, ord: i, n: len(keys)}))
 		}
 	case *syntax.DisabledExp:
 		w.exp(x.Disabled, ctx)
-		w.nested(r, o, x.Value, ctx)
+		w.nested(r, outers, x.Value, ctx)
+	case *syntax.SplitExp:
+		if p := w.reader.root(x.Call); p != nil && !w.reader.isServed(x) {
+			w.nested(r, append(slices.Clip(outers), forked{p, x.Type}), x.Value, ctx)
+
+			return
+		}
+
+		w.wholly(r)
+		w.collection(o, v, ctx)
 	default:
+		if len(v.FindRefs()) > 0 {
+			w.wholly(r)
+		}
+
 		w.collection(o, v, ctx)
 	}
 }

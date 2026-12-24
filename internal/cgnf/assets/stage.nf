@@ -658,6 +658,7 @@ workflow ELEMENTS {
 // posted by the instance of that stage agreeing with it on the stage's
 // roots, at positions at, or, where it has none, its absent record, which
 // reads null or a missing element as mrp reads the output's element there.
+// With limits, only an instance that meets one gets it (within).
 workflow ZIP {
     take:
     inst
@@ -666,10 +667,12 @@ workflow ZIP {
     partner
     token
     absent
+    limits
 
     main:
     out = inst.map { k, fs, es, tk -> [k[at], k, fs, es, tk] }.combine(forks.map { kq, ds -> [kq, ds.findAll { e -> itemParent(e) == partner }.collectEntries { e -> [(itemName(e)): e] }] }, by: 0).map { _q, k, fs, es, tk, m ->
-        [k, fs, es + ([m[tk[token]] ?: m[absent]] - [null]), tk]
+        def mine = !limits || limits.any { l -> within(k, l) }
+        [k, fs, mine ? es + ([m[tk[token]] ?: m[absent]] - [null]) : es, tk]
     }
     emit:
     out
@@ -951,11 +954,16 @@ def readOnce(List us) {
     return first.collectMany { ku, es -> es.collect { e -> [ku, e] } }
 }
 
+// within is whether instance key k meets a pattern's limits.
+def within(List k, List limits) {
+    return limits.every { g -> k[g[0]] in g[1] }
+}
+
 // needed is, of each pattern whose limits instance key k meets, the key it
 // joins k to the upstream's instances by: the pattern's index, then k's
 // ordinals at the pattern's positions mine.
 def needed(List k, List patterns) {
-    return (0..<patterns.size()).findAll { x -> patterns[x][0].every { g -> k[g[0]] in g[1] } }.collect { x -> [x] + k[patterns[x][1]] }
+    return (0..<patterns.size()).findAll { x -> within(k, patterns[x][0]) }.collect { x -> [x] + k[patterns[x][1]] }
 }
 
 // planned is the meta of a node's tasks: the one every task shares, with

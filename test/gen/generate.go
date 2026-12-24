@@ -23,11 +23,17 @@ func Generate(seed uint64) (*Program, error) {
 	var lastErr error
 
 	for attempt := range uint64(maxAttempts) {
-		p := build(seed, attempt)
+		p := build(seed, attempt, false)
 		if err := Validate(p); err != nil {
 			lastErr = err
 
 			continue
+		}
+
+		// The compiler may reject an added shape: the seed is then the
+		// program without.
+		if shaped := build(seed, attempt, true); Validate(shaped) == nil {
+			return shaped, nil
 		}
 
 		return p, nil
@@ -44,7 +50,9 @@ type generator struct {
 	failing bool
 }
 
-func build(seed, attempt uint64) *Program {
+// build draws the candidate program of seed and attempt, and, with shapes,
+// the calls addShapes and addElementReads add to it.
+func build(seed, attempt uint64, shapes bool) *Program {
 	g := &generator{
 		r:     rand.New(rand.NewPCG(seed, attempt)),
 		prog:  &Program{Seed: seed, Attempt: attempt},
@@ -55,6 +63,11 @@ func build(seed, attempt uint64) *Program {
 	g.structs()
 
 	top := g.pipeline("TOP", 0, nil, false)
+	if shapes {
+		g.addShapes(top)
+		g.addElementReads(top)
+	}
+
 	g.prog.Pipelines = append(g.prog.Pipelines, top.p)
 	g.prog.Entry = top.entry
 

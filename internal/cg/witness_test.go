@@ -139,7 +139,7 @@ func TestCoversRefuses(t *testing.T) {
 		"node":        {Nodes: []TopoNode{{Fqid: "P.C", Stage: "C"}}},
 		"roots":       {Nodes: []TopoNode{{Fqid: "P.A", Stage: "A", Roots: []string{"P.B"}}}},
 		"read":        {Nodes: []TopoNode{{Fqid: "P.B", Stage: "B", Roots: []string{"P.B"}, Reads: []Read{{Node: "P.A"}}}}},
-		"feed":        {Nodes: w.Nodes[1:], Roots: []TopoRoot{{Fqid: "P.B", Producer: "P.A"}}},
+		"feed":        {Nodes: w.Nodes[1:], Roots: []TopoRoot{{Fqid: "P.B", Producers: []string{"P.A"}}}},
 		"fewer roots": fewer,
 	} {
 		if err := w.Covers(r); !errors.Is(err, errUncovered) {

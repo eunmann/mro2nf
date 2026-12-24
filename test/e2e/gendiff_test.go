@@ -77,13 +77,26 @@ import (
 // genSmokeSeeds are the seeds every PR runs: between them their programs
 // reach every construct and corpus value test/gen covers (gen.Features) at
 // least once, mrp runs each of them, and mro2nf matches mrp on every leg.
-var genSmokeSeeds = []uint64{1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13, 14, 15, 22, 43, 108, 154, 192, 193, 246}
+var genSmokeSeeds = []uint64{1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13, 14, 17, 22, 43, 154, 192, 193, 246, 292}
 
-// genLegs are the transpiles every program runs under.
-var genLegs = []genLeg{{name: "default"}}
+// genLegs are the runs a program gets.
+var genLegs = []genLeg{{name: "default"}, {name: "cloud", cloud: true}}
 
+// genLeg is one run of a program's project; a cloud one is under
+// cloudConfig, where a file an element does not hold is missing.
 type genLeg struct {
-	name string
+	name  string
+	cloud bool
+}
+
+// genLegsOf are the legs prog runs: only one whose map calls read an
+// element at several types pays for the cloud leg.
+func genLegsOf(prog *gen.Program) []genLeg {
+	if gen.Features(prog)[gen.FeatureElementReads] {
+		return genLegs
+	}
+
+	return genLegs[:1]
 }
 
 // genEnv is how TestGenDiff runs: the oracle, the binaries under test, the
@@ -714,6 +727,8 @@ func evalGenProgram(t *testing.T, env genEnv, prog *gen.Program) (genVerdict, er
 
 	defer func() { _ = os.RemoveAll(work) }()
 
+	env.legs = genLegsOf(prog)
+
 	dir := filepath.Join(work, "fixture")
 	if err := prog.WriteFixture(dir); err != nil {
 		return genVerdict{}, err
@@ -894,6 +909,11 @@ func runGenLeg(t *testing.T, env genEnv, leg genLeg, dir, work string, mrp runOu
 
 	proj := genLegProj(work, leg)
 	fixture := filepath.Base(dir)
+
+	if leg.cloud {
+		return runGenCloudLeg(t, env, leg, fixture, work, mrp)
+	}
+
 	runErr := runNextflow(t, proj, append(mrpPoolArgs(t, proj), "-with-trace", "trace.txt")...)
 	recovered := errors.Is(runErr, errFailedAttempt)
 
@@ -931,6 +951,29 @@ func runGenLeg(t *testing.T, env genEnv, leg genLeg, dir, work string, mrp runOu
 	}
 
 	return v, nil
+}
+
+// runGenCloudLeg runs the leg's project under cloudConfig and diffs its
+// outputs with mrp's. A scratch dir is gone after its task, and with it the
+// stage metadata the other checks read, so a program mrp fails, whose
+// failures those attribute, is left to the other leg.
+func runGenCloudLeg(t *testing.T, env genEnv, leg genLeg, fixture, work string, mrp runOutcome) (genVerdict, error) {
+	t.Helper()
+
+	if mrp.Failed {
+		return genVerdict{}, nil
+	}
+
+	proj := genLegProj(work, leg)
+	writeCloudConfig(t, proj)
+
+	if err := runNextflow(t, proj, append(mrpPoolArgs(t, proj), "-c", "cloud.config")...); err != nil {
+		return outcomeVerdict(leg.name, mrp, failedWith(nil), err.Error()), nil
+	}
+
+	findings, err := genPublishedFindings(env.allow, leg.name, fixture, filepath.Join(work, "mrp"), filepath.Join(proj, "results"))
+
+	return genVerdict{findings: findings}, err
 }
 
 // stageTasksVerdict holds the leg's stage tasks in proj to the jobs mrp ran

@@ -79,7 +79,7 @@ workflow {
     def inst = (0..<n).collect { i -> [[i], [], [], [i.toString()]] }
     def ds = (0..<n).collect { i -> file("w/forks/p/${i}") }
     def t0 = System.nanoTime()
-    ZIP(channel.fromList(inst), channel.of([[], ds]), [], 'p', 0, 'absent').count().view { _c -> "GROUPED_MS ${(System.nanoTime() - t0).intdiv(1000000)}" }
+    ZIP(channel.fromList(inst), channel.of([[], ds]), [], 'p', 0, 'absent', []).count().view { _c -> "GROUPED_MS ${(System.nanoTime() - t0).intdiv(1000000)}" }
 }
 `,
 	"outs": `include { refBundles } from './stage.nf'

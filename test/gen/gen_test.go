@@ -67,6 +67,46 @@ func TestGeneratedProgramsCompile(t *testing.T) {
 	}
 }
 
+// TestShapesOnlyAdd checks addShapes keeps what a seed gives without it: the
+// program's stages, pipelines and entry bindings, the entry pipeline's calls
+// and returns first, and that the compiler mostly accepts what it adds.
+func TestShapesOnlyAdd(t *testing.T) {
+	added, rejected := 0, 0
+
+	for seed := uint64(1); seed <= 200; seed++ {
+		p := mustGenerate(t, seed)
+		base := build(seed, p.Attempt, false)
+
+		shaped := build(seed, p.Attempt, true)
+		if shaped.Key() == base.Key() {
+			continue
+		}
+
+		added++
+
+		if p.Key() != shaped.Key() {
+			rejected++
+
+			continue
+		}
+
+		top, was := p.EntryPipeline(), base.EntryPipeline()
+		p.Structs = p.Structs[:len(base.Structs)]
+		p.Stages, p.Entry = p.Stages[:len(base.Stages)], p.Entry[:len(base.Entry)]
+		top.In, top.Out = top.In[:len(was.In)], top.Out[:len(was.Out)]
+		top.Calls, top.Return = top.Calls[:len(was.Calls)], top.Return[:len(was.Return)]
+		p.Pipelines = append(p.Pipelines[:len(base.Pipelines)-1], top)
+
+		if p.Key() != base.Key() {
+			t.Errorf("seed %d: the program with shapes is not the one without and more", seed)
+		}
+	}
+
+	if added < 40 || rejected > added/10 {
+		t.Errorf("shapes added to %d of 200 seeds' programs, %d of them rejected", added, rejected)
+	}
+}
+
 // TestGrammarCoverage checks the seeds reach every construct and corpus value
 // the differential is meant to explore.
 func TestGrammarCoverage(t *testing.T) {
@@ -81,6 +121,9 @@ func TestGrammarCoverage(t *testing.T) {
 		"bind:whole-ref-mapped", "bind:whole-ref-disabled", "bind:int-as-float",
 		"value:null", "value:empty-array", "value:empty-map", "value:float-at-least-1e6",
 		"value:float-at-most-1e-6", "value:negative-zero", "value:int-beyond-2^53", "value:marker-string",
+		"shape:gate-by-map-call", "shape:gate-by-literal", "shape:split-literal-of-calls", "shape:in-mapped-sub",
+		"shape:gated-literal-element", "shape:zip-literals-of-calls",
+		FeatureElementReads, "shape:untyped-map-beside-literal", "shape:string-as-file",
 		"key:empty", "key:tilde", "key:contains-tilde", "key:newline", "key:unicode", "key:numeric",
 	}
 

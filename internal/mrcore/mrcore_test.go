@@ -674,3 +674,82 @@ func TestPipelineOutputs(t *testing.T) {
 		t.Errorf("PipelineOutputs without SUMM staged: %v, want ErrNotStaged", err)
 	}
 }
+
+const gatedBelow = `
+stage FLAG(
+    in  int  x,
+    out bool off,
+    src py   "s",
+)
+
+pipeline INNER(
+    in  int   x,
+    out int[] ys,
+)
+{
+    call FLAG(
+        x = self.x,
+    )
+
+    call MK as XS() using (
+        disabled = FLAG.off,
+    )
+
+    map call SQ(
+        x = split XS.xs,
+        z = 0,
+    )
+
+    return (
+        ys = SQ.y,
+    )
+}
+
+pipeline TOP(
+    out INNER[] rows,
+)
+{
+    call FLAG as OFF(
+        x = 1,
+    )
+
+    call MK()
+
+    map call INNER(
+        x = split MK.xs,
+    ) using (
+        disabled = OFF.off,
+    )
+
+    return (
+        rows = INNER,
+    )
+}
+
+call TOP()
+`
+
+// TestGatherOfUnrunGates: the null forks of a disabled map call gather
+// without the gates below them, whose stages never ran; an enabled call's
+// gather fails on a gate the task did not stage.
+func TestGatherOfUnrunGates(t *testing.T) {
+	s := fakeStore{outs: map[string]string{
+		"TOP.MK|":  `{"xs":[1,2],"m":{},"few":{},"short":[]}`,
+		"TOP.OFF|": `{"off":true}`,
+	}}
+
+	v, _, err := compile(t, gatedBelow, s).PipelineOutputs("TOP", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := compact(t, v); got != `{"rows":[null,null]}` {
+		t.Errorf("TOP outs = %s", got)
+	}
+
+	s.outs["TOP.OFF|"] = `{"off":false}`
+
+	if v, _, err := compile(t, gatedBelow, s).PipelineOutputs("TOP", nil); !errors.Is(err, ErrNotStaged) {
+		t.Errorf("TOP outs without INNER's gates staged = %v, %v; want ErrNotStaged", v, err)
+	}
+}

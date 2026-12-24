@@ -1338,42 +1338,6 @@ func (self *Fork) getUnmatchedForkParts(bNode *Node) []*ForkSourcePart {
 	return self.forkId.getUnmatchedForkParts(bNode)
 }
 
-func (self *Fork) getDisabledSource(exp *syntax.DisabledExp) (syntax.Exp, error) {
-	// If the source was disabled, we've got a null fork.
-	ready, result, err := self.node.top.resolve(exp.Disabled,
-		self.node.top.types.Get(syntax.TypeId{Tname: syntax.KindBool}),
-		self.forkId, readSizeLimit)
-	if err != nil {
-		return nil, err
-	}
-	if !ready {
-		panic("disabled binding " + exp.Disabled.GoString() + " was not ready")
-	}
-	if result == nil {
-		return nil, nil
-	}
-	switch result := result.(type) {
-	case *syntax.BoolExp:
-		if result.Value {
-			return nil, nil
-		}
-		return exp.Value, nil
-	case *syntax.NullExp:
-		return nil, nil
-	case json.RawMessage:
-		var b bool
-		if err := json.Unmarshal(result, &b); err != nil {
-			return nil, err
-		}
-		if b {
-			return nil, nil
-		}
-		return exp.Value, nil
-	default:
-		panic(fmt.Sprintf("invalid type %T for disabled binding", result))
-	}
-}
-
 func (self *Fork) expandForkPartFromSource(must bool,
 	i int, part *ForkSourcePart,
 	split *syntax.SplitExp,

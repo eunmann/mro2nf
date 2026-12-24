@@ -23,8 +23,8 @@ type postReaders struct {
 }
 
 // rootKey is a fork root: its split, in Martian's JSON form of a call
-// graph, the collection type that form omits and an element is written
-// with, and the roots its forks vary with.
+// graph, the collection type its readers read, which that form omits, and
+// the roots its forks vary with.
 type rootKey struct {
 	Fqid  string           `json:"fqid"`
 	Split *syntax.SplitExp `json:"split"`
@@ -32,23 +32,31 @@ type rootKey struct {
 	Outer []string         `json:"outer"`
 }
 
+// fedRoot is a root whose forks the post writes, and the types its fork
+// elements are read as, which decide the files each holds.
 type fedRoot struct {
 	Root  rootKey   `json:"root"`
 	Outer []rootKey `json:"outer"`
+	Reads []string  `json:"reads"`
+
+	reads []syntax.Type
 }
 
-// rootZip is a partner: its dir, its split and the split's collection type.
+// rootZip is a partner: its dir, its split and the types it is read as.
 type rootZip struct {
 	Name  string           `json:"name"`
 	Root  string           `json:"root"`
 	Split *syntax.SplitExp `json:"split"`
-	Type  string           `json:"type"`
+	Reads []string         `json:"reads"`
+
+	reads []syntax.Type
 }
 
 type gateKey struct {
-	Node    string     `json:"node"`
-	Binding syntax.Exp `json:"binding"`
-	Roots   []rootKey  `json:"roots"`
+	Node    string            `json:"node"`
+	Binding syntax.Exp        `json:"binding"`
+	Roots   []rootKey         `json:"roots"`
+	Align   map[string]string `json:"align,omitempty"`
 }
 
 func (g *Graph) postReaders(st *syntax.CallGraphStage) (postReaders, error) {
@@ -63,8 +71,9 @@ func (g *Graph) postReaders(st *syntax.CallGraphStage) (postReaders, error) {
 		out.Outs = append(out.Outs, p.Id)
 	}
 
-	for _, root := range g.fedBy(st.Fqid) {
-		out.Roots = append(out.Roots, fedRoot{Root: g.rootKey(root), Outer: g.rootKeys(g.outerRoots(root))})
+	for _, root := range g.writtenBy(st.Fqid) {
+		reads := g.ownReads[root.Fqid]
+		out.Roots = append(out.Roots, fedRoot{Root: g.rootKey(root), Outer: g.rootKeys(g.outerRoots(root)), Reads: typeNames(reads), reads: reads})
 	}
 
 	ps, err := g.partners(st.Fqid)
@@ -73,16 +82,16 @@ func (g *Graph) postReaders(st *syntax.CallGraphStage) (postReaders, error) {
 	}
 
 	for _, p := range ps {
-		out.Partners = append(out.Partners, rootZip{Name: p.dir(), Root: p.root.Fqid, Split: p.split, Type: splitType(p.split)})
+		out.Partners = append(out.Partners, rootZip{Name: p.dir(), Root: p.root.Fqid, Split: p.split, Reads: typeNames(p.reads), reads: p.reads})
 	}
 
 	for gated, d := range g.gatedBy(st.Fqid) {
-		extra, err := g.gateRoots(gated, d, st)
+		gate, err := g.gateOf(gated, d, st)
 		if err != nil {
 			return postReaders{}, err
 		}
 
-		out.Gates = append(out.Gates, gateKey{Node: gated.Fqid, Binding: d, Roots: g.rootKeys(extra)})
+		out.Gates = append(out.Gates, gateKey{Node: gated.Fqid, Binding: d, Roots: g.rootKeys(gate.extra), Align: gate.Align})
 	}
 
 	return out, nil
@@ -111,12 +120,13 @@ func splitType(sp *syntax.SplitExp) string {
 	return sp.Type.String()
 }
 
-// fedBy are the roots whose forks node's outs fix, in fqid order.
+// fedBy are the roots whose forks node's outs fix, all or those under some
+// outer forks, in fqid order.
 func (g *Graph) fedBy(node string) []*syntax.CallGraphStage {
 	var out []*syntax.CallGraphStage
 
 	for _, root := range g.sortedRoots() {
-		if p, ok := g.Producer(root); ok && p == node {
+		if slices.Contains(g.rootCountRefs(root), node) {
 			out = append(out, root)
 		}
 	}
@@ -124,15 +134,25 @@ func (g *Graph) fedBy(node string) []*syntax.CallGraphStage {
 	return out
 }
 
+// writtenBy are the roots node's post writes forks of (writers), in fqid
+// order.
+func (g *Graph) writtenBy(node string) []*syntax.CallGraphStage {
+	return slices.DeleteFunc(g.sortedRoots(), func(root *syntax.CallGraphStage) bool {
+		stages, _ := g.writers(root)
+
+		return !slices.Contains(stages, node)
+	})
+}
+
 // gatedBy yields each disable binding, of the stages in fqid order, that
-// reads node's outs alone: node's post posts its value.
+// reads node's outs: node's post posts its value where they alone fix it.
 func (g *Graph) gatedBy(node string) iter.Seq2[*syntax.CallGraphStage, syntax.Exp] {
 	return func(yield func(*syntax.CallGraphStage, syntax.Exp) bool) {
 		for _, fqid := range slices.Sorted(maps.Keys(g.stages)) {
 			st := g.stages[fqid]
 
 			for _, d := range st.Disabled() {
-				if refs := refIDs(d); len(refs) == 1 && refs[0] == node && !yield(st, d) {
+				if slices.Contains(refIDs(d), node) && !yield(st, d) {
 					return
 				}
 			}

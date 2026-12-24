@@ -1,0 +1,335 @@
+package cg
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/eunmann/mro2nf/internal/shim"
+	"github.com/eunmann/mro2nf/internal/types"
+	"github.com/martian-lang/martian/martian/syntax"
+)
+
+// errUntypedRead reports a split of a stage output whose reader's type
+// mro2nf cannot tell, nor so which of the element's files it needs.
+var errUntypedRead = errors.New("the type a split is read as is unknown")
+
+// elementType is how a post writes the elements of one stage output: params
+// walk an element for its file leaves, by the type its stage declares and by
+// each its readers take it as, since a reader may take a string as a file;
+// reads are those readers' types, whose filter of the element holds the
+// leaves they stage.
+type elementType struct {
+	params []*syntax.StructMember
+	reads  []syntax.Type
+}
+
+// leaves is whether each file leaf of raw, an element of type t, is in what
+// a reader's filter of it leaves, the part of it the reader's _args hold,
+// or nil when none is. A leaf a reader takes as a plain string is one.
+func (g *Graph) leaves(raw json.RawMessage, v any, t elementType) (func(string) bool, error) {
+	read := map[string]bool{}
+
+	for _, typ := range t.reads {
+		kept, fatal, err := typ.FilterJson(raw, g.types)
+		if err != nil && fatal {
+			// The reader fails on this element, when it runs.
+			continue
+		}
+
+		el, err := types.DecodeJSON(kept)
+		if err != nil {
+			return nil, fmt.Errorf("decode element as %s: %w", typ, err)
+		}
+
+		addStrings(el, read)
+	}
+
+	found := false
+
+	for _, p := range t.params {
+		_, err := g.Table().Apply([]*syntax.StructMember{p}, map[string]any{p.Id: v}, func(leaf string) (string, error) {
+			found = found || read[leaf]
+
+			return leaf, nil
+		})
+		if err != nil {
+			return nil, fmt.Errorf("file leaves: %w", err)
+		}
+	}
+
+	if !found {
+		return nil, nil
+	}
+
+	return func(leaf string) bool { return read[leaf] }, nil
+}
+
+func addStrings(v any, to map[string]bool) {
+	switch x := v.(type) {
+	case string:
+		to[x] = true
+	case []any:
+		for _, e := range x {
+			addStrings(e, to)
+		}
+	case types.Object:
+		for _, m := range x {
+			addStrings(m.Value, to)
+		}
+	}
+}
+
+// typedBindings are st's bindings, each split made a collection of the type
+// st's input reads there: a split keeps the type of the call it was written
+// on, which a call within a mapped pipeline may narrow.
+func (g *Graph) typedBindings(st *syntax.CallGraphStage) []syntax.Exp {
+	in := st.ResolvedInputs()
+	out := make([]syntax.Exp, 0, len(in)+len(st.Disabled()))
+
+	for _, k := range slices.Sorted(maps.Keys(in)) {
+		out = append(out, g.retype(in[k].Exp, in[k].Type))
+	}
+
+	flag := g.types.Get(syntax.TypeId{Tname: syntax.KindBool})
+	for _, d := range st.Disabled() {
+		out = append(out, g.retype(d, flag))
+	}
+
+	return out
+}
+
+// retype is e, bound to a t, with each split at the collection of what is
+// taken from it: at none where Martian has no such type, or t is nil. It
+// does not read the type e's splits have, which Martian drops for every
+// reader of a struct one of them takes as an untyped map
+// (syntax SplitExp.BindingPath).
+func (g *Graph) retype(e syntax.Exp, t syntax.Type) syntax.Exp {
+	switch x := e.(type) {
+	case *syntax.SplitExp:
+		return g.retypeSplit(x, t)
+	case *syntax.MergeExp:
+		out := *x
+		out.Value = g.retype(x.Value, g.elementOf(t))
+
+		return &out
+	case *syntax.DisabledExp:
+		out := *x
+		out.Value = g.retype(x.Value, t)
+
+		return &out
+	case *syntax.ArrayExp:
+		out := *x
+		out.Value = make([]syntax.Exp, len(x.Value))
+
+		for i, v := range x.Value {
+			out.Value[i] = g.retype(v, g.elementOf(t))
+		}
+
+		return &out
+	case *syntax.MapExp:
+		out := *x
+		out.Value = make(map[string]syntax.Exp, len(x.Value))
+
+		for k, v := range x.Value {
+			out.Value[k] = g.retype(v, g.memberOf(t, k))
+		}
+
+		return &out
+	}
+
+	return e
+}
+
+func (g *Graph) retypeSplit(x *syntax.SplitExp, t syntax.Type) *syntax.SplitExp {
+	out := *x
+	out.Type = nil
+
+	if t != nil {
+		if c, err := g.types.AddDim(t, x.Source.CallMode()); err == nil {
+			out.Type = c
+		}
+	}
+
+	out.Value = g.retype(x.Value, out.Type)
+
+	return &out
+}
+
+// elementOf is the type of an element of a collection of type t, nil when
+// t is no collection. Martian's ArrayType.ElementType is the innermost type
+// whatever the dimension, so an element of a T[][] is a T[] only one
+// dimension down.
+func (g *Graph) elementOf(t syntax.Type) syntax.Type {
+	switch ct := t.(type) {
+	case *syntax.ArrayType:
+		return g.types.GetArray(ct.Elem, ct.Dim-1)
+	case *syntax.TypedMapType:
+		return ct.Elem
+	}
+
+	return nil
+}
+
+// memberOf is the type of the value at key k of a struct or typed map of
+// type t, nil when t is neither.
+func (g *Graph) memberOf(t syntax.Type, k string) syntax.Type {
+	st, ok := t.(*syntax.StructType)
+	if !ok {
+		return g.elementOf(t)
+	}
+
+	for _, m := range st.Members {
+		if m.Id == k {
+			return g.types.Get(m.Tname)
+		}
+	}
+
+	return nil
+}
+
+// readAs is the type the reader st takes an element of sp, one of its
+// typedBindings, as: nil for a map call over null, which has none.
+func (g *Graph) readAs(st *syntax.CallGraphStage, sp *syntax.SplitExp) (syntax.Type, error) {
+	t := g.elementOf(sp.Type)
+	if t == nil && sp.Source.CallMode() != syntax.ModeNullMapCall {
+		return nil, fmt.Errorf("%w: %s reads %s", errUntypedRead, st.Fqid, sp.GoString())
+	}
+
+	return t, nil
+}
+
+// indexOwnReads are, by root, the types the inputs that read its fork
+// elements take them as.
+func (g *Graph) indexOwnReads() (map[string][]syntax.Type, error) {
+	out := map[string][]syntax.Type{}
+
+	var errs []error
+
+	for _, fqid := range slices.Sorted(maps.Keys(g.stages)) {
+		st := g.stages[fqid]
+
+		for _, e := range g.typedBindings(st) {
+			walkSplits(e, func(sp *syntax.SplitExp) {
+				r := rootOn(st, sp.Call)
+				if r == nil || !g.readsOwn(r, sp) {
+					return
+				}
+
+				t, err := g.readAs(st, sp)
+				if err != nil {
+					errs = append(errs, err)
+				}
+
+				out[r.Fqid] = addType(out[r.Fqid], t)
+			})
+		}
+	}
+
+	return out, errors.Join(errs...)
+}
+
+func rootOn(st *syntax.CallGraphStage, call *syntax.CallStm) *syntax.CallGraphStage {
+	for _, r := range st.ForkRoots() {
+		if r.Call() == call {
+			return r
+		}
+	}
+
+	return nil
+}
+
+// readsOwn reports whether sp, a split over root, reads at any fork the
+// output whose element root's fork element carries there, as the resolver
+// serves one (resolver.stagedElement).
+func (g *Graph) readsOwn(root *syntax.CallGraphStage, sp *syntax.SplitExp) bool {
+	own := g.literalRefs(root)
+	found := false
+
+	literalLeaves(sp.Value, 0, func(v syntax.Exp, _ int) syntax.Exp {
+		ref, _, ok := partnerSource(&syntax.SplitExp{Value: v})
+		found = found || ok && (g.ownSource(root, ref) || slices.ContainsFunc(own, func(x *syntax.RefExp) bool { return x.Id == ref.Id && x.OutputId == ref.OutputId }))
+
+		return v
+	})
+
+	return found
+}
+
+// addType is ts, in name order, with t added if set and new.
+func addType(ts []syntax.Type, t syntax.Type) []syntax.Type {
+	if t == nil {
+		return ts
+	}
+
+	i, ok := slices.BinarySearchFunc(ts, t, compareTypes)
+	if ok {
+		return ts
+	}
+
+	return slices.Insert(ts, i, t)
+}
+
+func compareTypes(a, b syntax.Type) int { return strings.Compare(typeName(a), typeName(b)) }
+
+func typeName(t syntax.Type) string {
+	id := t.TypeId()
+
+	return id.String()
+}
+
+func typeNames(ts []syntax.Type) []string {
+	out := make([]string, len(ts))
+	for i, t := range ts {
+		out[i] = typeName(t)
+	}
+
+	return out
+}
+
+// elementType is the type of the elements of ref's output, whose readers
+// take them as reads.
+func (g *Graph) elementType(ref *syntax.RefExp, reads []syntax.Type) (elementType, error) {
+	up, err := g.Stage(ref.Id)
+	if err != nil {
+		return elementType{}, err
+	}
+
+	outs := syntax.ResolvedBinding{Exp: &syntax.NullExp{}, Type: g.types.Get(syntax.TypeId{Tname: up.Call().DecId})}
+
+	b, err := outs.BindingPath(ref.OutputId, nil, g.types)
+	if err != nil {
+		return elementType{}, fmt.Errorf("type of %s.%s: %w", ref.Id, ref.OutputId, err)
+	}
+
+	t := g.elementOf(b.Type)
+	if t == nil {
+		return elementType{}, fmt.Errorf("%w: %s.%s is no collection", errShape, ref.Id, ref.OutputId)
+	}
+
+	params := []*syntax.StructMember{{Id: elementField, Tname: t.TypeId()}}
+	for _, r := range reads {
+		params = append(params, &syntax.StructMember{Id: elementField, Tname: r.TypeId()})
+	}
+
+	return elementType{params: params, reads: reads}, nil
+}
+
+// bundle writes v, an element of type typ, as the element bundle dir, its
+// leaves that reads holds as the writer's opts say or named by reference.
+func (w forkWriter) bundle(dir string, v any, typ elementType, reads func(string) bool) error {
+	opts := w.opts
+	opts.Reads, opts.ReadAs = reads, typ.params[1:]
+
+	refs, err := shim.WriteItem(dir, map[string]any{elementField: v}, typ.params[:1], w.tbl, opts, w.staged)
+	if err != nil {
+		return fmt.Errorf("write element %s: %w", dir, err)
+	}
+
+	*w.refs = append(*w.refs, shim.RefRecords(dir, refs)...)
+
+	return nil
+}

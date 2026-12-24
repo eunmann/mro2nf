@@ -1,0 +1,182 @@
+# Map calls over a literal of collections, one or more of whose stages is
+# disabled, within a map call. ROW's stage is disabled at some rows only,
+# whose own fork each reads (OFF). DEEP and FED map over a literal of one
+# stage's collection and of values, whose forks run though the stage is
+# disabled: under a map call the call graph fixes, and under one LIST fixes,
+# whose post writes them. FED's first row runs its gated stage: mrp's
+# resolver, reattached to a finished pipestance as TestMrpCallGraph does,
+# reads the first row's flag at every row LIST fixes.
+stage FLAG(
+    in  int  x,
+    out bool off,
+    src py   "stages/flag",
+)
+
+stage LIST(
+    in  int     n,
+    out int[]   xs,
+    out int[][] xss,
+    src py      "stages/list",
+)
+
+stage WORK(
+    in  int x,
+    out int y,
+    src py  "stages/work",
+)
+
+stage TOTAL(
+    in  int[] ys,
+    out int   s,
+    src py    "stages/total",
+)
+
+pipeline EACH(
+    in  int[] xs,
+    out int[] ys,
+)
+{
+    map call WORK(
+        x = split self.xs,
+    )
+
+    return (
+        ys = WORK.y,
+    )
+}
+
+pipeline MAYBE(
+    in  int     n,
+    in  int     flag,
+    out int[]   xs,
+    out int[][] xss,
+)
+{
+    call FLAG(
+        x = self.flag,
+    )
+
+    call LIST(
+        n = self.n,
+    ) using (
+        disabled = FLAG.off,
+    )
+
+    return (
+        xs  = LIST.xs,
+        xss = LIST.xss,
+    )
+}
+
+pipeline ROW(
+    in  int     n,
+    out int[][] same,
+    out int[][] mixed,
+)
+{
+    call MAYBE as OFF(
+        n    = 2,
+        flag = self.n,
+    )
+
+    call LIST(
+        n = self.n,
+    )
+
+    map call EACH as SAME(
+        xs = split [OFF.xs, OFF.xs],
+    )
+
+    map call EACH as MIXED(
+        xs = split [OFF.xs, LIST.xs, [self.n, 5]],
+    )
+
+    return (
+        same  = SAME.ys,
+        mixed = MIXED.ys,
+    )
+}
+
+pipeline SUM(
+    in  int[] xs,
+    out int   s,
+)
+{
+    map call WORK(
+        x = split self.xs,
+    )
+
+    call TOTAL(
+        ys = WORK.y,
+    )
+
+    return (
+        s = TOTAL.s,
+    )
+}
+
+pipeline DEEP(
+    in  int[][] xss,
+    out int     s,
+)
+{
+    map call SUM(
+        xs = split self.xss,
+    )
+
+    call TOTAL(
+        ys = SUM.s,
+    )
+
+    return (
+        s = TOTAL.s,
+    )
+}
+
+pipeline GATED_FEEDERS(
+    in  int[]    ns,
+    out ROW[]    rows,
+    out map<ROW> keyed,
+    out int[]    deep,
+    out ROW[]    fed,
+)
+{
+    map call ROW(
+        n = split self.ns,
+    )
+
+    map call ROW as KEYED(
+        n = split {
+            "b": 1,
+            "a": 2,
+        },
+    )
+
+    call MAYBE as NONE(
+        n    = 3,
+        flag = 1,
+    )
+
+    map call DEEP(
+        xss = split [NONE.xss, [[1], [2, 3]]],
+    )
+
+    call LIST(
+        n = 3,
+    )
+
+    map call ROW as FED(
+        n = split LIST.xs,
+    )
+
+    return (
+        rows  = ROW,
+        keyed = KEYED,
+        deep  = DEEP.s,
+        fed   = FED,
+    )
+}
+
+call GATED_FEEDERS(
+    ns = [1, 2, 3],
+)

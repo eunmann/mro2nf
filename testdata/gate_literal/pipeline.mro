@@ -1,0 +1,106 @@
+# A call disabled per fork by a literal of several stages' flags, split into
+# the sub-pipeline that gates it: each fork is decided by the one stage its
+# element names, or by the literal or entry value there. Over an array and a
+# map, within a mapped sub-pipeline.
+stage FLAG(
+    in  int  x,
+    out bool off,
+    src py   "stages/flag",
+)
+
+stage WORK(
+    in  int x,
+    out int y,
+    src py  "stages/work",
+)
+
+pipeline GATED(
+    in  int  x,
+    in  bool skip,
+    out int  y,
+)
+{
+    call WORK(
+        x = self.x,
+    ) using (
+        disabled = self.skip,
+    )
+
+    return (
+        y = WORK.y,
+    )
+}
+
+pipeline ROW(
+    in  int      n,
+    in  bool     off,
+    out int[]    ys,
+    out map<int> ms,
+)
+{
+    call FLAG as FA(
+        x = self.n,
+    )
+
+    call FLAG as FB(
+        x = 7,
+    )
+
+    map call GATED(
+        x    = split [1, 2, 3, 4, 5],
+        skip = split [FA.off, true, self.off, FB.off, FA.off],
+    )
+
+    map call GATED as KEYED(
+        x    = split {
+            "b": 1,
+            "a": 2,
+        },
+        skip = split {
+            "b": FA.off,
+            "a": FB.off,
+        },
+    )
+
+    return (
+        ys = GATED.y,
+        ms = KEYED.y,
+    )
+}
+
+pipeline GATE_LITERAL(
+    in  int[] ns,
+    in  int[] none,
+    in  bool  off,
+    out ROW   one,
+    out ROW[] rows,
+    out ROW[] no_rows,
+)
+{
+    call ROW as ONE(
+        n   = 2,
+        off = self.off,
+    )
+
+    map call ROW(
+        n   = split self.ns,
+        off = self.off,
+    )
+
+    map call ROW as NO_ROWS(
+        n   = split self.none,
+        off = self.off,
+    )
+
+    return (
+        one     = ONE,
+        rows    = ROW,
+        no_rows = NO_ROWS,
+    )
+}
+
+call GATE_LITERAL(
+    ns   = [1, 2, 3],
+    none = [],
+    off  = true,
+)

@@ -26,7 +26,9 @@ transpile or the run's PLAN, before any stage starts.
 | Feature | Status | Notes |
 |---|---|---|
 | aliased calls, nested pipelines, diamond DAGs | Supported | |
-| `disabled` (static, runtime, per fork) | Supported | decided per instance as `mrp`'s `Fork.disabled` |
+| `disabled` (static, runtime, per fork) | Supported | decided per instance as `mrp`'s `Fork.disabled`; a fork's flag may come from the same index of another map call, or from a literal of several stages' flags |
+| a per-fork flag zipped with a collection another stage returns | Refused | return the flags from the stage that returns the collection |
+| within a map call over rows (`int[][]`) of one length, a map call gated by the flags of another over the same row | Refused | `mrp` runs it, but fails on rows of different lengths |
 | `preflight` | Supported | every other call waits for it; a failure ends the run first |
 | `local` | Differs | scheduled like any stage (`local-modifier-ignored`) |
 | `volatile`, `retain` | Differs | no file is deleted mid-run, so `work/` keeps every intermediate (`volatile-no-vdr`, `retain-no-vdr`) |
@@ -40,6 +42,11 @@ transpile or the run's PLAN, before any stage starts.
 | map over a split stage, a sub-pipeline, another map call's outputs | Supported | fork *i* reads only upstream fork *i* |
 | nested map calls | Supported | an all-empty inner split known at start fails later than under `mrp` (`nested-empty-forks`) |
 | split of a runtime-gated output | Supported | |
+| map call within a map call over a literal of several stages' collections (`split [A.xs, B.xs]`) | Supported | each stage fixes the inner forks of its own elements; zipped with another such literal, a fork stages only its own element of each |
+| such a map call zipped with rows of a stage's nested output (`split [A.xs, B.xs]` with `split M.xss`) | Refused | each fork would stage its whole row; return each row from its own stage and zip a literal of them |
+| one fork's collection decided by several stages, such as a stage's output returned through a sub-pipeline another stage disables | Refused | map over a collection one stage returns |
+| a literal of stages' collections and of values | Supported | the values' forks run though the stages are disabled |
+| such a literal within a map call a stage's output forks, one of whose stages is called outside that map call | Refused | call the stage within the map call, or return the literal from one |
 | empty or null split collection | Supported | typed empty result, as Martian 50ad6c0 |
 | a split source gathered over one map call and split by another | Differs | both fail; mro2nf fails at another stage (`post-outer-fork`) |
 

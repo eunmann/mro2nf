@@ -1,0 +1,283 @@
+# Two stages' struct outputs zipped element by element, by inputs that take
+# them as narrower structs. Each fork stages the files the struct it reads
+# holds: none of NUMBERS's, whether the call or a call within the mapped
+# pipeline narrows it (WITHIN); one of each of SPLIT_FILES's two inputs; and the one
+# TEXT takes as a string. So do a call that reads a file within a literal
+# beside one that takes the struct as an untyped map (MIXED), and calls that
+# take as a file what its stage writes as a string (the OPEN ones).
+filetype txt;
+
+struct MADE(
+    int a,
+    txt f,
+    txt g,
+)
+
+struct NUMBER(
+    int a,
+)
+
+struct ONE(
+    int a,
+    txt f,
+)
+
+struct OTHER(
+    int a,
+    txt g,
+)
+
+struct NAMED(
+    int    a,
+    string f,
+)
+
+struct PAIR(
+    txt p,
+    txt q,
+)
+
+struct PLACE(
+    string p,
+)
+
+struct PLACED(
+    txt p,
+)
+
+stage MK(
+    in  int    n,
+    out MADE[] ms,
+    src py     "stages/mk",
+)
+
+stage NUMBERS(
+    in  NUMBER x,
+    in  NUMBER y,
+    out string s,
+    src py     "stages/use",
+)
+
+stage FILES(
+    in  ONE    x,
+    in  OTHER  y,
+    in  OTHER  z,
+    out string s,
+    src py     "stages/use",
+)
+
+stage TEXT(
+    in  NAMED  x,
+    in  NAMED  y,
+    out string s,
+    src py     "stages/use",
+)
+
+stage WHOLE(
+    in  map    x,
+    in  map    y,
+    out string s,
+    src py     "stages/use",
+)
+
+stage LISTED(
+    in  txt[]  x,
+    out string s,
+    src py     "stages/use",
+)
+
+stage KEYED(
+    in  map<txt> x,
+    out string   s,
+    src py       "stages/use",
+)
+
+stage PAIRED(
+    in  PAIR   x,
+    out string s,
+    src py     "stages/use",
+)
+
+stage PATHS(
+    in  int         n,
+    out string[]    ps,
+    out map<string> named,
+    out string[][]  rows,
+    out PLACE[]     places,
+    src py          "stages/paths",
+)
+
+stage OPEN(
+    in  txt    x,
+    in  txt    y,
+    out string s,
+    src py     "stages/use",
+)
+
+stage OPEN_PATH(
+    in  path   x,
+    in  file   y,
+    out string s,
+    src py     "stages/use",
+)
+
+stage OPEN_ROW(
+    in  txt[]  x,
+    in  file[] y,
+    out string s,
+    src py     "stages/use",
+)
+
+stage OPEN_PLACE(
+    in  PLACED x,
+    in  PLACED y,
+    out string s,
+    src py     "stages/use",
+)
+
+pipeline MIXED(
+    in  MADE   x,
+    in  MADE   y,
+    out string whole,
+    out string listed,
+    out string keyed,
+    out string paired,
+)
+{
+    call WHOLE(
+        x = self.x,
+        y = self.y,
+    )
+
+    call LISTED(
+        x = [
+            self.x.f,
+            self.y.g,
+        ],
+    )
+
+    call KEYED(
+        x = {
+            "k": self.y.f,
+        },
+    )
+
+    call PAIRED(
+        x = {
+            p: self.x.g,
+            q: self.y.f,
+        },
+    )
+
+    return (
+        whole  = WHOLE.s,
+        listed = LISTED.s,
+        keyed  = KEYED.s,
+        paired = PAIRED.s,
+    )
+}
+
+pipeline NARROW(
+    in  MADE   x,
+    in  MADE   y,
+    out string s,
+)
+{
+    call NUMBERS(
+        x = self.x,
+        y = self.y,
+    )
+
+    return (
+        s = NUMBERS.s,
+    )
+}
+
+pipeline ELEMENT_READS(
+    out string[]    numbers,
+    out string[]    within,
+    out string[]    files,
+    out string[]    text,
+    out MIXED[]     mixed,
+    out string[]    opened,
+    out map<string> opened_paths,
+    out string[]    opened_rows,
+    out string[]    opened_places,
+)
+{
+    call MK as A(
+        n = 3,
+    )
+
+    call MK as B(
+        n = 3,
+    )
+
+    map call NUMBERS(
+        x = split A.ms,
+        y = split B.ms,
+    )
+
+    map call NARROW as WITHIN(
+        x = split A.ms,
+        y = split B.ms,
+    )
+
+    map call FILES as SPLIT_FILES(
+        x = split A.ms,
+        y = split A.ms,
+        z = split B.ms,
+    )
+
+    map call TEXT(
+        x = split A.ms,
+        y = split B.ms,
+    )
+
+    map call MIXED(
+        x = split A.ms,
+        y = split B.ms,
+    )
+
+    call PATHS as C(
+        n = 2,
+    )
+
+    call PATHS as D(
+        n = 2,
+    )
+
+    map call OPEN(
+        x = split C.ps,
+        y = split D.ps,
+    )
+
+    map call OPEN_PATH(
+        x = split C.named,
+        y = split D.named,
+    )
+
+    map call OPEN_ROW(
+        x = split C.rows,
+        y = split D.rows,
+    )
+
+    map call OPEN_PLACE(
+        x = split C.places,
+        y = split D.places,
+    )
+
+    return (
+        numbers       = NUMBERS.s,
+        within        = WITHIN.s,
+        files         = SPLIT_FILES.s,
+        text          = TEXT.s,
+        mixed         = MIXED,
+        opened        = OPEN.s,
+        opened_paths  = OPEN_PATH.s,
+        opened_rows   = OPEN_ROW.s,
+        opened_places = OPEN_PLACE.s,
+    )
+}
+
+call ELEMENT_READS()

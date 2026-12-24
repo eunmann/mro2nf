@@ -1,12 +1,10 @@
 package cg
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/eunmann/mro2nf/internal/shim"
 	"github.com/eunmann/mro2nf/internal/types"
@@ -47,7 +45,7 @@ type OutsSpec struct {
 // published tree and the outs JSON naming it. Post-processing reads no
 // file's bytes, so the staged outs may be their skeletons
 // (shim.ExpandSkeleton).
-func (g *Graph) WriteOuts(ctx context.Context, spec OutsSpec) error {
+func (g *Graph) WriteOuts(spec OutsSpec) error {
 	staged, err := shim.NewStaged(append(slices.Clone(spec.In), spec.Refs)...)
 	if err != nil {
 		return fmt.Errorf("pipeline outs: %w", err)
@@ -87,11 +85,7 @@ func (g *Graph) WriteOuts(ctx context.Context, spec OutsSpec) error {
 		return err
 	}
 
-	if err := g.writeSourceGates(s, ps.dir); err != nil {
-		return err
-	}
-
-	if err := g.postProcess(ctx, ps.dir); err != nil {
+	if err := g.postProcess(ps.dir); err != nil {
 		return err
 	}
 
@@ -127,81 +121,22 @@ func (g *Graph) pipelineOuts(s *stagedStore) (json.Marshaler, syntax.Type, error
 	return v, t, nil
 }
 
-// writeSourceGates writes into the pipestance at ps the outs of every
-// instance of the stages sourceGates read, where an mrp pipestance holds
-// them, at the instance's fork dir, so the reattach postProcess makes finds
-// them ready.
-func (g *Graph) writeSourceGates(s *stagedStore, ps string) error {
-	r := &resolver{g: g, st: s}
-
-	var ids []string
-	for _, d := range g.sourceGates() {
-		ids = union(ids, refIDs(d))
-	}
-
-	for _, id := range ids {
-		st, err := g.Stage(id)
-		if err != nil {
-			return err
-		}
-
-		for _, f := range s.forks[id] {
-			lens, err := r.forkLens(f)
-			if err != nil {
-				return fmt.Errorf("gate %s: %w", id, err)
-			}
-
-			outs, err := s.outs(st, f)
-			if err != nil {
-				return fmt.Errorf("gate %s: %w", id, err)
-			}
-
-			fid, err := g.ForkID(id, f, lens)
-			if err != nil {
-				return fmt.Errorf("gate %s: %w", id, err)
-			}
-
-			path := filepath.Join(ps, filepath.FromSlash(strings.ReplaceAll(id, ".", "/")), fid, "_outs")
-			if err := writeJSONFile(path, outs); err != nil {
-				return err
-			}
-		}
-	}
-
-	return nil
-}
-
-// forkLens is the fork count of each of f's roots under the parts of f
-// its fork set varies with.
-func (r *resolver) forkLens(f Fork) ([]int, error) {
-	lens := make([]int, len(f))
-
-	for i, p := range f {
-		outer, _ := f.restrict(r.g.outerRoots(p.Root))
-
-		idx, err := r.indices(p.Root, outer)
-		if err != nil {
-			return nil, err
-		}
-
-		lens[i] = len(idx)
-	}
-
-	return lens, nil
-}
-
-// postProcess runs Martian's PostProcess on the pipestance at ps, attached
-// read-only from the invocation the graph compiled. Attaching needs no job
+// postProcess runs Martian's PostProcess on the pipestance at ps, which
+// reads the top node's forks alone. It builds the pipestance as Martian
+// does (core/runtime.go instantiatePipeline) but restores no fork of a node
+// below, as a reattach would: that evaluates the gates of their sources from
+// stage outs the pipeline outs do not read, and panics on one a stage below
+// a run-time fork decides (core/fork.go getDisabledSource). It needs no job
 // manager, so the runtime is built without the one NewRuntime reads from
 // Martian's install.
-func (g *Graph) postProcess(ctx context.Context, ps string) error {
+func (g *Graph) postProcess(ps string) error {
 	opts := core.DefaultRuntimeOptions()
 	opts.VdrMode = core.VdrDisable
 	rt := &core.Runtime{Config: &opts}
 
-	pipe, err := rt.ReattachToPipestance(filepath.Base(ps), ps, g.src, g.name, g.mroPaths, "", nil, false, true, ctx)
+	pipe, err := core.NewPipestance(core.NewTopNode(rt, "", ps, g.mroPaths, "", nil, nil, g.types), g.root, nil)
 	if err != nil {
-		return fmt.Errorf("post-process: attach %s: %w", ps, err)
+		return fmt.Errorf("post-process %s: %w", ps, err)
 	}
 
 	pipe.PostProcess()

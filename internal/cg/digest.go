@@ -108,6 +108,7 @@ func (d typeDefs) addSplit(sp *syntax.SplitExp) {
 func (d typeDefs) addReaders(r postReaders) {
 	for _, fed := range r.Roots {
 		d.addSplit(fed.Root.Split)
+		d.addTypes(fed.reads)
 
 		for _, o := range fed.Outer {
 			d.addSplit(o.Split)
@@ -115,7 +116,13 @@ func (d typeDefs) addReaders(r postReaders) {
 	}
 
 	for _, z := range r.Partners {
-		d.addSplit(z.Split)
+		d.addTypes(z.reads)
+	}
+}
+
+func (d typeDefs) addTypes(ts []syntax.Type) {
+	for _, t := range ts {
+		d.add(t.TypeId())
 	}
 }
 
