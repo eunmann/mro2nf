@@ -636,7 +636,11 @@ staged into it, so mro2nf stages each file to the tasks whose `_args` name it.
 ### File inputs
 
 A file input is an absolute path or an `s3://` URI. Other schemes need
-`--mro2nf_allow_remote_inputs true`.
+`--mro2nf_allow_remote_inputs true`. A relative path reaches a stage as
+written, as under `mrp`, and names nothing in its job directory. `mrp` also
+publishes a pipeline output that is a relative path from the directory it was
+started in; mro2nf does not look there, so PLAN refuses a relative input that
+is a pipeline output, and one a stage returns is published as null.
 
 | Input | `standard`, grid | `docker` | `awsbatch` | `healthomics` |
 |---|---|---|---|---|

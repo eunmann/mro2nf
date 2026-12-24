@@ -334,6 +334,62 @@ func (g *Graph) outsEntryFiles(values map[string]int) ([]int, error) {
 	return slices.Sorted(maps.Keys(found)), nil
 }
 
+// vetOutsPaths refuses a relative entry file value that is itself a
+// pipeline output. mrp looks for it below its own working dir when it
+// publishes, which no task shares, so OUTS would find no file and publish a
+// null.
+func (g *Graph) vetOutsPaths() error {
+	ro := g.root.ResolvedOutputs()
+	if ro == nil || ro.Exp == nil {
+		return nil
+	}
+
+	all, err := g.entryFileValues()
+	if err != nil {
+		return err
+	}
+
+	relative := map[string]string{}
+
+	for _, l := range all {
+		if l.Value != "" && !filepath.IsAbs(l.Value) && !uriScheme.MatchString(l.Value) {
+			relative[l.Value] = l.Input
+		}
+	}
+
+	if len(relative) == 0 {
+		return nil
+	}
+
+	raw, err := json.Marshal(ro.Exp)
+	if err != nil {
+		return fmt.Errorf("encode pipeline outs: %w", err)
+	}
+
+	v, err := types.DecodeJSON(raw)
+	if err != nil {
+		return fmt.Errorf("decode pipeline outs: %w", err)
+	}
+
+	params, err := g.Params(g.root.Call().DecId, types.RoleOut)
+	if err != nil {
+		return fmt.Errorf("pipeline outs: %w", err)
+	}
+
+	_, err = forkShape{tbl: g.Table(), params: params, typ: ro.Type}.each(v, func(leaf string) (string, error) {
+		if input, ok := relative[leaf]; ok {
+			return "", fmt.Errorf("%w: entry input '%s': a pipeline output is this relative path, and no task reads the launch directory; pass an absolute path", ErrEntryFile, input)
+		}
+
+		return leaf, nil
+	})
+	if err != nil {
+		return fmt.Errorf("pipeline outs: %w", err)
+	}
+
+	return nil
+}
+
 // VetHostLeaf refuses a head-node path read in place where the tasks do not
 // see the host's paths, as hostPaths says they do, and one that is or holds
 // the run's work dir, workDir, whose stage outputs every task would then

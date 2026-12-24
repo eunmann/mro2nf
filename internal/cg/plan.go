@@ -137,6 +137,10 @@ func MakePlan(src Source, inv *core.InvocationData, mroPaths []string, scratch s
 func (g *Graph) planOuts(leaves map[string]int) (PlanNode, error) {
 	pn := PlanNode{Fqid: g.Fqid()}
 
+	if err := g.vetOutsPaths(); err != nil {
+		return PlanNode{}, err
+	}
+
 	outs, err := g.outsEntryFiles(leaves)
 	if err != nil {
 		return PlanNode{}, err
