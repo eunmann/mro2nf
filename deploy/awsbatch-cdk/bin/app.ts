@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import * as cdk from 'aws-cdk-lib';
-import { Mro2nfStack } from '../lib/stack';
+import { Mro2nfStack } from '../lib/stack.ts';
 
 const app = new cdk.App();
 

@@ -4,11 +4,11 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as cdk from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
-import { Mro2nfStack } from '../lib/stack';
+import { Mro2nfStack } from '../lib/stack.ts';
 
 // The CLI synthesizes with cdk.json's context; a bare App would not, and its
 // feature flags shape the template.
-const { context } = JSON.parse(readFileSync(join(__dirname, '..', 'cdk.json'), 'utf8'));
+const { context } = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'cdk.json'), 'utf8'));
 
 const template = Template.fromStack(new Mro2nfStack(new cdk.App({ context }), 'Mro2nfStack'));
 
