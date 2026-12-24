@@ -292,7 +292,7 @@ func (w *bindingWalk) element(r forked, v syntax.Exp, ctx []splitCtx) {
 	}
 
 	p, ok := w.reader.element(&syntax.SplitExp{Value: v, Call: r.root.Call(), Type: r.typ, Source: r.root.Split().Source})
-	if !ok || r.typ == nil {
+	if !ok {
 		w.collection(r, v, ctx)
 
 		return

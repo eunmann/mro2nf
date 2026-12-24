@@ -298,7 +298,12 @@ func (g *Graph) indexPartners() map[string]nodePartners {
 				found[node] = map[string]partner{}
 			}
 
-			p.reads = addType(was.reads, g.elementOf(p.split.Type))
+			t, err := g.readAs(g.stages[fqid], p.split)
+			if err != nil {
+				errs[node] = append(errs[node], err)
+			}
+
+			p.reads = addType(was.reads, t)
 			found[node][p.dir()] = p
 		})
 	}

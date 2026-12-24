@@ -143,7 +143,10 @@ func graphOf(ast *syntax.Ast, name string, mroPaths []string) (*Graph, error) {
 	}
 
 	g.partnered = g.indexPartners()
-	g.ownReads = g.indexOwnReads()
+
+	if g.ownReads, err = g.indexOwnReads(); err != nil {
+		return nil, fmt.Errorf("compile %s: %w", name, err)
+	}
 
 	return g, nil
 }

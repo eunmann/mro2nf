@@ -2,6 +2,7 @@ package cg
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -11,6 +12,10 @@ import (
 	"github.com/eunmann/mro2nf/internal/types"
 	"github.com/martian-lang/martian/martian/syntax"
 )
+
+// errUntypedRead reports a split of a stage output whose reader's type
+// mro2nf cannot tell, nor so which of the element's files it needs.
+var errUntypedRead = errors.New("the type a split is read as is unknown")
 
 // elementType is how a post writes the elements of one stage output: param
 // walks an element for its file leaves by the type its stage declares, and
@@ -75,10 +80,9 @@ func addStrings(v any, to map[string]bool) {
 	}
 }
 
-// typedBindings are st's bindings, each split of a known collection type
-// made one of the type st's input reads there: a split keeps the type of
-// the call it was written on, which a call within a mapped pipeline may
-// narrow.
+// typedBindings are st's bindings, each split made a collection of the type
+// st's input reads there: a split keeps the type of the call it was written
+// on, which a call within a mapped pipeline may narrow.
 func (g *Graph) typedBindings(st *syntax.CallGraphStage) []syntax.Exp {
 	in := st.ResolvedInputs()
 	out := make([]syntax.Exp, 0, len(in)+len(st.Disabled()))
@@ -95,22 +99,15 @@ func (g *Graph) typedBindings(st *syntax.CallGraphStage) []syntax.Exp {
 	return out
 }
 
+// retype is e, bound to a t, with each split at the collection of what is
+// taken from it: at none where Martian has no such type, or t is nil. It
+// does not read the type e's splits have, which Martian drops for every
+// reader of a struct one of them takes as an untyped map
+// (syntax SplitExp.BindingPath).
 func (g *Graph) retype(e syntax.Exp, t syntax.Type) syntax.Exp {
-	if t == nil {
-		return e
-	}
-
 	switch x := e.(type) {
 	case *syntax.SplitExp:
-		c, err := g.types.AddDim(t, x.Source.CallMode())
-		if x.Type == nil || err != nil {
-			return e
-		}
-
-		out := *x
-		out.Type, out.Value = c, g.retype(x.Value, c)
-
-		return &out
+		return g.retypeSplit(x, t)
 	case *syntax.MergeExp:
 		out := *x
 		out.Value = g.retype(x.Value, g.elementOf(t))
@@ -142,6 +139,21 @@ func (g *Graph) retype(e syntax.Exp, t syntax.Type) syntax.Exp {
 	}
 
 	return e
+}
+
+func (g *Graph) retypeSplit(x *syntax.SplitExp, t syntax.Type) *syntax.SplitExp {
+	out := *x
+	out.Type = nil
+
+	if t != nil {
+		if c, err := g.types.AddDim(t, x.Source.CallMode()); err == nil {
+			out.Type = c
+		}
+	}
+
+	out.Value = g.retype(x.Value, out.Type)
+
+	return &out
 }
 
 // elementOf is the type of an element of a collection of type t, nil when
@@ -176,24 +188,45 @@ func (g *Graph) memberOf(t syntax.Type, k string) syntax.Type {
 	return nil
 }
 
+// readAs is the type the reader st takes an element of sp, one of its
+// typedBindings, as: nil for a map call over null, which has none.
+func (g *Graph) readAs(st *syntax.CallGraphStage, sp *syntax.SplitExp) (syntax.Type, error) {
+	t := g.elementOf(sp.Type)
+	if t == nil && sp.Source.CallMode() != syntax.ModeNullMapCall {
+		return nil, fmt.Errorf("%w: %s reads %s", errUntypedRead, st.Fqid, sp.GoString())
+	}
+
+	return t, nil
+}
+
 // indexOwnReads are, by root, the types the inputs that read its fork
 // elements take them as.
-func (g *Graph) indexOwnReads() map[string][]syntax.Type {
+func (g *Graph) indexOwnReads() (map[string][]syntax.Type, error) {
 	out := map[string][]syntax.Type{}
+
+	var errs []error
 
 	for _, fqid := range slices.Sorted(maps.Keys(g.stages)) {
 		st := g.stages[fqid]
 
 		for _, e := range g.typedBindings(st) {
 			walkSplits(e, func(sp *syntax.SplitExp) {
-				if r := rootOn(st, sp.Call); r != nil && sp.Type != nil && g.readsOwn(r, sp) {
-					out[r.Fqid] = addType(out[r.Fqid], g.elementOf(sp.Type))
+				r := rootOn(st, sp.Call)
+				if r == nil || !g.readsOwn(r, sp) {
+					return
 				}
+
+				t, err := g.readAs(st, sp)
+				if err != nil {
+					errs = append(errs, err)
+				}
+
+				out[r.Fqid] = addType(out[r.Fqid], t)
 			})
 		}
 	}
 
-	return out
+	return out, errors.Join(errs...)
 }
 
 func rootOn(st *syntax.CallGraphStage, call *syntax.CallStm) *syntax.CallGraphStage {

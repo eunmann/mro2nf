@@ -500,3 +500,128 @@ func itemFiles(t *testing.T, item string) []string {
 
 	return names
 }
+
+// readTypesMRO maps INNER over A's structs zipped with B's: its call WHOLE
+// takes each as an untyped map, and its call USE takes arg as type in.
+func readTypesMRO(in, arg string) string {
+	return `filetype txt;
+struct Made(int a, txt f, txt g,)
+struct Pair(txt p, txt q,)
+stage SRC(out Made[] ms, src py "stages/src",)
+stage WHOLE(in map x, in map y, src py "stages/use",)
+stage USE(in ` + in + ` x, src py "stages/use",)
+pipeline INNER(in Made own, in Made other,)
+{
+    call WHOLE(x = self.own, y = self.other,)
+    call USE(x = ` + arg + `,)
+    return ()
+}
+pipeline P()
+{
+    call SRC as A()
+    call SRC as B()
+    map call INNER(
+        own = split A.ms,
+        other = split B.ms,
+    )
+    return ()
+}
+call P()
+`
+}
+
+// TestReadTypesBesideAnUntypedMap: a call that takes a struct as an untyped
+// map leaves Martian's splits of its fields untyped, and a sibling that
+// reads one within an array, map or struct literal is indexed at the type it
+// takes it as all the same.
+func TestReadTypesBesideAnUntypedMap(t *testing.T) {
+	for _, tc := range []struct {
+		in, own, other string
+		field          string
+	}{
+		{"txt[]", "[self.own.f]", "[self.other.f]", "f"},
+		{"map<txt>", `{"k": self.own.f}`, `{"k": self.other.f}`, "f"},
+		{"Pair", "{p: self.own.f, q: self.own.f}", "{p: self.other.f, q: self.other.f}", "f"},
+		{"txt", "self.own.g", "self.other.g", "g"},
+	} {
+		for _, own := range []bool{true, false} {
+			arg, stage, output := tc.other, "P.B", "ms."+tc.field
+			if own {
+				arg, stage = tc.own, "P.A"
+			}
+
+			g, err := Compile([]byte(readTypesMRO(tc.in, arg)), "pipeline.mro", []string{t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			ps, err := g.partners(stage)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			i := slices.IndexFunc(ps, func(p partner) bool { return p.ref.OutputId == output })
+			if i < 0 {
+				t.Errorf("%s of %s: no partner of %s.%s", tc.in, arg, stage, output)
+
+				continue
+			}
+
+			if d := cmp.Diff([]string{"txt"}, typeNames(ps[i].reads)); d != "" {
+				t.Errorf("%s of %s: types %s.%s is read as (-want +got):\n%s", tc.in, arg, stage, output, d)
+			}
+		}
+	}
+}
+
+// stringFilesMRO splits a stage's strings, one a file's path, into file
+// inputs, from the output its forks come from and from another's.
+func stringFilesMRO(out, in string) string {
+	return `filetype txt;
+struct Named(string s,)
+struct Filed(txt s,)
+stage SRC(out ` + out + ` xs, src py "stages/src",)
+stage USE(in ` + in + ` own, in ` + in + ` other, src py "stages/use",)
+pipeline P()
+{
+    call SRC as A()
+    call SRC as B()
+    map call USE(
+        own = split A.xs,
+        other = split B.xs,
+    )
+    map call USE as SWAPPED(
+        own = split B.xs,
+        other = split A.xs,
+    )
+    return ()
+}
+call P()
+`
+}
+
+// TestUntypedReadFails: a reader of an element whose type mro2nf cannot
+// tell fails, rather than staging it without its files.
+func TestUntypedReadFails(t *testing.T) {
+	g, err := Compile([]byte(stringFilesMRO("string[]", "txt")), "pipeline.mro", []string{t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := g.Stage("P.USE")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, in := range st.ResolvedInputs() {
+		in.Type = nil
+	}
+
+	if _, err := g.indexOwnReads(); !errors.Is(err, errUntypedRead) {
+		t.Errorf("an untyped read of a fork element: %v, want errUntypedRead", err)
+	}
+
+	if err := g.indexPartners()["P.B"].err; !errors.Is(err, errUntypedRead) {
+		t.Errorf("an untyped read of a partner element: %v, want errUntypedRead", err)
+	}
+}
