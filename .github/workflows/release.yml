@@ -44,7 +44,7 @@ env:
 
 jobs:
   # Publish only what CI validated. PR Validation runs on PRs only, so the
-  # commit must be a PR's squash merge with the same tree as the PR's head,
+  # commit must be a PR's squash merge on main with the tree of the PR's head,
   # and that head must have a green run. A commit pushed past a PR has no such
   # run and cannot be released. The workflow that builds and publishes must be
   # main's too, since a dispatch runs the release.yml of the branch it names.
@@ -112,9 +112,15 @@ jobs:
         run: |
           set -euo pipefail
           api() { gh api "repos/$GITHUB_REPOSITORY/$1" --jq "$2"; }
-          head=$(api "commits/$SHA/pulls" "map(select(.merge_commit_sha == \"$SHA\")) | .[0].head.sha // empty")
+          head=$(api "commits/$SHA/pulls" "map(select(.merge_commit_sha == \"$SHA\" and .base.ref == \"main\")) | .[0].head.sha // empty")
           [ -n "$head" ] || {
-            echo "::error::$SHA is not a PR's merge commit: release a commit that landed through a PR"
+            echo "::error::$SHA is not the merge commit of a PR into main: release a commit that landed on main through a PR"
+            exit 1
+          }
+          # An open PR's merge_commit_sha is GitHub's test merge, not on main.
+          onto=$(api "compare/main...$SHA" .status)
+          [ "$onto" = behind ] || [ "$onto" = identical ] || {
+            echo "::error::$SHA is not on main (compared with main it is $onto)"
             exit 1
           }
           tree=$(api "git/commits/$SHA" .tree.sha)

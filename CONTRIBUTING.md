@@ -121,7 +121,8 @@ Write the notes to `notes.md`, then dispatch:
 gh workflow run release.yml -f version=v0.7.0 -f ref=main -F notes=@notes.md
 ```
 
-The workflow requires the commit to be a merged PR with a green PR Validation.
+The workflow requires the commit to be on `main`, merged by a PR with a green PR
+Validation.
 It builds the archives for linux/amd64 and linux/arm64 and the multi-arch
 runtime image, scans the image with Grype, and smoke-tests each on its
 platform. Only then does it tag, push `ghcr.io/eunmann/mro2nf-runtime:<version>`

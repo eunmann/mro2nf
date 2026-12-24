@@ -708,9 +708,9 @@ func TestReleaseResolveStep(t *testing.T) {
 }
 
 // TestReleaseRequiresValidatedTree runs the gate's PR Validation check with a
-// stand-in gh: it accepts a PR's merge commit whose tree is its head's and
-// whose head has a green run, and refuses any other commit or any lookup
-// that fails.
+// stand-in gh: it accepts a commit of main that a PR into main merged, whose
+// tree is the PR head's and whose head has a green run, and refuses any other
+// commit or any lookup that fails.
 func TestReleaseRequiresValidatedTree(t *testing.T) {
 	requireTools(t, "bash", "jq")
 
@@ -726,9 +726,14 @@ func TestReleaseRequiresValidatedTree(t *testing.T) {
 		tree  = "git/commits/" + sha
 		hTree = "git/commits/" + head
 		runs  = "actions/workflows/pr-validation.yml/runs?head_sha=" + head + "&event=pull_request&status=success"
+		onto  = "compare/main..." + sha
 	)
 
-	merged := `[{"merge_commit_sha":"` + sha + `","head":{"sha":"` + head + `"}}]`
+	mergedInto := func(base string) string {
+		return `[{"merge_commit_sha":"` + sha + `","base":{"ref":"` + base + `"},"head":{"sha":"` + head + `"}}]`
+	}
+	merged := mergedInto("main")
+	behind := `{"status":"behind"}`
 	same := `{"tree":{"sha":"aaaa"}}`
 	green := `{"total_count":1}`
 
@@ -737,14 +742,20 @@ func TestReleaseRequiresValidatedTree(t *testing.T) {
 		responses map[string]string
 		ok        bool
 	}{
-		{"validated", map[string]string{pulls: merged, tree: same, hTree: same, runs: green}, true},
-		{"not a merge commit", map[string]string{pulls: `[]`, tree: same, hTree: same, runs: green}, false},
-		{"pulls lookup fails", map[string]string{tree: same, hTree: same, runs: green}, false},
-		{"trees differ", map[string]string{pulls: merged, tree: same, hTree: `{"tree":{"sha":"bbbb"}}`, runs: green}, false},
-		{"tree lookups fail", map[string]string{pulls: merged, runs: green}, false},
-		{"head tree lookup fails", map[string]string{pulls: merged, tree: same, runs: green}, false},
-		{"no green run", map[string]string{pulls: merged, tree: same, hTree: same, runs: `{"total_count":0}`}, false},
-		{"runs lookup fails", map[string]string{pulls: merged, tree: same, hTree: same}, false},
+		{"validated", map[string]string{pulls: merged, onto: behind, tree: same, hTree: same, runs: green}, true},
+		{"main's head", map[string]string{pulls: merged, onto: `{"status":"identical"}`, tree: same, hTree: same, runs: green}, true},
+		{"not a merge commit", map[string]string{pulls: `[]`, onto: behind, tree: same, hTree: same, runs: green}, false},
+		{"pulls lookup fails", map[string]string{onto: behind, tree: same, hTree: same, runs: green}, false},
+		{"merged into another branch", map[string]string{pulls: mergedInto("integration/x"), onto: behind, tree: same, hTree: same, runs: green}, false},
+		// GitHub names an open PR's test merge as its merge commit.
+		{"not on main", map[string]string{pulls: merged, onto: `{"status":"ahead"}`, tree: same, hTree: same, runs: green}, false},
+		{"diverged from main", map[string]string{pulls: merged, onto: `{"status":"diverged"}`, tree: same, hTree: same, runs: green}, false},
+		{"main lookup fails", map[string]string{pulls: merged, tree: same, hTree: same, runs: green}, false},
+		{"trees differ", map[string]string{pulls: merged, onto: behind, tree: same, hTree: `{"tree":{"sha":"bbbb"}}`, runs: green}, false},
+		{"tree lookups fail", map[string]string{pulls: merged, onto: behind, runs: green}, false},
+		{"head tree lookup fails", map[string]string{pulls: merged, onto: behind, tree: same, runs: green}, false},
+		{"no green run", map[string]string{pulls: merged, onto: behind, tree: same, hTree: same, runs: `{"total_count":0}`}, false},
+		{"runs lookup fails", map[string]string{pulls: merged, onto: behind, tree: same, hTree: same}, false},
 	}
 
 	for _, c := range cases {
