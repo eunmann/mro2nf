@@ -429,21 +429,9 @@ func (m leafMarker) mark(leaf string) (string, error) {
 		return "", fmt.Errorf("resolve file leaf %s: %w", src, err)
 	}
 
-	if marker, ok, err := m.reference(abs); err != nil || ok {
+	marker, origin, err := m.identify(src, abs)
+	if err != nil || marker != "" {
 		return marker, err
-	}
-
-	origin, err := m.origin(src, abs)
-	if err != nil {
-		return "", err
-	}
-
-	if marker, ok := m.marks[origin.Path]; ok {
-		return marker, nil
-	}
-
-	if marker, ok := m.ownReference(origin); ok {
-		return marker, nil
 	}
 
 	name, err := leafName(src, abs)
@@ -465,16 +453,48 @@ func (m leafMarker) mark(leaf string) (string, error) {
 	return m.marks[origin.Path], nil
 }
 
-// origin is the origin of the leaf at src, whose absolute path is abs, that
-// the bundle leaf holding it recorded, or the one this write establishes for
-// a leaf no bundle recorded.
-func (m leafMarker) origin(src, abs string) (Origin, error) {
-	o, ok, err := enclosingOrigin(abs)
-	if err != nil || ok {
-		return o, err
+// identify is the marker of the leaf at src, whose absolute path is abs,
+// where the bundle needs no copy of it: a reference, or a file the bundle
+// holds already. It is "" for any other, whose origin it returns.
+func (m leafMarker) identify(src, abs string) (string, Origin, error) {
+	changed, err := m.staged.changedByJob(abs)
+	if err != nil {
+		return "", Origin{}, err
 	}
 
-	linked, err := m.linked(src)
+	if !changed {
+		if marker, ok, err := m.reference(abs); err != nil || ok {
+			return marker, Origin{}, err
+		}
+	}
+
+	origin, err := m.origin(src, abs, changed)
+	if err != nil {
+		return "", Origin{}, err
+	}
+
+	if marker, ok := m.marks[origin.Path]; ok {
+		return marker, origin, nil
+	}
+
+	marker, _ := m.ownReference(origin)
+
+	return marker, origin, nil
+}
+
+// origin is the origin of the leaf at src, whose absolute path is abs, that
+// the bundle leaf holding it recorded, or the one this write establishes for
+// a leaf no bundle recorded, or one the task's job changed since, which is
+// another file than its producer's.
+func (m leafMarker) origin(src, abs string, changed bool) (Origin, error) {
+	if !changed {
+		o, ok, err := enclosingOrigin(abs)
+		if err != nil || ok {
+			return o, err
+		}
+	}
+
+	linked, err := m.linked(src, abs)
 
 	return Origin{Path: abs, Linked: linked}, err
 }
@@ -505,11 +525,27 @@ func enclosingOrigin(abs string) (Origin, bool, error) {
 	return Origin{}, false, nil
 }
 
-// linked reports whether mrp links the leaf src, which no bundle recorded:
-// a file the run was given, written without a confinement, or a stage output
-// that is a symlink or lies outside its task, such as the real path of an
-// entry file its args name.
-func (m leafMarker) linked(src string) (bool, error) {
+// besideLeaf reports whether the path abs, which is no bundle leaf, is or
+// lies in what a stage wrote into a leaf's ordinal dir, beside the leaf.
+func besideLeaf(abs string) (bool, error) {
+	for p := abs; p != filepath.Dir(p); p = filepath.Dir(p) {
+		if _, _, ok := LeafBundle(p); ok {
+			_, recorded, err := readOrdinalOrigin(filepath.Dir(p))
+
+			return recorded, err
+		}
+	}
+
+	return false, nil
+}
+
+// linked reports whether mrp links the leaf src, whose absolute path is
+// abs, which no bundle recorded: a file the run was given, written without a
+// confinement, or a stage output that is a symlink or lies outside its task,
+// such as the real path of an entry file its args name. One written beside
+// a staged input is the stage's own file in mrp's pipestance, though the
+// input's real path lies in its producer's task.
+func (m leafMarker) linked(src, abs string) (bool, error) {
 	if m.conf == nil {
 		return true, nil
 	}
@@ -521,6 +557,10 @@ func (m leafMarker) linked(src string) (bool, error) {
 
 	if info.Mode()&os.ModeSymlink != 0 {
 		return true, nil
+	}
+
+	if beside, err := besideLeaf(abs); err != nil || beside {
+		return false, err
 	}
 
 	kind, err := m.conf.admit(src)
@@ -621,6 +661,13 @@ func (o Origin) record() string {
 	return o.Path
 }
 
+// names reports whether o is the origin of the leaf at path, and not of
+// another file in its ordinal dir: every writer names a leaf by its
+// origin's basename (leafName).
+func (o Origin) names(path string) bool {
+	return filepath.Base(o.Path) == filepath.Base(path)
+}
+
 // parseOrigin is the origin record records, and false for one no writer
 // records.
 func parseOrigin(record string) (Origin, bool) {
@@ -630,7 +677,8 @@ func parseOrigin(record string) (Origin, bool) {
 }
 
 // ReadOrigin returns the origin recorded beside the file leaf at the absolute
-// path abs, and false when abs is no leaf of a bundle or none is recorded.
+// path abs, and false when abs is no leaf of a bundle or none is recorded,
+// or it is another file a stage wrote beside the leaf.
 func ReadOrigin(abs string) (Origin, bool, error) {
 	if _, _, ok := LeafBundle(abs); !ok {
 		return Origin{}, false, nil
@@ -641,7 +689,11 @@ func ReadOrigin(abs string) (Origin, bool, error) {
 		return Origin{}, false, fmt.Errorf("origin of %s: %w", abs, err)
 	}
 
-	return o, recorded, nil
+	if !recorded || !o.names(abs) {
+		return Origin{}, false, nil
+	}
+
+	return o, true, nil
 }
 
 // readOrdinalOrigin returns the origin recorded in a leaf's ordinal dir,

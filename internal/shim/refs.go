@@ -29,10 +29,12 @@ var (
 // Staged are the dirs a task staged, each one item, its producer's bundle,
 // or a dir of items, by the path the task was given it at: the item a file
 // it names by reference lies in is named by that path. Own adds the
-// bundles the task wrote itself.
+// bundles the task wrote itself, and Watch records what the task's job
+// changes of the files it holds itself.
 type Staged struct {
-	dirs []stagedDir
-	own  map[string]Ref
+	dirs  []stagedDir
+	own   map[string]Ref
+	watch *watch
 }
 
 type stagedDir struct {
@@ -192,7 +194,8 @@ func (s Staged) item(bundle string) (string, bool) {
 // ref is the reference to the leaf at the absolute path abs, and the origin
 // its ordinal dir records, when it is a whole leaf of a bundle the task
 // staged: directly, or through the link LinkLeaves made of its ordinal dir.
-// A path inside a directory leaf is no whole leaf.
+// A path inside a directory leaf is no whole leaf, nor is a file a stage
+// wrote beside its input, such as an index, which shares its ordinal dir.
 func (s Staged) ref(abs string) (Ref, Origin, bool, error) {
 	for range 2 {
 		bundle, rel, ok := LeafBundle(abs)
@@ -204,8 +207,11 @@ func (s Staged) ref(abs string) (Ref, Origin, bool, error) {
 
 		if item, ok := s.item(bundle); ok {
 			o, recorded, err := readOrdinalOrigin(filepath.Join(bundle, ordinal))
+			if err != nil || !recorded || !o.names(abs) {
+				return Ref{}, Origin{}, false, err
+			}
 
-			return Ref{Item: item, Ordinal: filepath.ToSlash(ordinal)}, o, recorded, err
+			return Ref{Item: item, Ordinal: filepath.ToSlash(ordinal)}, o, true, nil
 		}
 
 		target, linked, err := readLink(filepath.Join(bundle, ordinal))

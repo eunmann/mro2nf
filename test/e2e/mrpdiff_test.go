@@ -388,6 +388,10 @@ var mrpDiffCases = []mrpDiffCase{
 	// #543: a stage opening a companion file beside its entry file input
 	// finds it, as under mrp: every task reads a head-node path in place.
 	{name: "entry_file_sibling"},
+	// An index a stage writes beside its input, and an input it sorts in
+	// place, are the files the stage wrote, from the producer's bundle and
+	// from a copy of it.
+	{name: "written_beside_input", cloud: true},
 	{name: "map_file"},
 	{name: "map_file_keyed"},
 	{name: "map_split_file"},

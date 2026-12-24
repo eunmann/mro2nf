@@ -263,8 +263,13 @@ func (f *runFlags) stamp(in job.Instance, sub string) error {
 
 // bundleOpts are how the bundle of what a job, whose metadata dir under the
 // work dir is sub, returns treats the files it names: confined, strictly
-// under -confine, but for those under the run's read-only roots.
+// under -confine, but for those under the run's read-only roots. The job has
+// run, so what it changed of the files its task staged is settled first.
 func (f *runFlags) bundleOpts(sub string) (shim.Opts, error) {
+	if err := f.staged.Settle(); err != nil {
+		return shim.Opts{}, fmt.Errorf("%s: %w", sub, err)
+	}
+
 	conf, err := shim.ConfineStage(f.rt.Work, sub, f.confine, f.roots)
 	if err != nil {
 		return shim.Opts{}, fmt.Errorf("confine %s outputs: %w", sub, err)
