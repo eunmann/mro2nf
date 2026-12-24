@@ -25,9 +25,12 @@ import (
 	"github.com/martian-lang/martian/martian/util"
 )
 
-// errBuild reports a project transpiled by another mro2nf build than this
-// mre's, whose flags and records the project's tasks may not match.
-var errBuild = errors.New("the project and mre are different mro2nf builds")
+var (
+	// errBuild reports a project transpiled by another mro2nf build than this
+	// mre's, whose flags and records the project's tasks may not match.
+	errBuild   = errors.New("the project and mre are different mro2nf builds")
+	errNoInput = errors.New("entry value for no input of")
+)
 
 // planFlags are `mre plan`'s inputs and outputs.
 type planFlags struct {
@@ -227,7 +230,7 @@ func (f *planFlags) writeEntryFiles(p cg.Plan) error {
 // a command-line param is a string, a null as the null literal mrp's
 // invocation takes, and a split input's value in Martian's invocation form,
 // {"split": v}, whose v the rebuilt call splits. An input the values leave
-// out keeps the source's value.
+// out keeps the source's value; a value of no input is an error.
 func overlayInvocation(src cg.Source, valuesFile string, mroPaths []string) (*core.InvocationData, error) {
 	inv := *src.Invocation
 	inv.Args = maps.Clone(src.Invocation.Args)
@@ -249,6 +252,12 @@ func overlayInvocation(src cg.Source, valuesFile string, mroPaths []string) (*co
 	params, tbl, err := src.InParams(inv.Call, mroPaths)
 	if err != nil {
 		return nil, fmt.Errorf("plan: entry params: %w", err)
+	}
+
+	for _, k := range slices.Sorted(maps.Keys(over)) {
+		if !slices.ContainsFunc(params, func(p *syntax.StructMember) bool { return p.Id == k }) {
+			return nil, fmt.Errorf("%w %s: %q", errNoInput, inv.Call, k)
+		}
 	}
 
 	if err := splitOverrides(over, inv.SplitArgs); err != nil {
