@@ -15,7 +15,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"maps"
 	"os"
 	"os/exec"
@@ -26,6 +25,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/eunmann/mro2nf/test/shard"
 	"github.com/google/go-cmp/cmp"
 )
 
@@ -35,10 +35,11 @@ var root string
 // shardSkip partitions the Nextflow-running subtests across CI runners. Every
 // `nextflow run` is a fresh JVM, so the golden suite is JVM-boot-bound and
 // core-throttled; sharding it across matrix jobs cuts wall time near-linearly.
-// With E2E_SHARD_TOTAL=N>1, a subtest runs only on the shard its name hashes to
-// (a stable FNV hash of the full t.Name(), so the partition is deterministic
-// and disjoint — full coverage is the union of shards, enforced by the gate
-// job). Unset or N<=1 runs everything, so local `make test-e2e` is unaffected.
+// With E2E_SHARD_TOTAL=N>1, a subtest runs only on the shard its name is
+// assigned (shard.Plan, by the durations `make shard-weights` recorded, so the
+// partition is deterministic and disjoint — full coverage is the union of
+// shards, enforced by the gate job). Unset or N<=1 runs everything, so local
+// `make test-e2e` is unaffected.
 // Gating here (rather than at each t.Run) covers every suite uniformly through
 // the single chokepoint; the preceding transpile is milliseconds against a
 // multi-second run, so the skipped work is negligible.
@@ -69,7 +70,7 @@ func shardSkip(tb testing.TB) {
 	}
 
 	if shardOf(name, total) != index {
-		tb.Skipf("shard %d/%d: %s runs in another shard", index, total, name)
+		tb.Skipf("%s", shard.SkipMessage(index, total, name))
 
 		return
 	}
@@ -97,13 +98,19 @@ func claimedAncestor(name string) bool {
 	}
 }
 
-// shardOf is the shard a test name hashes to: a stable FNV hash, so the
-// partition is deterministic and disjoint across runners.
-func shardOf(name string, total int) int {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(name))
+// shardWeights are the recorded weights, the same in every shard's binary.
+var shardWeights = sync.OnceValue(func() map[string]int {
+	weights, err := shard.Recorded()
+	if err != nil {
+		panic(err)
+	}
 
-	return int(h.Sum32() % uint32(total))
+	return weights
+})
+
+// shardOf is the shard of total that runs the test name.
+func shardOf(name string, total int) int {
+	return shard.NewPlan(shardWeights(), total).Of(name)
 }
 
 // TestMain builds the transpiler + shim once and pins the Nextflow environment

@@ -16,7 +16,7 @@ DEADCODE := go run golang.org/x/tools/cmd/deadcode@v0.52.0
 GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@v1.9.0
 SCC := go run github.com/boyter/scc/v3@v3.7.0
 
-.PHONY: build test cross cover test-e2e test-e2e-docker test-mrp-diff gen-diff record-goldens lint-nf bench test-scale test-cellranger test-corpus vet lint lint-check vulncheck deadcode docs-divergences notices cloc install clean help
+.PHONY: build test cross cover test-e2e test-e2e-docker test-mrp-diff gen-diff record-goldens lint-nf bench test-scale test-cellranger test-corpus shard-weights vet lint lint-check vulncheck deadcode docs-divergences notices cloc install clean help
 
 # Minimum total statement coverage (cross-package) the cover gate accepts. Keep
 # it a little under the current `make cover` total so refactors don't flap while
@@ -142,6 +142,13 @@ test-corpus: build ## Corpus sweeps, nextflow lint and stub differential over CO
 	go test -count=1 -run '$(CORPUS_SWEEPS)' ./internal/cg/ && \
 	$(GO_E2E) -timeout 30m -run '^TestNextflowLint$$' && \
 	$(GO_E2E) -timeout $(CORPUS_STUB_TIMEOUT) -run '^TestCorpusStubDiff$$/^external_'
+
+# The shards balance on these weights (test/shard). Worth re-recording when
+# one shard's time pulls away from the others'; tests added since run on the
+# shard their name hashes to.
+shard-weights: ## Record the e2e shard weights from RUN=<id of a green PR Validation run>
+	@test -n '$(RUN)' || { echo 'shard-weights: set RUN to the id of a green PR Validation run'; exit 1; }
+	gh run view '$(RUN)' --log | go run ./test/shard/recordweights
 
 vet: ## Run go vet
 	go vet ./...

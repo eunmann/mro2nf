@@ -61,6 +61,7 @@ scripts/aws/           comparison and critical-path analysis of live AWS runs
 | `make test-cellranger` | the Cell Ranger check (`CELLRANGER_HOME`) |
 | `make test-corpus` | the corpus sweeps, `nextflow lint` and the stub differential over the pipelines whose MROPATH is `CORPUS` |
 | `make record-goldens` | re-record `testdata/*/expected/outs/` from `mrp` |
+| `make shard-weights RUN=<id>` | re-record the weights CI balances the e2e shards on (`test/shard/weights.json`) from the logs of a green PR Validation run |
 | `make docs-divergences`, `make notices` | regenerate `docs/divergences.md` and `THIRD_PARTY_NOTICES` |
 | `make vulncheck`, `make deadcode`, `make cross` | govulncheck, unreachable code, a build for each release platform |
 
