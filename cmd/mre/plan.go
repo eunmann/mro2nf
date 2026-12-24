@@ -130,6 +130,16 @@ func runPlan(_ context.Context, argv []string) error {
 	return f.write(p, job.Runtime{PSID: f.psid, Overrides: over, Local: f.local})
 }
 
+// checkBuild refuses a project that build transpiled when it is not this
+// mre's.
+func checkBuild(build string) error {
+	if mine := buildinfo.Version(version); build != mine {
+		return fmt.Errorf("%w: project transpiled by %s, mre is %s; run the project with the mre of the build that transpiled it, or transpile it again with this build's mro2nf", errBuild, build, mine)
+	}
+
+	return nil
+}
+
 // checkRun refuses a project another build transpiled, and a run mrp
 // would not start: one with no entry, or a psid, pool or profile mode mrp
 // refuses.
@@ -138,8 +148,8 @@ func (f *planFlags) checkRun() error {
 		return errNoEntry
 	}
 
-	if mine := buildinfo.Version(version); f.build != mine {
-		return fmt.Errorf("plan: %w: project transpiled by %s, mre is %s; run the project with the mre of the build that transpiled it, or transpile it again with this build's mro2nf", errBuild, f.build, mine)
+	if err := checkBuild(f.build); err != nil {
+		return fmt.Errorf("plan: %w", err)
 	}
 
 	if err := util.ValidateID(f.psid); err != nil {

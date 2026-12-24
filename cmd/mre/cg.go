@@ -25,11 +25,12 @@ var errNoEntry = errors.New("-entry is required")
 // graphFlags locate the invocation a call-graph subcommand resolves against,
 // whose compiled types its bundles are written with.
 type graphFlags struct {
-	entry, call, mropath string
+	entry, call, mropath, build string
 }
 
 func addGraph(fs *flag.FlagSet) *graphFlags {
 	g := &graphFlags{}
+	fs.StringVar(&g.build, "build", "", "the mro2nf build that transpiled the project, which must be this mre's (default: unchecked); PLAN checks it too, but a -resume may reuse a PLAN another mre ran")
 	fs.StringVar(&g.entry, "entry", "", "the entry .mro, compiled as mrp compiles it; Martian resolves its includes and stage code beside it")
 	fs.StringVar(&g.call, "call", "", "file holding the run's call, base64 of the gzip of the call mre plan rebuilt, in place of the entry's own (default: the entry's call)")
 	fs.StringVar(&g.mropath, "mropath", "", "colon-separated include path (default: the -entry file's dir)")
@@ -40,6 +41,12 @@ func addGraph(fs *flag.FlagSet) *graphFlags {
 func (g *graphFlags) load() (*cg.Graph, error) {
 	if g.entry == "" {
 		return nil, errNoEntry
+	}
+
+	if g.build != "" {
+		if err := checkBuild(g.build); err != nil {
+			return nil, err
+		}
 	}
 
 	var paths []string

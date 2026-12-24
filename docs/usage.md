@@ -541,8 +541,8 @@ the pipeline's code.
 
 `ghcr.io/eunmann/mro2nf-runtime:<tag>` holds `mre`, `mrjob` and the Martian
 adapters at `/opt/mro2nf`, on `PATH`, on `python:3.12-slim`, for linux/amd64
-and linux/arm64. Use the tag of the release that transpiled the project: PLAN
-fails under another build's `mre` with
+and linux/arm64. Use the tag of the release that transpiled the project: every
+task fails under another build's `mre` with
 `project transpiled by <build>, mre is <build>`.
 
 For an unreleased build, build the image from the same checkout, with the

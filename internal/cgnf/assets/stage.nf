@@ -139,9 +139,10 @@ def code(Map meta, String root) {
 
 // graph names the invocation an mre call-graph subcommand compiles: the
 // run's call in call.b64, which the task wrote (callScript) or staged
-// (callStaged), over the entry's declarations.
+// (callStaged), over the entry's declarations. It names the project's build
+// too, as -resume may reuse a PLAN that checked another mre.
 def graph(Map meta, String root) {
-    return "${code(meta, root)} -call call.b64"
+    return "-build ${shq(meta.build)} ${code(meta, root)} -call call.b64"
 }
 
 // callScript writes the run's call into call.b64 when CALL carries it

@@ -511,7 +511,7 @@ func TestEmitCarriesTheCall(t *testing.T) {
 		"out = c.inline.mix(c.staged.collectFile(name: 'call.b64')).first()",
 		"return (meta.call instanceof Path) ? '' : \"cat > call.b64 <<'MRO2NF_CALL'\\n${meta.call}\\nMRO2NF_CALL\"",
 		"return (meta.call instanceof Path) ? [meta.call] : []",
-		"\"${code(meta, root)} -call call.b64\"",
+		"\"-build ${shq(meta.build)} ${code(meta, root)} -call call.b64\"",
 		"refsOf(items), ids, entries, callStaged(v[4])]",
 		"c.name, c, callStaged(m)] }",
 		"ids, ef, cs, j, os.collect { o -> o[0] }, callStaged(m)]",
