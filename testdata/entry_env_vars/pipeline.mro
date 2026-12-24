@@ -1,0 +1,37 @@
+# mrp expands $VAR and ${VAR} in the file it is invoked with, everywhere in it
+# and an undefined one to nothing, and in no file that one includes; the
+# transpile does as much. HOME is one every host defines. Exercised by
+# TestMrpDiff.
+@include "echo.mro"
+
+stage ECHO(
+    in  string s,
+    in  string t,
+    out string e,
+    src py     "stages/${MRO2NF_FIXTURE_UNDEFINED}echo",
+)
+
+pipeline ENV(
+    in  string s,
+    in  string t,
+    out string e,
+    out string included,
+)
+{
+    call ECHO(
+        s = self.s,
+        t = self.t,
+    )
+
+    call ECHO_INCLUDED()
+
+    return (
+        e        = ECHO.e,
+        included = ECHO_INCLUDED.e,
+    )
+}
+
+call ENV(
+    s = "$HOME/data",
+    t = "a${MRO2NF_FIXTURE_UNDEFINED}b",
+)

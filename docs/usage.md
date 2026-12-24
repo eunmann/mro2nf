@@ -676,6 +676,14 @@ Cell Ranger `count` writes its FASTQ path into JSON; `multi` and `aggr` take a
 CSV of paths. They run on `standard`, grid, `healthomics`, and on `awsbatch`
 with their inputs under the S3 mount.
 
+### Environment variables in the `.mro`
+
+`mro2nf` expands `$VAR` and `${VAR}` everywhere in the `.mro` it is given, and
+an undefined one to nothing, as `mrp` does. Neither expands them in a file it
+includes, nor in a launch param. The values are those of the transpile's
+environment: they are written into the project in clear text, and a run's own
+environment does not change them. Transpile again to change one.
+
 ### File names Nextflow cannot stage
 
 Nextflow's stage-in script leaves `*`, `?`, `[`, `]`, `{`, `}`, `$` and control

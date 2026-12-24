@@ -392,6 +392,8 @@ var mrpDiffCases = []mrpDiffCase{
 	// place, are the files the stage wrote, from the producer's bundle and
 	// from a copy of it.
 	{name: "written_beside_input", cloud: true},
+	// mrp expands the environment variables of the file it is invoked with.
+	{name: "entry_env_vars"},
 	{name: "map_file"},
 	{name: "map_file_keyed"},
 	{name: "map_split_file"},

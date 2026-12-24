@@ -70,7 +70,7 @@ func Emit(entry string, opts Options) error {
 		return err
 	}
 
-	src, err := cg.ReadSource(entry, opts.MroPaths)
+	src, err := cg.ReadEntry(entry, opts.MroPaths)
 	if err != nil {
 		return fmt.Errorf("emit: %w", err)
 	}
@@ -100,6 +100,8 @@ func Emit(entry string, opts Options) error {
 	if err := addMroFiles(files, src.Files); err != nil {
 		return err
 	}
+
+	files[filepath.Join(mroAssets, src.Path())] = src.Text
 
 	if err := p.addTargetFiles(files); err != nil {
 		return err

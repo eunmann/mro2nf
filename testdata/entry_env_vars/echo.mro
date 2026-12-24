@@ -1,0 +1,20 @@
+stage SAY(
+    in  string s,
+    in  string t,
+    out string e,
+    src py     "stages/echo",
+)
+
+pipeline ECHO_INCLUDED(
+    out string e,
+)
+{
+    call SAY(
+        s = "$HOME",
+        t = "",
+    )
+
+    return (
+        e = SAY.e,
+    )
+}

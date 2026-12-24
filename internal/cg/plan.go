@@ -93,7 +93,7 @@ func MakePlan(src Source, inv *core.InvocationData, mroPaths []string, scratch s
 		return Plan{}, err
 	}
 
-	p := Plan{Call: call}
+	p := Plan{Call: src.runCall(call)}
 
 	if p.Leaves, err = g.EntryLeaves(); err != nil {
 		return Plan{}, err
