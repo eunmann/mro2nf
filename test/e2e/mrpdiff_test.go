@@ -1164,7 +1164,7 @@ func mrpRunOutcome(t *testing.T, bin, fixture, mro, tmp string, extra ...string)
 func nfRunOutcome(t *testing.T, fixture string, extra ...string) (runOutcome, []string, string) {
 	t.Helper()
 
-	reason, refused := transpileRefused[fixture]
+	refusal, refused := transpileRefused[fixture]
 	if !refused {
 		proj := transpile(t, fixture)
 		o, attempts := nextflowRunOutcome(t, proj, extra...)
@@ -1175,8 +1175,8 @@ func nfRunOutcome(t *testing.T, fixture string, extra ...string) (runOutcome, []
 	buildBinaries(t)
 
 	err := transpileInto(repoTools(), filepath.Join(root, "testdata", fixture), "pipeline.mro", t.TempDir())
-	if err == nil {
-		t.Fatalf("mro2nf transpiles %s; it must refuse it: %s", fixture, reason)
+	if err == nil || !strings.Contains(err.Error(), refusal) {
+		t.Fatalf("transpile %s: error %v, want the refusal %q", fixture, err, refusal)
 	}
 
 	return failedWith(nil), nil, err.Error()

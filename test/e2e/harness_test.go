@@ -255,12 +255,12 @@ func transpileMRO(t *testing.T, dir, mro string, extra ...string) string {
 }
 
 // transpileRefused are the fixtures mro2nf must refuse to transpile, each
-// with the reason no project may exist to run: mrp refuses it before any
-// stage runs, or Nextflow could not parse the project. Each is an
-// mrpOutcomeCases entry, and TestNextflowLint requires the refusal in place
-// of a lint verdict.
+// with what its error says, so another transpile failure is no refusal: mrp
+// refuses it before any stage runs, or Nextflow could not parse the project.
+// Each is an mrpOutcomeCases entry, and TestNextflowLint requires the refusal
+// in place of a lint verdict.
 var transpileRefused = map[string]string{
-	"keyword_input": "Nextflow's params block refuses a Groovy keyword as a param name, quoted or not (#585)",
+	"keyword_input": keywordInputRefusal,
 }
 
 // toolchain is the mro2nf binary a test transpiles with and the mre binary
