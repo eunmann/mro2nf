@@ -12,8 +12,58 @@ import (
 	"github.com/google/go-cmp/cmp"
 )
 
-// expiringPrefix matches a CDK S3 lifecycle rule that expires a prefix.
-var expiringPrefix = regexp.MustCompile(`\{\s*prefix:\s*'([^']*)',\s*expiration:`)
+var (
+	// cdkBucketRules matches the lifecycle rules a CDK S3 bucket is made with.
+	cdkBucketRules = regexp.MustCompile(`(?s)new s3\.Bucket\(.*?\n    \}\);`)
+	// cdkRule matches one lifecycle rule, an object literal of no nested one.
+	cdkRule = regexp.MustCompile(`\{[^{}]*\}`)
+	// cdkAbortRule matches a rule that only drops orphaned upload parts.
+	cdkAbortRule = regexp.MustCompile(`^\{ abortIncompleteMultipartUploadAfter: [^,]*,? \}$`)
+)
+
+// expiringRules are the S3 lifecycle rules in the CDK stack src that can
+// remove an object, each on one line, whatever keys they name it by.
+func expiringRules(src string) []string {
+	var out []string
+
+	for _, bucket := range cdkBucketRules.FindAllString(src, -1) {
+		_, rules, _ := strings.Cut(bucket, "lifecycleRules: [")
+
+		for _, r := range cdkRule.FindAllString(rules, -1) {
+			if r = strings.Join(strings.Fields(r), " "); !cdkAbortRule.MatchString(r) {
+				out = append(out, r)
+			}
+		}
+	}
+
+	for line := range strings.SplitSeq(src, "\n") {
+		if strings.Contains(line, "addLifecycleRule(") {
+			out = append(out, strings.TrimSpace(line))
+		}
+	}
+
+	return out
+}
+
+// TestCDKExpiringRules: a rule of any key order, with no prefix, or added to the
+// bucket later is reported, and one that only aborts uploads is not.
+func TestCDKExpiringRules(t *testing.T) {
+	src := "    const b = new s3.Bucket(this, 'B', {\n      lifecycleRules: [\n" +
+		"        { expiration: cdk.Duration.days(1), prefix: 'results/' },\n" +
+		"        {\n          expiration: cdk.Duration.days(1),\n        },\n" +
+		"        { abortIncompleteMultipartUploadAfter: cdk.Duration.days(3) },\n      ],\n    });\n" +
+		"    b.addLifecycleRule({ expiredObjectDeleteMarker: true });\n"
+
+	want := []string{
+		"{ expiration: cdk.Duration.days(1), prefix: 'results/' }",
+		"{ expiration: cdk.Duration.days(1), }",
+		"b.addLifecycleRule({ expiredObjectDeleteMarker: true });",
+	}
+
+	if diff := cmp.Diff(want, expiringRules(src)); diff != "" {
+		t.Errorf("expiring rules (-want +got):\n%s", diff)
+	}
+}
 
 // TestCDKExpiresOnlyWorkDir guards #258: the example stack's bucket also holds
 // the final outputs (results/ for awsbatch -output-dir, omics-out/ for the
@@ -25,15 +75,9 @@ func TestCDKExpiresOnlyWorkDir(t *testing.T) {
 		t.Fatalf("read stack: %v", err)
 	}
 
-	matches := expiringPrefix.FindAllSubmatch(src, -1)
-
-	got := make([]string, 0, len(matches))
-	for _, m := range matches {
-		got = append(got, string(m[1]))
-	}
-
-	if diff := cmp.Diff([]string{"work/"}, got); diff != "" {
-		t.Errorf("expiring lifecycle prefixes (-want +got):\n%s", diff)
+	got := expiringRules(string(src))
+	if len(got) != 1 || !strings.HasPrefix(got[0], "{ prefix: 'work/', ") {
+		t.Errorf("expiring lifecycle rules %q, want one, of the prefix work/", got)
 	}
 }
 
