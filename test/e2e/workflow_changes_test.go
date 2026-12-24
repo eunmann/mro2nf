@@ -93,6 +93,7 @@ func TestChangesFilter(t *testing.T) {
 		{name: "mixed", changed: []string{"docs/usage.md", "deploy/awsbatch-cdk/lib/stack.ts", "go.sum"}, code: "true", cdk: "true"},
 		{name: "this_workflow", changed: []string{".github/workflows/pr-validation.yml"}, code: "true", cdk: "true"},
 		{name: "other_workflow", changed: []string{".github/workflows/nightly.yml"}, code: "true", cdk: "false"},
+		{name: "shard_weights", changed: []string{"test/shard/weights.json"}, code: "true", cdk: "false"},
 		{name: "runtime_image", changed: []string{"deploy/runtime/Dockerfile"}, code: "true", cdk: "false"},
 		{name: "nested_gitignore", changed: []string{"testdata/x/.gitignore"}, code: "true", cdk: "false"},
 		{name: "unknown", changed: []string{"brand-new-dir/file"}, code: "true", cdk: "false"},
