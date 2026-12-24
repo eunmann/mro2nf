@@ -233,7 +233,7 @@ func TestEmitPassesThePipelinesVersion(t *testing.T) {
 	for _, want := range []string{
 		" -code-mropath ${shq(meta.mropath)} ",
 		" -pipelines pipelines",
-		"eval('cat pipelines'), emit: pipelines",
+		"eval('cat pipelines', emit: pipelines)",
 		".combine(PLAN.out.pipelines).map { c, v -> [entry: ",
 		", call: c, pipelines: v, run: [",
 		"] }.first()\n",

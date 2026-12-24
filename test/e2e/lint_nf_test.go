@@ -74,6 +74,7 @@ func TestNextflowLint(t *testing.T) {
 
 		assertPathIndependent(t, emissions)
 		assertNoProjectDirContext(t, parent, projects)
+		assertParsesFast(t, parent, projects)
 
 		errsByProj = batchLint(t, parent, projects)
 	}
@@ -135,6 +136,8 @@ func TestNextflowLintSubworkflows(t *testing.T) {
 	if err != nil || len(modules) == 0 {
 		t.Fatalf("the generated project has no module below subworkflows/ to lint (%v): grow the pipeline past one workflow", err)
 	}
+
+	assertParsesFast(t, parent, []string{proj})
 
 	breakModule(t, filepath.Join(parent, proj), filepath.Join(parent, broken), filepath.Base(modules[0]))
 
