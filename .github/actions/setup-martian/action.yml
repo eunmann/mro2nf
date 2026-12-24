@@ -20,6 +20,7 @@ runs:
           exit 1
         }
         echo "commit=$commit" >> "$GITHUB_OUTPUT"
+        echo "go=$(go env GOVERSION)" >> "$GITHUB_OUTPUT"
         echo "MARTIAN_BIN=$RUNNER_TEMP/martian/bin" >> "$GITHUB_ENV"
     # mrp resolves jobmanagers/ and adapters/ as siblings of its bin dir, so
     # those travel with the binaries.
@@ -30,7 +31,7 @@ runs:
           ${{ runner.temp }}/martian/bin
           ${{ runner.temp }}/martian/jobmanagers
           ${{ runner.temp }}/martian/adapters
-        key: martian-${{ runner.os }}-${{ runner.arch }}-${{ steps.pin.outputs.commit }}
+        key: martian-${{ runner.os }}-${{ runner.arch }}-${{ steps.pin.outputs.commit }}-${{ steps.pin.outputs.go }}
     - if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
       env:
