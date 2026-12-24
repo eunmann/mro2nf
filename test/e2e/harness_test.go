@@ -19,14 +19,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/eunmann/mro2nf/test/shard"
 	"github.com/google/go-cmp/cmp"
+	"github.com/martian-lang/martian/martian/util"
 )
 
 // root is the repo root, resolved once in TestMain.
@@ -431,6 +434,13 @@ func execNextflowJVM(t *testing.T, proj, jvm string, args []string) error {
 	}
 
 	keepRunLogsOnFailure(t, proj)
+
+	// The driver ends with the thread that started it, so with a test binary
+	// that times out or is killed.
+	cmd.SysProcAttr = util.Pdeathsig(&syscall.SysProcAttr{}, syscall.SIGTERM)
+
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 
 	out, err := cmd.CombinedOutput()
 
