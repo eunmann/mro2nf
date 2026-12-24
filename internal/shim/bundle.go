@@ -355,8 +355,12 @@ func writeRaw(path string, data []byte) error {
 // replaced by the marker m gives it. Ordinal dirs are sequenced so distinct
 // files never collide, and leaves of one origin share one marker. Every
 // other string that begins with the reserved prefix is escaped, a file leaf
-// naming no file included.
+// naming no file included. A nil payload, a chunk's null _outs, stays nil.
 func markFiles(m leafMarker, payload map[string]any, params []*syntax.StructMember, tbl *types.Table) (map[string]any, error) {
+	if payload == nil {
+		return payload, nil
+	}
+
 	escaped := make(map[string]any, len(payload))
 	for k, v := range payload {
 		ev, err := escapeValue(v)

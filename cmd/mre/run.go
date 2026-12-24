@@ -593,8 +593,8 @@ func writeOutsBundle(dir string, raw json.RawMessage, params []*syntax.StructMem
 // jobOuts is a job's _outs, raw, by output, each value in its encoded key
 // order and number lexemes, as mrp reads them (core/stage.go:1209-1214,
 // :1280-1292): a stage with no outputs has none, whatever its job wrote,
-// and one with outputs must have written an object, null, or the empty
-// string the adapter writes for none.
+// and one with outputs must have written an object, or null, which a join
+// reads as that chunk's outs.
 func jobOuts(raw json.RawMessage, hasOuts bool) (map[string]any, error) {
 	if !hasOuts {
 		return map[string]any{}, nil

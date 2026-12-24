@@ -79,9 +79,8 @@ func TestRunDispatch(t *testing.T) {
 	}
 }
 
-// TestRawToMap covers the empty-payload tolerances (empty bytes, null, the empty
-// string the adapter writes for a stage with no outputs), the not-an-object
-// errors, and whole-number float fidelity via json.Number.
+// TestRawToMap covers null, the not-an-object errors, and whole-number float
+// fidelity via json.Number.
 func TestRawToMap(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -90,9 +89,9 @@ func TestRawToMap(t *testing.T) {
 		wantErr error
 	}{
 		{name: "empty object", raw: `{}`, want: map[string]any{}},
-		{name: "padded null", raw: ` null `, want: map[string]any{}},
-		{name: "empty json string", raw: `""`, want: map[string]any{}},
-		{name: "empty bytes", raw: ``, want: map[string]any{}},
+		{name: "padded null", raw: ` null `, want: nil},
+		{name: "empty json string", raw: `""`, wantErr: errNotObject},
+		{name: "empty bytes", raw: ``, wantErr: errNotObject},
 		{name: "array is not an object", raw: `[1]`, wantErr: errNotObject},
 		{name: "number is not an object", raw: `5`, wantErr: errNotObject},
 		{name: "whole-number float fidelity", raw: `{"x": 42.0}`, want: map[string]any{"x": json.Number("42.0")}},

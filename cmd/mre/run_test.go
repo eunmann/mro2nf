@@ -24,17 +24,18 @@ func untypedWriter() itemWriter {
 	return itemWriter{tbl: types.NewTable(syntax.NewTypeLookup())}
 }
 
-// TestOutsMustBeAnObject: a job's _outs that is an array or a number fails
-// a stage with outputs, its post and its chunk's outs bundle, as mrp fails
-// a stage whose _outs does not decode as an object (core/stage.go:1282
-// doComplete, :1214 doJoin, metadata.go:640 read); null and the adapter's
-// "" carry no outs, and a stage with no outputs has none whatever its job
-// wrote, as mrp writes it {} (core/stage.go:1292).
+// TestOutsMustBeAnObject: a job's _outs that is no object, or is missing or
+// empty, fails a stage with outputs, its post and its chunk's outs bundle, as
+// mrp fails a stage whose _outs does not decode as an object
+// (core/stage.go:1282 doComplete, :1214 doJoin, metadata.go:640 read); a null
+// carries no outs, and a join reads a chunk's as null; and a stage with no
+// outputs has none whatever its job wrote, as mrp writes it {}
+// (core/stage.go:1292).
 func TestOutsMustBeAnObject(t *testing.T) {
 	outs := &syntax.OutParams{List: []*syntax.OutParam{{Id: "n", Tname: syntax.TypeId{Tname: syntax.KindInt}}}}
 	params := []*syntax.StructMember{&outs.List[0].StructMember}
 
-	for _, raw := range []string{`[1]`, `5`} {
+	for _, raw := range []string{`[1]`, `5`, `""`, ``} {
 		if _, err := finishedOf(json.RawMessage(raw), outs, shim.Opts{}); !errors.Is(err, errNotObject) {
 			t.Errorf("finishedOf(%s): %v, want %v", raw, err, errNotObject)
 		}
@@ -48,10 +49,22 @@ func TestOutsMustBeAnObject(t *testing.T) {
 		}
 	}
 
-	for _, raw := range []string{`null`, `""`} {
-		if f, err := finishedOf(json.RawMessage(raw), outs, shim.Opts{}); err != nil || len(f.outs) != 0 {
-			t.Errorf("finishedOf(%s) = %v, %v; want no outs", raw, f.outs, err)
-		}
+	if f, err := finishedOf(json.RawMessage(`null`), outs, shim.Opts{}); err != nil || len(f.outs) != 0 {
+		t.Errorf("finishedOf(null) = %v, %v; want no outs", f.outs, err)
+	}
+
+	dir := t.TempDir()
+	if _, err := writeOutsBundle(dir, json.RawMessage(`null`), params, untypedWriter()); err != nil {
+		t.Fatal(err)
+	}
+
+	chunk, err := readArgsMap(dir, shim.Refs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if raw, err := json.Marshal([]core.LazyArgumentMap{chunk}); err != nil || string(raw) != `[null]` {
+		t.Errorf("a join reads a chunk's null _outs as %s, %v; mrp hands it [null]", raw, err)
 	}
 }
 
