@@ -3,16 +3,11 @@
 package e2e
 
 import (
-	"bytes"
 	"fmt"
-	"go/scanner"
-	"go/token"
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -20,46 +15,10 @@ import (
 	"github.com/google/go-cmp/cmp"
 )
 
-// nonE2EFixtures are testdata fixtures deliberately NOT exercised by any e2e
-// suite, each with the reason. A fixture here is exempt from the completeness
-// check below; anything else under testdata/ must be named by some e2e test.
-var nonE2EFixtures = map[string]string{}
-
-// TestEveryFixtureIsExercised fails when a testdata fixture (a directory with a
-// pipeline.mro) is named by no e2e test and is not on the nonE2EFixtures
-// allowlist. It backs CONTRIBUTING.md's "every fixture" claims: a new
-// fixture that nobody wired into a suite (like entry_dir was) is caught here
-// rather than shipping as silent dead weight. It also fails on a STALE allowlist
-// entry, so the exemptions can't outlive their fixtures.
-func TestEveryFixtureIsExercised(t *testing.T) {
-	sources := readTestSources(t)
-	present := pipelineFixtures(t)
-
-	for _, name := range slices.Sorted(maps.Keys(present)) {
-		if _, exempt := nonE2EFixtures[name]; exempt {
-			continue
-		}
-
-		// Word-boundary match so "map_split" does not satisfy "map_split_file".
-		ref := regexp.MustCompile(`\b` + regexp.QuoteMeta(name) + `\b`)
-		if !ref.Match(sources) {
-			t.Errorf("fixture %q is run by no e2e test and is not on the nonE2EFixtures allowlist; "+
-				"add it to a suite or allowlist it with a reason", name)
-		}
-	}
-
-	for name, reason := range nonE2EFixtures {
-		if !present[name] {
-			t.Errorf("nonE2EFixtures lists %q (%q) but testdata/%s/pipeline.mro does not exist; "+
-				"drop the stale allowlist entry", name, reason, name)
-		}
-	}
-}
-
 // mrpUnrunnable are the pipeline fixtures neither TestMrpDiff nor
 // TestMrpDiffFailureParity can compare with real mrp, each with the reason mrp
-// cannot run them. A fixture mrp fails by design belongs in mrpOutcomeCases
-// instead, and a difference mrp's run shows belongs in the divergence
+// cannot run them; TestGolden runs each instead. A fixture mrp fails by design
+// belongs in mrpOutcomeCases, and a difference mrp's run shows belongs in the divergence
 // allowlist (divergences.json), not here. The golden suite's *_override cases
 // are no fixtures of their own: a launch-time -params-file override has no mrp
 // invocation to diff against.
@@ -70,9 +29,9 @@ var mrpUnrunnable = map[string]string{
 
 // TestEveryFixtureMrpDiffed fails unless every pipeline fixture, testdata's
 // and bench's, is in exactly one of mrpDiffCases (outputs diffed),
-// mrpOutcomeCases (run outcome diffed) and mrpUnrunnable (with a reason), when
-// a table names a fixture that does not exist or a case an invocation its
-// fixture lacks, when two mrpDiffCases run one invocation (a fixture's other
+// mrpOutcomeCases (run outcome diffed) and mrpUnrunnable (with a reason and a
+// golden case, so that every fixture runs in some suite), when a table names a
+// fixture that does not exist or a case an invocation its fixture lacks, when two mrpDiffCases run one invocation (a fixture's other
 // invocations are cases of its own), when an mrpOutcomeCases entry is
 // malformed, when an
 // allowlist entry is applied by no case (unappliedAllowlistEntries), or when a
@@ -107,6 +66,10 @@ func TestEveryFixtureMrpDiffed(t *testing.T) {
 
 		if reason == "" {
 			t.Errorf("mrpUnrunnable lists %q without a reason", name)
+		}
+
+		if !slices.ContainsFunc(goldenCases, func(tc goldenCase) bool { return tc.fixture == name }) {
+			t.Errorf("mrpUnrunnable lists %q, which no goldenCases entry runs, so no suite does", name)
 		}
 	}
 
@@ -300,64 +263,4 @@ func benchFixtures(t *testing.T) map[string]bool {
 	}
 
 	return present
-}
-
-// readTestSources extracts the STRING LITERALS (one per line) from every .go
-// file in this package directory (the e2e suite source) so a fixture name can
-// be matched against the case tables that reference it, wherever they live
-// (exported slices or inline literals). What counts as coverage is exactly a
-// WHOLE quoted string literal naming the fixture — a case-table entry or a
-// path join. A name assembled by concatenation or held in a cross-package
-// const is NOT seen, but that miss is loud (the check fails and demands the
-// fixture be wired or allowlisted), never silent. Scanning tokens instead of
-// raw bytes stops a COMMENT mention from counting as coverage (#127): a
-// fixture that is merely discussed is still unexercised.
-func readTestSources(t *testing.T) []byte {
-	t.Helper()
-
-	matches, err := filepath.Glob(filepath.Join(root, "test", "e2e", "*.go"))
-	if err != nil {
-		t.Fatalf("glob e2e sources: %v", err)
-	}
-
-	var all bytes.Buffer
-
-	for _, p := range matches {
-		if filepath.Base(p) == "coverage_test.go" {
-			continue // don't let the allowlist's own names count as coverage
-		}
-
-		b, err := os.ReadFile(p)
-		if err != nil {
-			t.Fatalf("read %s: %v", p, err)
-		}
-
-		// A nil error handler is safe: these sources are this very package,
-		// so they compiled before this test could run.
-		fset := token.NewFileSet()
-
-		var s scanner.Scanner
-		s.Init(fset.AddFile(p, fset.Base(), len(b)), b, nil, 0)
-
-		for {
-			_, tok, lit := s.Scan()
-			if tok == token.EOF {
-				break
-			}
-
-			if tok != token.STRING {
-				continue
-			}
-
-			val, err := strconv.Unquote(lit)
-			if err != nil {
-				val = lit
-			}
-
-			all.WriteString(val)
-			all.WriteByte('\n')
-		}
-	}
-
-	return all.Bytes()
 }
