@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/eunmann/mro2nf/internal/shim"
 	"github.com/eunmann/mro2nf/internal/types"
@@ -53,10 +54,12 @@ type EntryLeaf struct {
 // they are: a path under the S3 mount, and, where Host, any absolute path,
 // as on the profiles whose tasks run on the host's own filesystem. A
 // container profile's task sees only what it stages and mounts, so there
-// Host is false and a head-node path is staged.
+// Host is false and a head-node path is staged. Launch is the dir the run
+// was launched in, where Host, else "".
 type ReadInPlace struct {
-	Mount shim.Mount
-	Host  bool
+	Mount  shim.Mount
+	Host   bool
+	Launch string
 }
 
 // Holds reports whether every task reads value in place.
@@ -334,11 +337,24 @@ func (g *Graph) outsEntryFiles(values map[string]int) ([]int, error) {
 	return slices.Sorted(maps.Keys(found)), nil
 }
 
+// namesNoFile reports whether the relative path rel is known to name nothing
+// below dir, "" for a dir this process cannot read.
+func namesNoFile(dir, rel string) bool {
+	if dir == "" {
+		return false
+	}
+
+	_, err := os.Lstat(filepath.Join(dir, rel))
+
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
 // vetOutsPaths refuses a relative entry file value that is itself a
-// pipeline output. mrp looks for it below its own working dir when it
-// publishes, which no task shares, so OUTS would find no file and publish a
-// null.
-func (g *Graph) vetOutsPaths() error {
+// pipeline output, unless it names no file below launch, the dir the run was
+// launched in ("" where PLAN cannot read it). mrp looks for it below its own
+// working dir when it publishes, and publishes a null where it finds none;
+// no task shares that dir, so OUTS would publish a null for a file too.
+func (g *Graph) vetOutsPaths(launch string) error {
 	ro := g.root.ResolvedOutputs()
 	if ro == nil || ro.Exp == nil {
 		return nil
@@ -377,7 +393,7 @@ func (g *Graph) vetOutsPaths() error {
 	}
 
 	_, err = forkShape{tbl: g.Table(), params: params, typ: ro.Type}.each(v, func(leaf string) (string, error) {
-		if input, ok := relative[leaf]; ok {
+		if input, ok := relative[leaf]; ok && !namesNoFile(launch, leaf) {
 			return "", fmt.Errorf("%w: entry input '%s': a pipeline output is this relative path, and no task reads the launch directory; pass an absolute path", ErrEntryFile, input)
 		}
 

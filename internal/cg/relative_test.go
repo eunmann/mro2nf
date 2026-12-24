@@ -2,15 +2,51 @@ package cg
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// TestPlanRefusesARelativePathThatIsAnOutput: PLAN refuses a relative entry
-// file value a pipeline output names, which mrp would link into outs/ from
-// its own working dir and OUTS could not find, whatever holds it, and in any
-// form of call. The same text in an output that is no file, and a relative
-// path only a stage reads, mrp passes as written, and so does the plan.
+// TestPlanLooksForARelativeOutputWhereTheRunWasLaunched: a relative path
+// that is an output is refused only when it names something in the launch dir,
+// where mrp finds and publishes it; one that names nothing mrp publishes as
+// null, as OUTS does.
+func TestPlanLooksForARelativeOutputWhereTheRunWasLaunched(t *testing.T) {
+	src := sourceOf(t, `filetype txt;
+pipeline P(in txt f, out txt o,)
+{
+    return (o = self.f,)
+}
+call P(f = "rel/a.txt",)
+`)
+
+	launch := t.TempDir()
+	in := ReadInPlace{Host: true, Launch: launch}
+
+	if _, err := MakePlan(src, src.Invocation, nil, t.TempDir(), in); err != nil {
+		t.Errorf("a path that names nothing: %v", err)
+	}
+
+	if err := os.Mkdir(filepath.Join(launch, "rel"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(launch, "rel", "a.txt"), []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := MakePlan(src, src.Invocation, nil, t.TempDir(), in); !errors.Is(err, ErrEntryFile) {
+		t.Errorf("a path that names a file: %v, want %v", err, ErrEntryFile)
+	}
+}
+
+// TestPlanRefusesARelativePathThatIsAnOutput: with no launch dir to look
+// in, PLAN refuses a relative entry file value a pipeline output names, which
+// mrp would link into outs/ from its own working dir and OUTS could not find,
+// whatever holds it, and in any form of call. The same text in an output that
+// is no file, and a relative path only a stage reads, mrp passes as written,
+// and so does the plan.
 func TestPlanRefusesARelativePathThatIsAnOutput(t *testing.T) {
 	const head = `filetype txt;
 struct Pair(string s, txt f,)

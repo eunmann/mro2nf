@@ -126,7 +126,7 @@ func MakePlan(src Source, inv *core.InvocationData, mroPaths []string, scratch s
 		p.Nodes = append(p.Nodes, pn)
 	}
 
-	if p.Outs, err = g.planOuts(leaves); err != nil {
+	if p.Outs, err = g.planOuts(leaves, in.Launch); err != nil {
 		return Plan{}, err
 	}
 
@@ -134,10 +134,10 @@ func MakePlan(src Source, inv *core.InvocationData, mroPaths []string, scratch s
 }
 
 // planOuts is the pipeline and the entry files its outs read.
-func (g *Graph) planOuts(leaves map[string]int) (PlanNode, error) {
+func (g *Graph) planOuts(leaves map[string]int, launch string) (PlanNode, error) {
 	pn := PlanNode{Fqid: g.Fqid()}
 
-	if err := g.vetOutsPaths(); err != nil {
+	if err := g.vetOutsPaths(launch); err != nil {
 		return PlanNode{}, err
 	}
 

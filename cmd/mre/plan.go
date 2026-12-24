@@ -36,7 +36,7 @@ var (
 type planFlags struct {
 	entry, values, mropath, call, nodes, roots, leaves, files, work string
 	overrides, psid, s3Mount, runWork, codeMropath, pipelines       string
-	build, profile                                                  string
+	build, profile, launch                                          string
 	hostInputs, hostInPlace, remoteInputs                           bool
 	local                                                           job.Pool
 }
@@ -59,6 +59,7 @@ func (f *planFlags) define(fs *flag.FlagSet) {
 	fs.BoolVar(&f.hostInputs, "host-inputs", true, "an entry file value may name a head-node path")
 	fs.BoolVar(&f.hostInPlace, "host-in-place", false, "every task reads a head-node path in place, as the tasks run on the host's filesystem; otherwise it is staged")
 	fs.StringVar(&f.runWork, "run-workdir", "", "the run's work dir, which no head-node path read in place may be or hold")
+	fs.StringVar(&f.launch, "launch-dir", "", "the dir the run was launched in, where this task can read it: a relative input that is a pipeline output is refused only when it names a file there")
 	fs.BoolVar(&f.remoteInputs, "remote-inputs", false, "an entry file value may name a URI of any scheme, not only s3")
 	fs.StringVar(&f.s3Mount, "s3-mount", "", "the root every task may mount input buckets under, read-only: an s3://<bucket>/<key> entry file value whose bucket is a directory there is <root>/<bucket>/<key>, which no task stages; any other is staged")
 	fs.StringVar(&f.work, "work", ".", "scratch dir")
@@ -117,7 +118,7 @@ func runPlan(_ context.Context, argv []string) error {
 		return fmt.Errorf("plan: %w", err)
 	}
 
-	p, err := cg.MakePlan(src, inv, paths, f.work, cg.ReadInPlace{Mount: mount, Host: f.hostInPlace})
+	p, err := cg.MakePlan(src, inv, paths, f.work, cg.ReadInPlace{Mount: mount, Host: f.hostInPlace, Launch: f.launch})
 	if err != nil {
 		return fmt.Errorf("plan: %w", err)
 	}
