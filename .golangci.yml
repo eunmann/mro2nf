@@ -18,9 +18,6 @@ linters:
     # Lookup helpers legitimately return (nil, nil) to mean "no result".
     - nilnil
   settings:
-    gomoddirectives:
-      # We use a local `replace` for the Martian module during development.
-      replace-local: true
     goconst:
       # Test fixtures legitimately repeat string literals; extracting them as
       # constants harms readability. Production code is still checked.
