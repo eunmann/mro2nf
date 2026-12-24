@@ -51,12 +51,14 @@ func processConfig() string {
 // Only a failure that can pass on a second attempt is retried: mre exits %d
 // when a job's error names a transient cause (a signal, ENOMEM, a scheduler
 // failure, mrp's jobmanagers/retry.json), and an executor kill or timeout
-// exits 128 + its signal, or 104, the range nf-core pipelines retry. A stage
-// exception, an ASSERT (42) or a failed mre step fails again, so it ends the
-// run on its first attempt. A retry requests the same cpus and memory, as
-// mrp retries a job at its request without --auto-adjust-memory.
+// exits 128 + its signal, or 104, the range nf-core pipelines retry. A grid
+// job that dies with its node leaves no exit code, which Nextflow reads as
+// Integer.MAX_VALUE, or an empty one, -1. A stage exception, an ASSERT (42)
+// or a failed mre step fails again, so it ends the run on its first attempt.
+// A retry requests the same cpus and memory, as mrp retries a job at its
+// request without --auto-adjust-memory.
 process {
-    errorStrategy = { task.exitStatus in ([%d, 104] + (130..145)) ? 'retry' : 'terminate' }
+    errorStrategy = { task.exitStatus in ([%d, 104, -1, Integer.MAX_VALUE] + (130..145)) ? 'retry' : 'terminate' }
     maxRetries = %d
 
     // A job's special "gpu" or "gpu:N", as mrp resolves it (the stage's, or
@@ -93,6 +95,7 @@ profiles {
     sge      { process.executor = 'sge' }
     lsf      { process.executor = 'lsf' }
     pbs      { process.executor = 'pbs' }
+    pbspro   { process.executor = 'pbspro' }
 
     // Every task in its own container of --mro2nf_image, which mounts only
     // what the task stages. The container runs as the invoking user so work/
@@ -151,7 +154,10 @@ params.mro2nf_confine = true
 params.mro2nf_require_image = true
 params.mro2nf_host_in_place = false
 
-process.container = params.mro2nf_image
+// A -c config is read after this file, so an image it sets is known only to
+// a task. Nextflow warns once that a closure's param is undefined, so the
+// closure is for that case alone.
+process.container = params.mro2nf_image ?: { params.mro2nf_image }
 `
 
 // healthomicsConfig is conf/healthomics.config: HealthOmics runs every

@@ -28,6 +28,7 @@ var stageModule string
 var (
 	errReservedParam   = errors.New("entry input name is reserved by the generated project")
 	errKeywordParam    = errors.New("a Groovy or Nextflow keyword, which Nextflow's params block refuses as a param name")
+	errColonPath       = errors.New("an include path holds ':', which separates the include paths every task is given: rename the directory")
 	errUndeclaredInput = errors.New("the call binds an input the pipeline does not declare")
 	errNotStage        = errors.New("not a stage")
 )
@@ -39,7 +40,8 @@ func reserved(param string) bool {
 
 // Options are where a project is emitted and what it bakes in.
 type Options struct {
-	// OutDir receives the project.
+	// OutDir receives the project: a new or empty dir, or one holding a
+	// project mro2nf emitted, which the new one replaces.
 	OutDir string
 	// MroPaths are the absolute include paths the invocation compiles with.
 	MroPaths []string
@@ -64,6 +66,10 @@ type project struct {
 
 // Emit writes the project for the entry .mro at entry into opts.OutDir.
 func Emit(entry string, opts Options) error {
+	if err := checkOutDir(opts.OutDir); err != nil {
+		return err
+	}
+
 	src, err := cg.ReadSource(entry, opts.MroPaths)
 	if err != nil {
 		return fmt.Errorf("emit: %w", err)
@@ -85,10 +91,10 @@ func Emit(entry string, opts Options) error {
 	}
 
 	maps.Copy(files, map[string]string{
-		"stage.nf":             stageModule,
-		"nextflow.config":      nextflowConfig,
-		"conf/base.config":     p.baseConfig(),
-		"nextflow_schema.json": schema,
+		"stage.nf":         stageModule,
+		"nextflow.config":  nextflowConfig,
+		"conf/base.config": p.baseConfig(),
+		schemaFile:         schema,
 	})
 
 	if err := addMroFiles(files, src.Files); err != nil {
@@ -99,19 +105,7 @@ func Emit(entry string, opts Options) error {
 		return err
 	}
 
-	for _, dir := range []string{mroAssets, subworkflowDir} {
-		if err := os.RemoveAll(filepath.Join(opts.OutDir, dir)); err != nil {
-			return fmt.Errorf("emit: %w", err)
-		}
-	}
-
-	for _, name := range slices.Sorted(maps.Keys(files)) {
-		if err := writeFile(filepath.Join(opts.OutDir, name), files[name], fileMode(name)); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return writeProject(opts.OutDir, files)
 }
 
 // addTargetFiles adds what the container profiles need beside the
@@ -164,6 +158,14 @@ func addMroFiles(files map[string]string, paths []string) error {
 }
 
 func newProject(src cg.Source, opts Options) (*project, error) {
+	// An entry that includes nothing needs no include path: Martian finds
+	// its stage code in its own dir.
+	for _, dir := range opts.MroPaths {
+		if len(src.Files) > 1 && strings.Contains(dir, ":") {
+			return nil, fmt.Errorf("emit: %w: %s", errColonPath, dir)
+		}
+	}
+
 	g, topo, err := src.Witness(opts.MroPaths)
 	if err != nil {
 		return nil, fmt.Errorf("emit: %w", err)
@@ -217,16 +219,4 @@ func (p *project) stage(fqid string) (*syntax.Stage, error) {
 	}
 
 	return s, nil
-}
-
-func writeFile(path, body string, mode os.FileMode) error {
-	if err := fileio.Write(path, []byte(body)); err != nil {
-		return fmt.Errorf("emit: %w", err)
-	}
-
-	if err := os.Chmod(path, mode); err != nil {
-		return fmt.Errorf("emit: %w", err)
-	}
-
-	return nil
 }

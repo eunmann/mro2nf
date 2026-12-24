@@ -75,7 +75,7 @@ mro2nf [-o <dir>] [-mropath <path>] <pipeline.mro>
 | Argument | Meaning |
 |---|---|
 | `<pipeline.mro>` | the entry file: the pipeline and the `call` `mrp` would run. The call's arguments are the run's default inputs. |
-| `-o <dir>` | the project directory (default `out`) |
+| `-o <dir>` | the project directory (default `out`): a new or empty one, or one holding a project mro2nf v0.6.0 or later emitted ([below](#the-generated-project)) |
 | `-mropath <path>` | the `@include` search path, `:`-separated. Default: `$MROPATH`, else the entry's directory, as under `mrp`. |
 | `-version` | print the version |
 
@@ -109,6 +109,11 @@ It also refuses:
 | `nextflow_schema.json` | every parameter's type, default and description, in the nf-schema format |
 | `package.sh`, `parameter-template.json` | the HealthOmics package |
 | `_assets/` | a copy of the `.mro` files, which PLAN and OUTS compile |
+
+Transpiling again into the same directory rewrites these files, edits included,
+and removes the earlier project's modules in `subworkflows/` and
+`_assets/mro/`. It leaves every other file, such as your `-c` configs, `work/`
+and `results/`. mro2nf refuses any other directory that is not empty.
 
 Each stage call is a process named `N<i>_<CALL>`. A split stage has three:
 `N<i>_<CALL>_SP`, `_MN` and `_JN`, for its split, chunk (main) and join
@@ -155,8 +160,13 @@ build [its image](#your-pipelines-image).
 | `work/` | one directory per task, with the job's metadata and logs |
 | `.nextflow/`, `.nextflow.log`, `trace-<timestamp>.txt` | Nextflow's state, log and task trace |
 
-A failed run publishes nothing. `-output-dir <dir>`, or `outputDir = '<dir>'`
-in a `-c` config, publishes elsewhere, an `s3://` prefix included.
+A failed run publishes nothing, and no run clears `results/`: after a failed
+run it still holds the last successful run's outputs, and after a successful
+one also any file only an earlier run published. Trust it only when
+`nextflow run` exits 0, or give each run its own `-output-dir <dir>`.
+
+`-output-dir <dir>`, or `outputDir = '<dir>'` in a `-c` config, publishes
+elsewhere, an `s3://` prefix included.
 
 ### Resume
 
@@ -196,7 +206,7 @@ One project runs on every target; `-profile <name>` picks it.
 | Profile | Runs on | Needs |
 |---|---|---|
 | `standard` (default) | the local host | `mre`, `mrjob`, Python 3 and the pipeline's code on the host |
-| `slurm`, `sge`, `lsf`, `pbs` | a grid scheduler | the same, on a filesystem the compute nodes share |
+| `slurm`, `sge`, `lsf`, `pbs` (Torque), `pbspro` | a grid scheduler | the same, on a filesystem the compute nodes share |
 | `docker` | local Docker, a container per task | `--mro2nf_image` |
 | `awsbatch` | AWS Batch over an S3 work directory | `--mro2nf_image` in ECR, `-work-dir s3://…`, `process.queue`, `aws.region` |
 | `healthomics` | AWS HealthOmics | `./package.sh <image>@sha256:<digest>` |
@@ -209,8 +219,45 @@ resources both AWS profiles need, and walks through a run on each.
 These profiles run the host's `mre` and the pipeline's code in place, and read
 absolute file inputs where they are. A grid profile sets only
 `process.executor`; put the queue and other scheduler settings in a `-c`
-config. `params.job_resources` maps a stage's `special` value to the task's
-`clusterOptions` ([Parameters](#job_resources)).
+config:
+
+```groovy
+// site.config
+process.queue = 'long'
+process.clusterOptions = '--account=lab'
+params.job_resources = [highmem: '--partition=highmem']
+```
+
+Every job gets `process.clusterOptions`, and a stage's job the options
+[`job_resources`](#job_resources) maps its `special` value to after them. A
+`clusterOptions` in a `withName:` selector replaces both.
+
+No live scheduler has run a project: the tests submit to a stand-in and check
+the directives of each job.
+
+#### Coming from an mrp jobmode
+
+A `-c` config takes the place of `jobmanagers/<jobmode>.template`:
+
+| `mrp` | `-c` config |
+|---|---|
+| `MRO_ACCOUNT` | the scheduler's flag in `process.clusterOptions`, such as `'--account=lab'` (Slurm) or `'-P lab'` (SGE) |
+| `MRO_JOBRESOURCES` | [`params.job_resources`](#job_resources), each value a whole flag: `[gpu: '-l gpu=1']` where `mrp`'s SGE mode takes `gpu:gpu=1` |
+| `#$ -pe <name>` in `sge.template` | `process.penv = '<name>'`. Without it, a job of more than one thread asks for `-l slots=N`, which a site may reject or ignore |
+| other lines of a template | `process.queue`, `process.time`, `process.beforeScript`, or a flag in `process.clusterOptions` |
+| `--mempercore=N` | the `cpus` below |
+| the `sge`, `pbspro` and `torque` modes, which request `vmem_gb` as the memory | the `memory` below; mro2nf requests `mem_gb` |
+
+```groovy
+process {
+    withName: 'N[0-9]+_.*' {
+        cpus = { Math.max(meta.cpus, Math.ceil(meta.mem_gb / 8) as int) }  // --mempercore=8
+        memory = { "${meta.mem_gb + 3} GB" }                               // vmem_gb, where the stage sets none
+    }
+}
+```
+
+No profile runs Singularity, Apptainer or Podman, and none was tested.
 
 ### Docker
 
@@ -218,11 +265,16 @@ config. `params.job_resources` maps a stage's `special` value to the task's
 nextflow run main.nf -profile docker --mro2nf_image <image>
 ```
 
+A `-c` config may name the image instead: `params.mro2nf_image = '<image>'`.
+
 Each container runs as the invoking user with `HOME=/tmp`
 (`process.containerOptions = '-u $(id -u):$(id -g) -e HOME=/tmp'`), so
 `work/` stays yours. A `docker.runOptions` in a `-c` config adds to that; a
 `process.containerOptions` replaces it. On rootless Docker set
 `process.containerOptions = ''`: the container's root already is you.
+
+Docker kills a container that exceeds its task's memory; `mrp` without
+`--monitor` lets a job overrun its request.
 
 ### AWS Batch
 
@@ -263,17 +315,19 @@ path, as under `mrp`, so a stage may record it for a later stage to open.
 - A key no object has fails the run at its start. A key with an empty, `.`
   or `..` component is refused, as Mountpoint cannot show it.
 - `-resume` keys a mounted input on its path: put new data under a new key.
-- `--mro2nf_s3_mount <dir>` names another root.
+- `--mro2nf_s3_mount <dir>`, or a `-params-file`, names another root. A `-c`
+  config that sets the parameter must set `aws.batch.volumes` too, or the run
+  fails at its start.
 
 ### AWS HealthOmics
 
 Push the pipeline's image to a private ECR repository HealthOmics may pull from
 (the example stack's allows it).
 
-HealthOmics takes no `-c` and applies `standard`, the local profile, to a run
-that names none. So `package.sh` builds a workflow whose own config is
-`conf/base.config`, the `healthomics` profile's settings and the image pinned
-by digest, with no profiles and no executor:
+HealthOmics applies `standard`, the local profile, to a run that names none. So
+`package.sh` builds a workflow whose own config is `conf/base.config`, the
+`healthomics` profile's settings and the image pinned by digest, with no
+profiles and no executor:
 
 ```bash
 docker push <account>.dkr.ecr.<region>.amazonaws.com/<repo>:<tag>
@@ -291,8 +345,13 @@ aws omics start-run --workflow-id "$WF" --role-arn <role ARN> \
 ```
 
 - `parameter-template.json` declares the pipeline inputs and
-  `mro2nf_overrides`, all optional; a run can set nothing else, so it cannot
-  change the image.
+  `mro2nf_overrides`, all optional; a run's parameters can set nothing
+  else, so none changes the image.
+- HealthOmics' form of `-c` is a config in S3, which `start-run` takes as
+  `--engine-settings '{"engineConfig": "s3://<bucket>/site.config"}'`. It
+  overrides the workflow's own settings
+  ([AWS docs](https://docs.aws.amazon.com/omics/latest/dev/workflow-definition-nextflow.html)),
+  so it can change the image. No mro2nf workflow has run with one.
 - Settings added to `nextflow.config` stay out of the package; put them in
   `conf/base.config` or `conf/healthomics.config`.
 - A directory input is an `s3://` prefix ending in `/`.
@@ -362,7 +421,8 @@ fails the task where `mrp` keeps it. Unconfined, such a file is copied in.
 ### job_resources
 
 `params.job_resources`, set in a `-c` config, maps a stage's `special` value to
-its tasks' `clusterOptions` on a grid, like `mrp`'s `MRO_JOBRESOURCES`:
+its tasks' `clusterOptions` on a grid, like `mrp`'s `MRO_JOBRESOURCES`. They
+follow the config's own `process.clusterOptions`:
 
 ```groovy
 params.job_resources = [highmem: '--partition=highmem']
@@ -433,6 +493,7 @@ twice (`mrp`'s `default_retries`), at the same cpus and memory:
 | 42 | the stage failed an `ASSERT` (`martian.exit`) | no |
 | 75 | a failure `mrp` retries: an `_errors` line matches a `retry_on` pattern of `mrp`'s `jobmanagers/retry.json` (a signal, `ENOMEM`, a scheduler failure) | yes |
 | 104, 130–145 | the executor killed the task or stopped it at a time limit (137: out of memory) | yes |
+| none (`-` in the trace) | the job began and left no exit code, as on a grid node that died | yes |
 | 1 | a stage exception, or a failed `mre` step | no |
 
 A retry of a stage that deleted its file input may fail before the stage
@@ -456,7 +517,12 @@ or N GPUs (`accelerator`). For a split's chunks and join that is the
 
 - **AWS Batch** adds a GPU requirement to the job. One queue can serve both
   kinds: a CPU compute environment first, a GPU one second.
-- **HealthOmics** requests a GPU instance; the account needs the GPU quota.
+- **HealthOmics** is not tested with a GPU. The request names a count and no
+  accelerator type, where AWS's examples
+  [name one](https://docs.aws.amazon.com/omics/latest/dev/task-accelerators.html).
+  To name it, add to `conf/healthomics.config` before `package.sh`:
+  `process { withName: '<process>' { accelerator = [request: 1, type: 'nvidia-l4'] } }`.
+  The account needs the GPU quota.
 - **Local** ignores it. On a **grid**, map it:
   `params.job_resources = [gpu: '--gres=gpu:1']`.
 
@@ -613,8 +679,10 @@ with their inputs under the S3 mount.
 ### File names Nextflow cannot stage
 
 Nextflow's stage-in script leaves `*`, `?`, `[`, `]`, `{`, `}`, `$` and control
-characters unquoted. PLAN refuses a staged input whose path holds one. Rename
-the file, or on `standard` and grid pass an absolute path, which is read in
+characters unquoted, so in `run[1]/` a task could stage the files of a `run1/`
+beside it. A run fails at its start if the project directory, the work
+directory or the `--mro2nf_overrides` path holds one. PLAN refuses a staged
+input whose path does. Rename the file, or on `standard` and grid pass an absolute path, which is read in
 place and never staged.
 
 ## mrp equivalents
@@ -627,6 +695,7 @@ Settings marked `-c` go in a config passed with `nextflow run -c <file>`.
 | `--jobmode` | `-profile` |
 | `--localcores`, `--localmem` | `-c`: `process.resourceLimits = [cpus: N, memory: <GB>.GB]` |
 | `--maxjobs=N` | `-c`: `executor.queueSize = N` |
+| `--mempercore`, `MRO_ACCOUNT`, a jobmode's template | `-c`: [Coming from an mrp jobmode](#coming-from-an-mrp-jobmode) |
 | `--jobinterval` | `-c`: `executor.submitRateLimit = '<n>/1s'` (one second at least) |
 | `--overrides` | `--mro2nf_overrides <file>` |
 | `--monitor` | `--mro2nf_monitor true` |
@@ -694,13 +763,16 @@ Then run the pipeline with `-resume`, which runs the failed task again itself.
 | `scheme '<scheme>' is not allowed` | pass a path or `s3://` URI, or `--mro2nf_allow_remote_inputs true` |
 | `bucket <bucket> is not mounted at /mnt/s3/<bucket>` | add the bucket to the stack's `mountBuckets`, or pass its `s3://` URI |
 | `a container profile runs every task in params.mro2nf_image` | pass `--mro2nf_image` |
+| `which Nextflow's task stage-in script leaves unquoted` | rename the directory or file ([File names Nextflow cannot stage](#file-names-nextflow-cannot-stage)) |
+| `aws.batch.volumes does not mount <dir>, the value of mro2nf_s3_mount` | pass `--mro2nf_s3_mount` on the command line, or set both in the `-c` config |
 | `Process requirement exceeds available memory` (or `CPUs`) | set `process.resourceLimits` no larger than the executor's `cpus` and `memory` |
 
 ## Upgrading
 
 1. Install the new release, or `make install` from the new checkout.
 2. Transpile the pipeline again. PLAN runs a project only under the `mre` of
-   the build that transpiled it.
+   the build that transpiled it. Use a new directory for a project of v0.5.0 or
+   earlier, which mro2nf does not recognize as its own.
 3. On a container profile, rebuild the pipeline's image `FROM` the new
    runtime image tag. On HealthOmics, run `package.sh` again and register a
    new workflow version.

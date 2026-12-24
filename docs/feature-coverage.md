@@ -75,7 +75,7 @@ transpile or the run's PLAN, before any stage starts.
 | Feature | Status | Notes |
 |---|---|---|
 | local jobmode | Supported | `standard` profile |
-| grid jobmodes | Configured | `slurm`, `sge`, `lsf`, `pbs` profiles |
+| grid jobmodes | Configured | `slurm`, `sge`, `lsf`, `pbs`, `pbspro` profiles |
 | restart | Differs | Nextflow's `-resume` caches by content (`resume-content-cache`) |
 | `--localcores`, `--localmem` | Supported | in a `-c` config ([`mrp` equivalents](usage.md#mrp-equivalents)) |
 | `--maxjobs`, `--jobinterval` | Configured | in a `-c` config |

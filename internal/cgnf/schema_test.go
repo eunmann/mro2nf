@@ -127,7 +127,8 @@ func TestEmitParamsSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	file := map[string]any{"type": "string", "format": "file-path"}
+	file := map[string]any{"type": []any{"string", "null"}, "format": "file-path"}
+	integer := map[string]any{"type": []any{"integer", "null"}}
 	in := func(id string, s map[string]any) map[string]any {
 		s["description"] = "input " + id + " of pipeline P"
 
@@ -140,10 +141,14 @@ func TestEmitParamsSchema(t *testing.T) {
 		"s":   in("s", map[string]any{"type": "string"}),
 		"r":   in("r", map[string]any{"type": "string", "format": "file-path", "default": "/data/r.txt"}),
 		"d":   in("d", map[string]any{"type": "string", "format": "path", "default": "/data"}),
-		"xs":  in("xs", map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "default": []any{1.0, 2.0}}),
+		"xs":  in("xs", map[string]any{"type": "array", "items": integer, "default": []any{1.0, 2.0}}),
 		"m":   in("m", map[string]any{"type": "object", "default": map[string]any{"k": 1.0}}),
 		"tm":  in("tm", map[string]any{"type": "object", "additionalProperties": file, "default": map[string]any{"a": "/data/a.txt"}}),
-		"cfg": in("cfg", map[string]any{"type": "object", "properties": map[string]any{"ref": file, "n": map[string]any{"type": "integer"}}, "default": map[string]any{"ref": "/data/ref.txt", "n": 3.0}}),
+		"cfg": in("cfg", map[string]any{"type": "object", "properties": map[string]any{"ref": file, "n": integer}, "default": map[string]any{"ref": "/data/ref.txt", "n": 3.0}}),
+	}
+
+	if special, _ := doc.Properties["job_resources"].(map[string]any); special == nil || special["default"] != nil {
+		t.Errorf("job_resources is %v, want it with no default, which would override a -c config's", special)
 	}
 
 	got := maps.Clone(doc.Properties)
@@ -407,6 +412,25 @@ func TestParamsSchemaValidatesTypes(t *testing.T) {
 	}
 }
 
+// TestParamsSchemaAdmitsNestedNulls: a null struct member, array item or map
+// value, which Martian takes for any type, is a value of the schema, so a
+// call that holds one does not break its own schema.
+func TestParamsSchemaAdmitsNestedNulls(t *testing.T) {
+	src := typedEntrySrc
+	for from, to := range map[string]string{
+		`ref: "/data/ref.txt"`: "ref: null", "[1, 2]": "[1, null]", `{"a": "/data/a.txt"}`: `{"a": null}`,
+	} {
+		if !strings.Contains(src, from) {
+			t.Fatalf("the source lacks %s", from)
+		}
+
+		src = strings.Replace(src, from, to, 1)
+	}
+
+	checkParamsSchema(t, emitSource(t, src)["nextflow_schema.json"])
+	checkParamsSchema(t, emitSource(t, splitEntrySrc("[1, null]"))["nextflow_schema.json"])
+}
+
 // splitEntrySrc is an entry whose top-level map call splits its input x,
 // over the literal split.
 func splitEntrySrc(split string) string {
@@ -444,7 +468,7 @@ map call DOUBLER(
 // The schema admits the form and refuses a bare value or elements of
 // another type.
 func TestSplitInputSchema(t *testing.T) {
-	integer := map[string]any{"type": "integer"}
+	integer := map[string]any{"type": []any{"integer", "null"}}
 	split := map[string]any{"anyOf": []any{
 		map[string]any{"type": "array", "items": integer},
 		map[string]any{"type": "object", "additionalProperties": integer},

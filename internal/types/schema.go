@@ -26,7 +26,9 @@ const (
 // Schema is the JSON Schema of a value of a Martian type, as nf-schema's
 // nextflow_schema.json declares a param.
 type Schema struct {
-	Type                 string             `json:"type,omitempty"`
+	// Type is a JSON Schema type's name, or the list of the types of a
+	// nullable value; nil for any type.
+	Type                 any                `json:"type,omitempty"`
 	Format               string             `json:"format,omitempty"`
 	Items                *Schema            `json:"items,omitempty"`
 	Properties           map[string]*Schema `json:"properties,omitempty"`
@@ -35,10 +37,22 @@ type Schema struct {
 	AnyOf                []*Schema          `json:"anyOf,omitempty"`
 }
 
+// nullable is s admitting null, as Martian takes a null struct member,
+// array item or map value of any type. A whole param's null needs no type:
+// nf-schema's meta-schema gives a param one.
+func nullable(s *Schema) *Schema {
+	n := *s
+	n.Type = []any{s.Type, "null"}
+
+	return &n
+}
+
 // Split is the JSON Schema of Martian's invocation form of a split whose
 // elements are of schema elem (core/runtime.go convertToExp): an object
 // whose split member is an array or a map of them.
 func Split(elem *Schema) *Schema {
+	elem = nullable(elem)
+
 	return &Schema{
 		Type: JSONObject,
 		Properties: map[string]*Schema{
@@ -75,14 +89,14 @@ func (t *Table) schema(typ syntax.Type) (*Schema, error) {
 			return nil, err
 		}
 
-		return &Schema{Type: "array", Items: items}, nil
+		return &Schema{Type: "array", Items: nullable(items)}, nil
 	case *syntax.TypedMapType:
 		elem, err := t.schema(tt.Elem)
 		if err != nil {
 			return nil, err
 		}
 
-		return &Schema{Type: JSONObject, AdditionalProperties: elem}, nil
+		return &Schema{Type: JSONObject, AdditionalProperties: nullable(elem)}, nil
 	case *syntax.StructType:
 		props := make(map[string]*Schema, len(tt.Members))
 
@@ -92,7 +106,7 @@ func (t *Table) schema(typ syntax.Type) (*Schema, error) {
 				return nil, fmt.Errorf("member %s: %w", m.Id, err)
 			}
 
-			props[m.Id] = s
+			props[m.Id] = nullable(s)
 		}
 
 		return &Schema{Type: JSONObject, Properties: props}, nil

@@ -260,11 +260,49 @@ def resources(Path table) {
     }
 }
 
+// checkPath fails the run if path, what tasks stage files from, holds a
+// character Nextflow's stage-in script leaves for bash to expand: in
+// run[1]/, a task would stage the files of a run1/ beside it.
+def checkPath(String what, path) {
+    def unsafe = path.toString().find('[*?\\[\\]{}$\\x00-\\x1f\\x7f]')
+    if (unsafe) {
+        error("the ${what} ${path} holds '${unsafe}', which Nextflow's task stage-in script leaves unquoted, so bash could stage another file: rename it")
+    }
+}
+
+// checkMount fails the run unless aws.batch.volumes, which the awsbatch
+// profile derives from the mro2nf_s3_mount param, mounts root, the param's
+// value: a -c config, read after the profile, changes the param alone.
+def checkMount(root) {
+    def volumes = nextflow.Global.session.config.navigate('aws.batch.volumes')
+    if (!root || !volumes) {
+        return
+    }
+    def paths = ((volumes instanceof List) ? volumes : volumes.toString().tokenize(',')).collect { v -> v.toString().trim().tokenize(':') }.collect { v -> v.size() > 1 ? v[1] : v[0] }
+    if (!paths.any { p -> root == p || root.startsWith(p + '/') }) {
+        error("aws.batch.volumes does not mount ${root}, the value of mro2nf_s3_mount: pass --mro2nf_s3_mount or a -params-file, or set both in the -c config")
+    }
+}
+
+// schedulerOptions are the clusterOptions of a stage task: those the run's
+// config sets every process, which a stage process's own directive would
+// otherwise replace, then mapped, those job_resources maps the job's special
+// value to. Two strings join into one, as Nextflow's PBS executors look
+// for the -l of a string, not of a list's items, which they quote.
+def schedulerOptions(task, Map meta, mapped) {
+    def conf = nextflow.Global.session.config.navigate('process.clusterOptions')
+    def own = (conf instanceof Closure) ? conf.cloneWith([task: task, meta: meta]).call() : conf
+    if (!own || !mapped) {
+        return own ?: mapped ?: ''
+    }
+    return (own instanceof List) ? own + [mapped] : "${own} ${mapped}"
+}
+
 process STAGE {
     tag "${meta.node} ${key.join('.')}"
     cpus { meta.cpus }
     memory { "${meta.mem_gb} GB" }
-    clusterOptions { params.job_resources[meta.special] ?: '' }
+    clusterOptions { schedulerOptions(task, meta, params.job_resources[meta.special]) }
 
     input:
     tuple val(meta), val(key), val(forks), val(values), path(ups, stageAs: 'in/u?', arity: '0..*'), path(refs, stageAs: 'refs/?/f/*', arity: '0..*'), val(leaves), path(entry, stageAs: 'entry/?/*', arity: '0..*'), path(cf, stageAs: 'call.b64', arity: '0..*')
@@ -286,7 +324,7 @@ process STAGE_SPLIT {
     tag "${meta.node} ${key.join('.')}"
     cpus { meta.cpus }
     memory { "${meta.mem_gb} GB" }
-    clusterOptions { params.job_resources[meta.special] ?: '' }
+    clusterOptions { schedulerOptions(task, meta, params.job_resources[meta.special]) }
 
     input:
     tuple val(meta), val(key), val(forks), val(values), path(ups, stageAs: 'in/u?', arity: '0..*'), path(refs, stageAs: 'refs/?/f/*', arity: '0..*'), val(leaves), path(entry, stageAs: 'entry/?/*', arity: '0..*'), path(cf, stageAs: 'call.b64', arity: '0..*')
@@ -308,7 +346,7 @@ process STAGE_MAIN {
     tag "${meta.node} ${key.join('.')} ${name}"
     cpus { meta.cpus }
     memory { "${meta.mem_gb} GB" }
-    clusterOptions { params.job_resources[meta.special] ?: '' }
+    clusterOptions { schedulerOptions(task, meta, params.job_resources[meta.special]) }
 
     // The chunk is staged below chunk/: the job's metadata dir is named as
     // the chunk, and must not write through the link into the split's.
@@ -332,7 +370,7 @@ process STAGE_JOIN {
     tag "${meta.node} ${key.join('.')}"
     cpus { meta.cpus }
     memory { "${meta.mem_gb} GB" }
-    clusterOptions { params.job_resources[meta.special] ?: '' }
+    clusterOptions { schedulerOptions(task, meta, params.job_resources[meta.special]) }
 
     input:
     tuple val(meta), val(key), val(forks), val(values), path(ups, stageAs: 'in/u?', arity: '0..*'), path(refs, stageAs: 'refs/?/f/*', arity: '0..*'), val(leaves), path(entry, stageAs: 'entry/?/*', arity: '0..*'), path(chunks, stageAs: 'chunks/*', arity: '0..*'), path('chunks/join.json'), path(couts, stageAs: 'chunkouts/*', arity: '0..*'), path(cf, stageAs: 'call.b64', arity: '0..*')

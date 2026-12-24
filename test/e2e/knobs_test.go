@@ -247,7 +247,7 @@ func TestGridProfilesResolve(t *testing.T) {
 
 	proj := transpile(t, "split_test")
 
-	for _, profile := range []string{"slurm", "sge", "lsf", "pbs"} {
+	for _, profile := range []string{"slurm", "sge", "lsf", "pbs", "pbspro"} {
 		cmd := exec.Command("nextflow", "config", "-flat", "-profile", profile)
 		cmd.Dir = proj
 		cmd.Env = append(os.Environ(), "NXF_ANSI_LOG=false", "NXF_OFFLINE=true")

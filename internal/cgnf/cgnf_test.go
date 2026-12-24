@@ -255,8 +255,9 @@ func TestEmitAliases(t *testing.T) {
 }
 
 // TestEmitGPURequest: every task's GPU request follows the special it is
-// scheduled with, as its clusterOptions do, in one config rule and no
-// per-alias one (TestGPURequestFollowsSpecial runs it).
+// scheduled with, as its clusterOptions do (TestGridSubmitsWhatTheConfigAsks),
+// in one config rule and no per-alias one (TestGPURequestFollowsSpecial runs
+// it).
 func TestEmitGPURequest(t *testing.T) {
 	tree := readTree(t, emitFixture(t, "gpu_stage"))
 
@@ -268,10 +269,6 @@ func TestEmitGPURequest(t *testing.T) {
 		if strings.Contains(tree[f], "withName:") {
 			t.Errorf("%s names a process:\n%s", f, tree[f])
 		}
-	}
-
-	if n := strings.Count(stageModule, "clusterOptions { params.job_resources[meta.special] ?: '' }"); n != 4 {
-		t.Errorf("%d of the 4 stage processes look their special up in job_resources", n)
 	}
 }
 
@@ -714,15 +711,16 @@ func TestEmitSizesNodesUnderOverrides(t *testing.T) {
 }
 
 // TestEmitRetriesWhatMrpRetries: a task is retried, as many times as mrp
-// retries a job, only on mre's transient exit or an executor kill or
-// timeout (104, 130-145), never on a stage exception, an ASSERT or a failed
-// mre step, which would fail again; and a retry requests the memory and cpus
-// of the first attempt, as mrp retries a job at its request (#506).
+// retries a job, only on mre's transient exit, an executor kill or timeout
+// (104, 130-145) or a job that left no exit code (TestGridRetriesALostJob),
+// never on a stage exception, an ASSERT or a failed mre step, which would
+// fail again; and a retry requests the memory and cpus of the first attempt,
+// as mrp retries a job at its request (#506).
 func TestEmitRetriesWhatMrpRetries(t *testing.T) {
 	cfg := readTree(t, emitFixture(t, "split_test"))["conf/base.config"]
 
 	for _, want := range []string{
-		"errorStrategy = { task.exitStatus in ([75, 104] + (130..145)) ? 'retry' : 'terminate' }",
+		"errorStrategy = { task.exitStatus in ([75, 104, -1, Integer.MAX_VALUE] + (130..145)) ? 'retry' : 'terminate' }",
 		"maxRetries = 2",
 		"params.mro2nf_monitor = false\n",
 	} {
@@ -772,6 +770,24 @@ func TestEmitRefusesReservedParam(t *testing.T) {
 		if !errors.Is(err, errReservedParam) {
 			t.Errorf("Emit of input %s = %v, want errReservedParam", name, err)
 		}
+	}
+}
+
+// TestEmitRefusesAColonInAnIncludePath: the tasks get the include path as
+// one ':'-separated string, so a dir whose own name holds one, which the
+// default path, the entry's dir, may have, is refused, unless the entry
+// includes no file.
+func TestEmitRefusesAColonInAnIncludePath(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "a:b")
+	writeTree(t, dir, map[string]string{"alone.mro": typedEntrySrc, "pipeline.mro": "@include \"lib.mro\"\n\n" + typedEntrySrc, "lib.mro": "filetype lib;\n"})
+
+	if err := Emit(filepath.Join(dir, "alone.mro"), Options{OutDir: t.TempDir(), MroPaths: []string{dir}}); err != nil {
+		t.Errorf("Emit of an entry with no include = %v", err)
+	}
+
+	err := Emit(filepath.Join(dir, "pipeline.mro"), Options{OutDir: t.TempDir(), MroPaths: []string{dir}})
+	if !errors.Is(err, errColonPath) || !strings.Contains(err.Error(), dir) {
+		t.Errorf("Emit = %v, want %v naming %s", err, errColonPath, dir)
 	}
 }
 

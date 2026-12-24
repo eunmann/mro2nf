@@ -3,6 +3,8 @@ package cgnf
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
+	"unicode"
 )
 
 // templateParam is one run parameter of a HealthOmics parameter template;
@@ -23,7 +25,7 @@ func (p *project) parameterTemplate() (string, error) {
 
 	for _, lp := range p.launchParams() {
 		if lp.omics != "" {
-			tmpl[lp.id] = templateParam{Description: lp.omics, Optional: true}
+			tmpl[lp.id] = templateParam{Description: omicsText(lp.omics), Optional: true}
 		}
 	}
 
@@ -33,6 +35,21 @@ func (p *project) parameterTemplate() (string, error) {
 	}
 
 	return string(raw) + "\n", nil
+}
+
+// maxOmicsText is the most characters HealthOmics takes in a parameter's
+// description (API_WorkflowParameter), and it takes no control character.
+const maxOmicsText = 256
+
+// omicsText is s as HealthOmics takes a description: on one line, cut to
+// maxOmicsText.
+func omicsText(s string) string {
+	text := []rune(strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " "))
+	if len(text) > maxOmicsText {
+		text = append(text[:maxOmicsText-1], '…')
+	}
+
+	return string(text)
 }
 
 // packageScript is package.sh, which zips the workflow HealthOmics runs:

@@ -86,8 +86,9 @@ func TestEmitEveryFixture(t *testing.T) {
 				}
 			}
 
+			// returnonly calls no stage; every other fixture does.
 			wiring := wiringNF(tree)
-			if nodes, incs := strings.Count(wiring, "\n    // "), strings.Count(wiring, "include { STAGE"); nodes != incs {
+			if nodes, incs := strings.Count(wiring, "\n    // "), strings.Count(wiring, "include { STAGE"); (nodes == 0) != (name == "returnonly") || nodes != incs {
 				t.Errorf("the project wires %d nodes but includes the stage module %d times", nodes, incs)
 			}
 

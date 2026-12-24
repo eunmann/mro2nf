@@ -51,7 +51,7 @@ func (p *project) paramsSchema() (string, error) {
 	call := p.src.Invocation.Call
 	doc := schemaDoc{
 		Schema:      "https://json-schema.org/draft/2020-12/schema",
-		ID:          "urn:mro2nf:" + call,
+		ID:          schemaURN + call,
 		Title:       call,
 		Description: fmt.Sprintf("The launch parameters of the transpiled pipeline %s: its inputs, each unset keeping the value of the .mro's call, and the project's own.", call),
 		Type:        types.JSONObject,
@@ -91,11 +91,12 @@ func (p *project) paramsSchema() (string, error) {
 }
 
 // schemaOf is lp as nextflow_schema.json declares it, whose default is the
-// call's value of an entry input, none for a param a profile sets, and else
+// call's value of an entry input, none for a param a profile or a -c config
+// sets, and else
 // the param's value in conf/base.config.
 func (lp launchParam) schemaOf() (paramSchema, error) {
 	def := lp.def
-	if def == nil && lp.value != nil && !lp.hidden {
+	if def == nil && lp.value != nil && !lp.hidden && !lp.configured {
 		raw, err := json.Marshal(lp.value)
 		if err != nil {
 			return paramSchema{}, fmt.Errorf("emit default of %s: %w", lp.id, err)
