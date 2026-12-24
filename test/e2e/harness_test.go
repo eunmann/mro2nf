@@ -130,7 +130,11 @@ func TestMain(m *testing.M) {
 		mustSetenv("MARTIAN_BASE", bin)
 	}
 
-	os.Exit(m.Run())
+	stopAOT := driverAOT.enable()
+	code := m.Run()
+
+	stopAOT()
+	os.Exit(code)
 }
 
 // mustSetenv sets an env var in TestMain (where t.Setenv is unavailable). The
@@ -411,16 +415,36 @@ func execNextflowJVM(t *testing.T, proj, jvm string, args []string) error {
 
 	cmd := exec.Command("nextflow", slices.Concat([]string{"run", "main.nf"}, args, launchArgs(proj))...)
 	cmd.Dir = proj
-	// Every run pays a fresh JVM, so startup dominates suite time: skip the
-	// remote version/plugin check (no fixture declares plugins), drop ANSI
-	// rendering, and cap JIT tiering + heap — the pipelines are trivial
-	// compute, and the smaller heap lets more runs overlap under -parallel.
-	// An inherited NXF_OPTS (proxy, truststore) is PREPENDED so it survives:
-	// within one NXF_OPTS the later flags win, keeping the heap cap. An
-	// explicitly exported NXF_OFFLINE is honored (fresh-launcher bootstrap
-	// needs the network once).
-	// The tasks find the repo's mre on PATH, as a project's tasks do by
-	// default.
+	cmd.Env = driverEnv(jvm)
+
+	// A run with JVM options of its own measures the JVM (the scale tier).
+	if jvm == "" {
+		cmd.Env = append(cmd.Env, driverAOT.launchJVMArgs())
+	}
+
+	keepRunLogsOnFailure(t, proj)
+
+	out, err := cmd.CombinedOutput()
+
+	_ = os.WriteFile(filepath.Join(proj, "run.log"), out, 0o644)
+
+	return nextflowRunError(err, out)
+}
+
+// driverEnv is the environment of a driver run, with jvm appended to its
+// NXF_OPTS.
+//
+// Every run pays a fresh JVM, so startup dominates suite time: skip the
+// remote version/plugin check (no fixture declares plugins), drop ANSI
+// rendering, and cap JIT tiering + heap — the pipelines are trivial
+// compute, and the smaller heap lets more runs overlap under -parallel.
+// An inherited NXF_OPTS (proxy, truststore) is PREPENDED so it survives:
+// within one NXF_OPTS the later flags win, keeping the heap cap. An
+// explicitly exported NXF_OFFLINE is honored (fresh-launcher bootstrap
+// needs the network once).
+// The tasks find the repo's mre on PATH, as a project's tasks do by
+// default.
+func driverEnv(jvm string) []string {
 	env := append(os.Environ(),
 		"PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"NXF_ANSI_LOG=false",
@@ -430,15 +454,7 @@ func execNextflowJVM(t *testing.T, proj, jvm string, args []string) error {
 		env = append(env, "NXF_OFFLINE=true")
 	}
 
-	cmd.Env = env
-
-	keepRunLogsOnFailure(t, proj)
-
-	out, err := cmd.CombinedOutput()
-
-	_ = os.WriteFile(filepath.Join(proj, "run.log"), out, 0o644)
-
-	return nextflowRunError(err, out)
+	return env
 }
 
 // runLogTailLines is how much of a failed run's output its error carries:
