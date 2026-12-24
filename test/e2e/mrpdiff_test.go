@@ -449,7 +449,7 @@ var mrpDiffCases = []mrpDiffCase{
 	{name: "kitchen_sink"},
 	{name: "file_tree"},
 	{name: "map_null_map"},
-	// #99: map-fork key ordering (mixed case/digit + astral + CJK-compat
+	// #99: map-fork key ordering (mixed case/digit + astral + private-use
 	// keys) must agree with mrp's key order.
 	{name: "map_key_sort"},
 	// #99: an upstream map fork with real keys.

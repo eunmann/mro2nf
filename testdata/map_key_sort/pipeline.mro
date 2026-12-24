@@ -1,8 +1,8 @@
-# A map fork whose keys stress the fork order. Mixed case, digits, and —
-# critically — an astral code point (U+1F389) with a private-use BMP char
-# order DIFFERENTLY under Java's natural String order (UTF-16 code units) vs
-# Go's sort.Strings (UTF-8 bytes). The forks must follow mrp's byte order, or
-# the merged map pairs values with the wrong keys (#99).
+# A map fork whose keys stress the fork order (#99): mixed case, digits, and a
+# private-use key (U+E000) beside an astral one (U+1F389), which Java's String
+# order (UTF-16 code units) sorts the other way round from Go's and mrp's
+# (UTF-8 bytes). The merged map must hold each value under its key, in mrp's
+# order.
 stage DBL(
     in  int v,
     out int w,
@@ -33,5 +33,6 @@ call MKS(
         "2y":       6,
         "🎉astral": 7,
         "私用面":  8,
+        "\ue000private": 9,
     },
 )
