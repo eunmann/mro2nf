@@ -14,9 +14,12 @@ then applies independent gates:
     overhead that scales with fork width or chunk count is a bug (the CLAUDE.md
     overhead rule). This gate compares the current run against itself, so it
     holds even when re-baselining.
-    A group whose lanes carry `flat_staging` must also stage, into its
-    largest stage task, the same bytes at every width (within STAGING_SLACK):
-    a fork stages its own share of the data, never all N forks' shares.
+    Every group must also stage into, and carry as values in the script of,
+    each stage process's largest task the same bytes at every width (within
+    STAGING_SLACK and STAGING_SLACK_BYTES): a fork stages its own share of
+    the data, never all N forks' shares. Only a stage call the lanes list in
+    `gathers`, whose mrp jobs each read one input per fork, may stage more,
+    in proportion to the width.
     Every group must write, per producer, the same `restaged_bytes` at every
     width (within STAGING_SLACK): a file every fork reads is referenced
     where it was staged, not copied into each fork, by a non-split stage
@@ -76,6 +79,7 @@ SINGLE_WIDTH_LANES = frozenset({"chain"})
 # so a width-flat task's staged bytes still differ by a few bytes; a share
 # that grows with width grows by the width ratio.
 STAGING_SLACK = 1.05
+STAGING_SLACK_BYTES = 64
 
 
 def load_jsonl(path):
@@ -201,21 +205,48 @@ def check_restaged(g, lanes):
 
 
 def check_staging(g, lanes):
-    """Gate a flat_staging group's largest per-task staging (rc 1 on failure)."""
-    flagged = {bool(m.get("flat_staging")) for m in lanes.values()}
-    if len(flagged) > 1:
-        print(f"STAGING[{g}]: widths disagree on flat_staging")
-        return 1
-    if not flagged.pop():
-        return 0
-    peaks = {n: max(m.get("stage_staged_bytes_max", {}).values(), default=0) for n, m in lanes.items()}
-    if max(peaks.values()) > min(peaks.values()) * STAGING_SLACK:
-        print(
-            f"STAGING[{g}]: the most bytes one stage task stages must not grow "
-            f"with width (slack {STAGING_SLACK}), got {peaks}"
-        )
-        return 1
-    return 0
+    """Gate the most bytes one task of each stage process stages, and carries
+    as value records in its script (rc 1 on failure).
+
+    Judged per process, as the largest of them all would hide the growth of
+    any smaller one.
+    """
+    names = sorted(lanes, key=lane_width)
+    rc = 0
+    for narrow, wide in zip(names, names[1:]):
+        n, w = lanes[narrow], lanes[wide]
+        ratio = lane_width(wide) / lane_width(narrow)
+        gathers = set(w.get("gathers", []))
+        procs = set(n.get("stage_staged_bytes_max", {})) | set(w.get("stage_staged_bytes_max", {}))
+        bad = [f"no stage process gathers as {p}" for p in sorted(gathers - {stage_call(p) for p in procs})]
+        if not procs:
+            bad.append("no stage process was measured")
+        for metric in ("stage_staged_bytes_max", "stage_carried_bytes_max"):
+            for p in sorted(procs):
+                gather = metric == "stage_staged_bytes_max" and stage_call(p) in gathers
+                why = growth(n.get(metric, {}).get(p), w.get(metric, {}).get(p), ratio if gather else 1, gather)
+                if why:
+                    bad.append(f"{metric} of {p} {why}")
+        for b in bad:
+            print(f"STAGING[{g}]: {b} ({narrow} to {wide})")
+            rc = 1
+    return rc
+
+
+def stage_call(process):
+    """The call name of a stage process alias, such as B_LIT for N3_B_LIT."""
+    return re.sub(r"^N\d+_", "", process)
+
+
+def growth(narrow, wide, ratio, must_grow):
+    """How wide breaks its bound of ratio times narrow, or None."""
+    if narrow is None or wide is None:
+        return f"is measured at one width only: {narrow} narrow, {wide} wide"
+    if wide > narrow * ratio * STAGING_SLACK + STAGING_SLACK_BYTES:
+        return f"grows with width: {narrow} narrow, {wide} wide"
+    if must_grow and wide <= narrow * STAGING_SLACK + STAGING_SLACK_BYTES:
+        return f"no longer grows with width ({narrow} narrow, {wide} wide); drop it from the lane's gathers"
+    return None
 
 
 def check_group(g, lanes):
@@ -348,6 +379,7 @@ def main():
         print(
             "OK: no regression vs baseline (refs/plumbing_tasks/tasks); "
             "plumbing is width-flat; "
+            "bytes staged and carried per stage task are width-flat but for gathers; "
             "restaged bytes per producer are width-flat; "
             "declared-output bytes per job byte do not grow with width; "
             "stage tasks equal mrp jobs; every lane staged its inputs; "

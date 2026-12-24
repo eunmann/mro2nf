@@ -216,11 +216,13 @@ func TestBenchMetricsReadsEveryStagingLink(t *testing.T) {
 	}
 }
 
-// TestBenchMetricsCountsTheCall (#623) pins that the staged bytes count the
-// run's call each task gets, the call.b64 it stages once the call outgrows
-// its script or the call its script writes, while the most bytes one task
-// stages leave it out, as it is the invocation every mrp job's _jobinfo
-// carries too, which grows with the entry values, and report it apart.
+// TestBenchMetricsCountsTheCall (#623) pins that the stage tasks' staged bytes
+// count the run's call each gets, the call.b64 it stages once the call
+// outgrows its script or the call its script writes, while the most bytes one
+// task stages leave it out, as it is the invocation every mrp job's _jobinfo
+// carries too, which grows with the entry values, and report it apart. All
+// tasks' staged bytes leave it out too: every task gets it, so with it a run
+// whose staging went unread still reads as staged.
 func TestBenchMetricsCountsTheCall(t *testing.T) {
 	requireTools(t, "python3")
 
@@ -244,6 +246,7 @@ func TestBenchMetricsCountsTheCall(t *testing.T) {
 	}
 
 	type calls struct {
+		All       int            `json:"staged_bytes"`
 		Staged    int            `json:"stage_staged_bytes"`
 		StagedMax map[string]int `json:"stage_staged_bytes_max"`
 		CallMax   map[string]int `json:"stage_call_bytes_max"`
@@ -254,7 +257,7 @@ func TestBenchMetricsCountsTheCall(t *testing.T) {
 		t.Fatalf("bench_metrics output %q: %v", out, err)
 	}
 
-	want := calls{Staged: len("abc") + 5000 + 500, StagedMax: map[string]int{"ST": len("abc")}, CallMax: map[string]int{"ST": 5000}}
+	want := calls{All: len("abc"), Staged: len("abc") + 5000 + 500, StagedMax: map[string]int{"ST": len("abc")}, CallMax: map[string]int{"ST": 5000}}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("call bytes (-want +got):\n%s", diff)
 	}

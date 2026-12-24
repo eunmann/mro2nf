@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,15 +23,18 @@ type reportLane struct {
 	Refs          int    `json:"refs"`
 	Multiplier    int    `json:"multiplier"`
 	WcharBytes    int    `json:"wchar_bytes"`
-	FlatStaging   bool   `json:"flat_staging,omitempty"`
-	// StagedMax is the most bytes one task of each stage process staged.
-	StagedMax map[string]int `json:"stage_staged_bytes_max,omitempty"`
-	Producers int            `json:"producers"`
-	Staged    int            `json:"staged_bytes"`
-	Restaged  int            `json:"restaged_bytes"`
-	ProbeRefs int            `json:"plumbing_probe_refs,omitempty"`
-	Outputs   int            `json:"output_bytes"`
-	Jobs      int            `json:"job_bytes"`
+	// Gathers are the stage calls that read one input per unit of width.
+	Gathers []string `json:"gathers,omitempty"`
+	// StagedMax and CarriedMax are the most bytes one task of each stage
+	// process staged, and carried as value records.
+	StagedMax  map[string]int `json:"stage_staged_bytes_max,omitempty"`
+	CarriedMax map[string]int `json:"stage_carried_bytes_max,omitempty"`
+	Producers  int            `json:"producers"`
+	Staged     int            `json:"staged_bytes"`
+	Restaged   int            `json:"restaged_bytes"`
+	ProbeRefs  int            `json:"plumbing_probe_refs,omitempty"`
+	Outputs    int            `json:"output_bytes"`
+	Jobs       int            `json:"job_bytes"`
 }
 
 // outputsPair is widthPair(2, 2) with its stage tasks declaring o4 and o8
@@ -53,26 +57,42 @@ func restagedPair(p4, r4, p8, r8 int) []reportLane {
 	return lanes
 }
 
-// stagingPair is widthPair(2, 2) with flat_staging set, its widest stage task
-// staging s4 and s8 bytes.
-func stagingPair(s4, s8 int) []reportLane {
+// stagingPair is widthPair(2, 2) whose USE tasks stage s4 and s8 bytes at
+// most, beside a BIG that stages more than either, with gathers as its
+// lanes' gathers.
+func stagingPair(s4, s8 int, gathers ...string) []reportLane {
 	lanes := widthPair(2, 2)
 	for i, s := range []int{s4, s8} {
-		lanes[i].FlatStaging = true
-		lanes[i].StagedMax = map[string]int{"N0_SRC": 0, "N1_USE": s}
+		lanes[i].Gathers = gathers
+		lanes[i].StagedMax = map[string]int{"N0_BIG": 1 << 20, "N1_USE": s}
+		lanes[i].CarriedMax = map[string]int{"N0_BIG": 0, "N1_USE": 0}
 	}
 
 	return lanes
 }
 
+// editWide is lanes with edit applied to the wide one.
+func editWide(lanes []reportLane, edit func(*reportLane)) []reportLane {
+	edit(&lanes[1])
+
+	return lanes
+}
+
 // widthPair is one fixture's lanes at widths 4 and 8, with the given plumbing
-// counts; stage tasks equal mrp jobs, each lane staged its inputs, and its
-// stage tasks declare as outputs the bytes their jobs wrote.
+// counts; stage tasks equal mrp jobs, each lane staged its inputs, the same
+// into each task, and its stage tasks declare as outputs the bytes their jobs
+// wrote.
 func widthPair(p4, p8 int) []reportLane {
-	return []reportLane{
-		{Name: "x_w4", Tasks: 4 + p4, PlumbingTasks: p4, StageTasks: 4, MrpJobs: 4, Producers: 1, Staged: 4 * 100, Outputs: 4 * 100, Jobs: 4 * 100},
-		{Name: "x_w8", Tasks: 8 + p8, PlumbingTasks: p8, StageTasks: 8, MrpJobs: 8, Producers: 1, Staged: 8 * 100, Outputs: 8 * 100, Jobs: 8 * 100},
+	lane := func(width, plumbing int) reportLane {
+		return reportLane{
+			Name: fmt.Sprintf("x_w%d", width), Tasks: width + plumbing, PlumbingTasks: plumbing,
+			StageTasks: width, MrpJobs: width, Producers: 1,
+			Staged: width * 100, Outputs: width * 100, Jobs: width * 100,
+			StagedMax: map[string]int{"N1_USE": 100}, CarriedMax: map[string]int{"N1_USE": 0},
+		}
 	}
+
+	return []reportLane{lane(4, p4), lane(8, p8)}
 }
 
 // TestBenchReportGates drives bench_report.py on synthetic metrics: each
@@ -86,6 +106,9 @@ func TestBenchReportGates(t *testing.T) {
 
 	unstaged := widthPair(2, 2)
 	unstaged[1].Staged = 0
+
+	unmeasured := widthPair(2, 2)
+	unmeasured[0].StagedMax, unmeasured[1].StagedMax = nil, nil
 
 	published := widthPair(2, 2)
 	published[1].ProbeRefs = 1
@@ -101,7 +124,14 @@ func TestBenchReportGates(t *testing.T) {
 		{"plumbing over baseline fails", widthPair(3, 3), widthPair(2, 2), "REGRESSION[x_w8]: plumbing_tasks"},
 		{"stage tasks off mrp fails", offMrp, nil, "MRP-JOBS[x_w8]"},
 		{"flat staging passes", stagingPair(65600, 65610), nil, ""},
-		{"staging grown with width fails", stagingPair(4*65600, 8*65600), nil, "STAGING[x]"},
+		{"staging grown under another process's peak fails", stagingPair(4*1000, 8*1000), nil, "STAGING[x]: stage_staged_bytes_max of N1_USE grows"},
+		{"carried values grown with width fails", editWide(stagingPair(100, 100), func(l *reportLane) { l.CarriedMax["N1_USE"] = 900 }), nil, "STAGING[x]: stage_carried_bytes_max of N1_USE grows"},
+		{"process at one width fails", editWide(stagingPair(100, 100), func(l *reportLane) { delete(l.StagedMax, "N1_USE") }), nil, "measured at one width only"},
+		{"no process measured fails", unmeasured, nil, "no stage process was measured"},
+		{"gather grown with width passes", stagingPair(4*1000, 8*1000, "USE"), nil, ""},
+		{"gather grown faster than width fails", stagingPair(4*1000, 16*1000, "USE"), nil, "STAGING[x]: stage_staged_bytes_max of N1_USE grows"},
+		{"gather now flat fails", stagingPair(4*1000, 4*1000, "USE"), nil, "drop it from the lane's gathers"},
+		{"gather naming no process fails", stagingPair(100, 100, "GONE"), nil, "no stage process gathers as GONE"},
 		{"nothing staged fails", unstaged, nil, "STAGED[x_w8]: no task staged anything"},
 		{"plumbing moving the probe fails", published, nil, "PUBLISH[x_w8]"},
 		{"restaged per producer flat passes", restagedPair(4, 4*100, 8, 8*100), nil, ""},
