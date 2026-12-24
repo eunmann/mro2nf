@@ -31,26 +31,20 @@ var (
 
 // Graph is a compiled invocation's call graph, indexed by stage and by fork
 // root. A fork root can be a pipeline's map call, which is no stage node.
-// src is the invocation source it compiled from, as the file at name.
 type Graph struct {
-	src, name string
-	ast       *syntax.Ast
-	mroPaths  []string
-	root      *syntax.CallGraphPipeline
-	types     *syntax.TypeLookup
-	stages    map[string]*syntax.CallGraphStage
-	roots     map[string]*syntax.CallGraphStage
-	outer     map[string]syntax.ForkRootList
+	ast      *syntax.Ast
+	mroPaths []string
+	root     *syntax.CallGraphPipeline
+	types    *syntax.TypeLookup
+	stages   map[string]*syntax.CallGraphStage
+	roots    map[string]*syntax.CallGraphStage
+	outer    map[string]syntax.ForkRootList
 	// splitRoots are the fork roots by their own split, which two
 	// instances of one sub-pipeline, sharing their calls, do not share.
 	splitRoots map[*syntax.SplitExp]*syntax.CallGraphStage
-	// restored are the splits of unknown length of every node, stage or
-	// sub-pipeline, by fqid: mrp restores each one's forks when it
-	// reattaches a pipestance, whether or not a stage is rooted on it.
-	restored  []*syntax.SplitExp
-	counts    map[*syntax.SplitExp]rootCount
-	partnered map[string]nodePartners
-	ownReads  map[string][]syntax.Type
+	counts     map[*syntax.SplitExp]rootCount
+	partnered  map[string]nodePartners
+	ownReads   map[string][]syntax.Type
 }
 
 // Load compiles the entry .mro at entry as mrp compiles the invocation it
@@ -99,14 +93,7 @@ func Compile(src []byte, name string, mroPaths []string) (*Graph, error) {
 		return nil, fmt.Errorf("compile %s: %w", name, err)
 	}
 
-	g, err := graphOf(ast, name, mroPaths)
-	if err != nil {
-		return nil, err
-	}
-
-	g.src, g.name = string(src), name
-
-	return g, nil
+	return graphOf(ast, name, mroPaths)
 }
 
 func graphOf(ast *syntax.Ast, name string, mroPaths []string) (*Graph, error) {
@@ -135,10 +122,6 @@ func graphOf(ast *syntax.Ast, name string, mroPaths []string) (*Graph, error) {
 	closure := root.NodeClosure()
 
 	for _, fqid := range slices.Sorted(maps.Keys(closure)) {
-		if sp := closure[fqid].Split(); sp != nil && !sp.Source.KnownLength() {
-			g.restored = append(g.restored, sp)
-		}
-
 		st, ok := closure[fqid].(*syntax.CallGraphStage)
 		if !ok {
 			continue
@@ -153,8 +136,10 @@ func graphOf(ast *syntax.Ast, name string, mroPaths []string) (*Graph, error) {
 		}
 	}
 
-	for _, sp := range g.restored {
-		g.counts[sp] = g.countSplit(sp)
+	for _, r := range g.sortedRoots() {
+		if sp := r.Split(); sp != nil && !sp.Source.KnownLength() {
+			g.counts[sp] = g.countSplit(sp)
+		}
 	}
 
 	g.partnered = g.indexPartners()
@@ -315,9 +300,9 @@ func (f fixing) under(gate []string) fixing {
 	return fixing{stages: stages, joint: f.joint || len(stages) > 1}
 }
 
-// rootCount is root's, none for a source of known length. Every node's
-// split of unknown length is counted once, when the graph is built
-// (Graph.restored); any other is counted where it is asked for.
+// rootCount is root's, none for a source of known length. Every
+// root's split is counted once, when the graph is built; any other is
+// counted where it is asked for.
 func (g *Graph) rootCount(root *syntax.CallGraphStage) rootCount {
 	sp := root.Split()
 	if sp == nil || sp.Source.KnownLength() {
@@ -584,21 +569,6 @@ func (g *Graph) allGatedBy(fqids []string, gate syntax.Exp, at Fork) bool {
 	}
 
 	return true
-}
-
-// sourceGates are the disable gates mrp evaluates expanding the forks of
-// every node whose forks it expands at run time (countWalk), which it
-// requires ready to restore those forks when it reattaches a pipestance
-// (core/pipestance.go RestoreForks, core/fork.go getDisabledSource): a
-// mapped sub-pipeline no stage is rooted on included (#676).
-func (g *Graph) sourceGates() []syntax.Exp {
-	var out []syntax.Exp
-
-	for _, sp := range g.restored {
-		out = append(out, g.counts[sp].gates...)
-	}
-
-	return out
 }
 
 // union is a with each of b it lacks appended.

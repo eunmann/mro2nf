@@ -208,19 +208,6 @@ func (c indexed) at(ix syntax.CollectionIndex) (json.Marshaler, error) {
 	}
 }
 
-// indices returns root's fork indices under outer in mrp's order. A source
-// whose values are at hand is evaluated as core expands a fork
-// (core/fork.go:1392-1790); otherwise the indices are those of the staged
-// instances forked on root, which a gathering task stages in full.
-func (r *resolver) indices(root *syntax.CallGraphStage, outer Fork) ([]syntax.CollectionIndex, error) {
-	idx, err := r.sourceIndices(root, outer)
-	if errors.Is(err, ErrNotStaged) {
-		return r.st.instances(root, outer), nil
-	}
-
-	return idx, err
-}
-
 // sourceIndices are root's fork indices under outer as Martian core
 // expands them, from what the task staged; ErrNotStaged where that does not
 // hold the source the count reads.

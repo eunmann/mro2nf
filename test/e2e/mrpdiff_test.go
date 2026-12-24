@@ -319,6 +319,10 @@ type mrpDiffCase struct {
 	cloud      bool
 	overrides  string
 	overwrites bool
+	// reattachPanics marks a case mrp runs, but panics on when it attaches
+	// to the finished pipestance anew: it reads a gate before it restores
+	// the forks of the gate's stage (core/fork.go getDisabledSource).
+	reattachPanics bool
 }
 
 // benchCase reports whether the case is a bench/ fixture's.
@@ -701,6 +705,7 @@ var mrpDiffCases = []mrpDiffCase{
 	{name: "fork_feeders"},
 	// The same, with stages disabled at some or every fork.
 	{name: "gated_feeders"},
+	{name: "gate_below_forks", reattachPanics: true},
 	{name: "element_reads"},
 	// #601: a map call over a mapped sub-pipeline's merged outs, each fork
 	// staging only the inner forks of its own outer fork.
@@ -754,9 +759,7 @@ var mrpDiffCases = []mrpDiffCase{
 	// forks, which the pipeline outs wait for.
 	{name: "merge_sub_root"},
 	// #676 (gen-diff seed 135169235121245): a mapped sub-pipeline no stage
-	// is rooted on, over a source a stage's out gates, whose forks mrp
-	// restores reattaching to post-process: the pipeline outs wait for the
-	// gate.
+	// is rooted on, over a source a stage's out gates.
 	{name: "gated_unforked_pipeline"},
 	// #565: a top-level map call's outs are its pipeline's per fork, each
 	// fork's files published under outs/<fork key>/.

@@ -54,7 +54,7 @@ func (f *fixture) writeOuts(in ...string) (string, error) {
 	outs := f.next("pipeline_outs.json")
 	spec := OutsSpec{In: in, Work: f.next("work"), Manifest: f.next("publish.json"), OutsJSON: outs}
 
-	if err := f.g.WriteOuts(f.t.Context(), spec); err != nil {
+	if err := f.g.WriteOuts(spec); err != nil {
 		return "", err
 	}
 

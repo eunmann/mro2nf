@@ -1,0 +1,100 @@
+# A stage's disable gate, read from a stage below forks LIST fixes at run
+# time, decides a map call's forks. mrp publishes the pipeline outs from the
+# pipestance it ran; attaching to it anew restores the map call's forks,
+# which reads the gate before the forks of its stage, and panics (core/
+# fork.go getDisabledSource). EMPTY's rows are none.
+stage LIST(
+    in  int     n,
+    out int[]   xs,
+    out int[][] xss,
+    src py      "stages/list",
+)
+
+stage FLAG(
+    in  int  x,
+    out bool off,
+    src py   "stages/flag",
+)
+
+stage WORK(
+    in  int x,
+    out int y,
+    src py  "stages/work",
+)
+
+pipeline EACH(
+    in  int[] xs,
+    out int[] ys,
+)
+{
+    map call WORK(
+        x = split self.xs,
+    )
+
+    return (
+        ys = WORK.y,
+    )
+}
+
+pipeline ROW(
+    in  int     n,
+    out int[][] ys,
+)
+{
+    call FLAG(
+        x = self.n,
+    )
+
+    call LIST(
+        n = 2,
+    ) using (
+        disabled = FLAG.off,
+    )
+
+    map call EACH(
+        xs = split [LIST.xs, LIST.xs],
+    )
+
+    return (
+        ys = EACH.ys,
+    )
+}
+
+pipeline ROWS(
+    in  int   n,
+    out ROW[] rows,
+)
+{
+    call LIST(
+        n = self.n,
+    )
+
+    map call ROW(
+        n = split LIST.xs,
+    )
+
+    return (
+        rows = ROW,
+    )
+}
+
+pipeline GATE_BELOW_FORKS(
+    out ROWS[] some,
+    out ROWS   empty,
+)
+{
+    map call ROWS(
+        n = split [3, 1],
+    )
+
+    call ROWS as EMPTY(
+        n = 0,
+    )
+
+    return (
+        some  = ROWS,
+        empty = EMPTY,
+    )
+}
+
+call GATE_BELOW_FORKS()

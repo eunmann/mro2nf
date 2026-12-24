@@ -401,7 +401,7 @@ func TestOutsPublishStagedEntryFiles(t *testing.T) {
 	}
 
 	spec := OutsSpec{EntryFiles: files, Work: "work", Manifest: "publish.json", OutsJSON: "pipeline_outs.json"}
-	if err := g.WriteOuts(t.Context(), spec); err != nil {
+	if err := g.WriteOuts(spec); err != nil {
 		t.Fatal(err)
 	}
 

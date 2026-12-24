@@ -212,6 +212,7 @@ var goldenCases = []goldenCase{
 	{"gate_literal", "gate_literal", "expected/outs.json"},
 	{"fork_feeders", "fork_feeders", "expected/outs.json"},
 	{"gated_feeders", "gated_feeders", "expected/outs.json"},
+	{"gate_below_forks", "gate_below_forks", "expected/outs.json"},
 	{"element_reads", "element_reads", "expected/outs.json"},
 	{"fork_fanout", "fork_fanout", "expected/outs.json"},
 	// #59: a declared but never-called pipeline containing a map call.

@@ -307,7 +307,7 @@ func (r *refRun) publish(items []string) map[string]string {
 	}
 
 	spec := OutsSpec{In: []string{"in"}, Refs: "refs", Locations: locations, Work: "work", Manifest: "publish.json", OutsJSON: filepath.Join("results", "pipeline_outs.json")}
-	if err := r.g.WriteOuts(r.t.Context(), spec); err != nil {
+	if err := r.g.WriteOuts(spec); err != nil {
 		r.t.Fatal(err)
 	}
 

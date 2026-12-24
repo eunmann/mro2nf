@@ -268,7 +268,7 @@ func (r *publishRun) post(inst Instance, scratch string, outs map[string]any) er
 func (r *publishRun) writeOuts(locations map[string]string) error {
 	spec := OutsSpec{In: []string{"in"}, Locations: locations, Work: "work", Manifest: "publish.json", OutsJSON: "pipeline_outs.json"}
 
-	return r.g.WriteOuts(r.t.Context(), spec)
+	return r.g.WriteOuts(spec)
 }
 
 // stagings are the two ways OUTS's outs may be staged: the bundles whole,
@@ -574,7 +574,7 @@ call P(d = "`+given+`",)
 
 	t.Chdir(t.TempDir())
 
-	err := r.g.WriteOuts(t.Context(), OutsSpec{Work: "work", Manifest: "publish.json", OutsJSON: "pipeline_outs.json"})
+	err := r.g.WriteOuts(OutsSpec{Work: "work", Manifest: "publish.json", OutsJSON: "pipeline_outs.json"})
 	if want := "outs/d/gone is a link that reaches nothing"; !errors.Is(err, errUnpublished) || !strings.Contains(err.Error(), want) {
 		t.Errorf("pipeline outs publishing a given dangling link: %v, want %v saying %q", err, errUnpublished, want)
 	}

@@ -17,8 +17,7 @@ var ErrShapeUnsupported = errors.New("unsupported call graph shape")
 
 // Topology is what a run's tasks exchange on a call graph: per stage node,
 // its fork roots, the stage outs it reads and the stages whose outs disable
-// it; per fork root, what feeds its forks; and what the pipeline outs read,
-// with the gates Martian's post-processing reads (sourceGates).
+// it; per fork root, what feeds its forks; and what the pipeline outs read.
 // Nodes are in dependency order: each follows every node it reads, the
 // producers of its fork roots and its gates.
 type Topology struct {
@@ -151,16 +150,13 @@ func (g *Graph) Topology() (Topology, error) {
 	return t, nil
 }
 
-// outsExps are what Martian's post-processing of the pipeline outs reads:
-// the gates of the roots whose forks a stage fixes (sourceGates), and the
-// pipeline's outs.
+// outsExps are what the pipeline outs read.
 func (g *Graph) outsExps() []syntax.Exp {
-	outs := g.sourceGates()
 	if ro := g.root.ResolvedOutputs(); ro != nil && ro.Exp != nil {
-		outs = append(outs, ro.Exp)
+		return []syntax.Exp{ro.Exp}
 	}
 
-	return outs
+	return nil
 }
 
 // readsOf are the reads of node's outs: by a stage node's bindings

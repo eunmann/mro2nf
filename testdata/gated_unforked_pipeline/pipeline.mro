@@ -2,11 +2,7 @@
 # forks, which GATE's off gates, so its source's length is unknown at
 # compile time; but
 # only SUB's outs read its input, not SHOW, so Martian roots no stage on
-# SUB, and TOP's outs read neither SUB nor ECHO. mrp still
-# expands SUB's forks when post-processing reattaches the pipestance
-# (core/pipestance.go RestoreForks expands every node's), evaluating
-# GATE.off, and panics unless GATE's outs are there: the pipeline outs
-# wait for GATE though nothing they publish reads it.
+# SUB, and TOP's outs read neither SUB nor ECHO, so nothing waits for GATE.
 stage GATE(
     in  bool v,
     out bool off,

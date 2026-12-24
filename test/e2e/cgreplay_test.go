@@ -49,7 +49,8 @@ import (
 //     a file under the job's own files dir named relative to it, and the
 //     same _jobinfo: the keys, and the values of jobInfoStable;
 //   - mrp's own resolver, run in-process on the same pipestance (the drift
-//     guard), to resolve the same fork set and _args;
+//     guard), to resolve the same fork set and _args, unless it panics on
+//     reattaching (reattachPanics);
 //   - the published tree and pipeline outs equal to mrp's, as TestMrpDiff
 //     compares them.
 func TestMrpCallGraph(t *testing.T) {
@@ -80,6 +81,7 @@ func TestMrpCallGraph(t *testing.T) {
 				rp.overrides = filepath.Join(dir, tc.overrides)
 			}
 
+			rp.reattachPanics = tc.reattachPanics
 			rp.run()
 		})
 	}
@@ -116,11 +118,13 @@ type cgReplay struct {
 	// fork of a stage whose fork root has no fork under the forks of the
 	// roots before it, where mrp keeps a disabled placeholder.
 	placeholderDirs map[string]bool
-	topo            cg.Topology
-	nodes           map[string]cg.TopoNode
-	roots           map[string]cg.TopoRoot
-	seq             int
-	jobs            int
+	// reattachPanics is the case's (mrpDiffCase).
+	reattachPanics bool
+	topo           cg.Topology
+	nodes          map[string]cg.TopoNode
+	roots          map[string]cg.TopoRoot
+	seq            int
+	jobs           int
 }
 
 // postedInstance is one stage instance its last task posted: its fork and
@@ -264,7 +268,12 @@ func (rp *cgReplay) run() {
 		}
 	}
 
-	rp.checkCore()
+	if rp.reattachPanics {
+		rp.checkReattachPanics()
+	} else {
+		rp.checkCore()
+	}
+
 	rp.checkPipelineOuts()
 	rp.t.Logf("call graph replay: %d instance _args equal mrp's, %d instances disabled, %d jobs run through mre stage", ran, off, rp.jobs)
 }
@@ -1190,6 +1199,20 @@ func (rp *cgReplay) checkCore() {
 			rp.t.Errorf("drift guard: %s: mrp's resolver runs a fork the replay has no instance for", rel)
 		}
 	}
+}
+
+// checkReattachPanics requires mrp's resolver to panic on reattaching, so a
+// case is exempt from the drift guard only while mrp does.
+func (rp *cgReplay) checkReattachPanics() {
+	rp.t.Helper()
+
+	defer func() {
+		if p := recover(); !strings.Contains(fmt.Sprint(p), "was not ready") {
+			rp.t.Errorf("reattaching mrp's resolver: panic %v, want a gate not ready; hold the case to the drift guard", p)
+		}
+	}()
+
+	coreForks(rp.t.Context(), rp.t, rp.ps, []string{rp.dir})
 }
 
 // checkPipelineOuts publishes the pipeline outs with `mre outs` from the

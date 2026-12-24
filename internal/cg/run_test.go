@@ -554,7 +554,7 @@ func TestWriteOutsOfATopLevelMapCall(t *testing.T) {
 		s := newStandIn(t, filepath.Join(dir, mro))
 
 		out, _ := s.stages()
-		if err := s.g.WriteOuts(t.Context(), out); err != nil {
+		if err := s.g.WriteOuts(out); err != nil {
 			t.Fatalf("%s: pipeline outs: %v", mro, err)
 		}
 
@@ -597,7 +597,7 @@ func TestWriteOutsPublishesEmptyForkDirs(t *testing.T) {
 			s := newStandIn(t, filepath.Join(dir, mro))
 
 			out, _ := s.stages()
-			if err := s.g.WriteOuts(t.Context(), out); err != nil {
+			if err := s.g.WriteOuts(out); err != nil {
 				t.Fatalf("pipeline outs: %v", err)
 			}
 
@@ -656,12 +656,12 @@ func TestStandInRunOfEveryFixture(t *testing.T) {
 			ran += n
 
 			if want, ok := panics[e.name]; ok {
-				requirePanic(t, want, func() { _ = s.g.WriteOuts(t.Context(), out) })
+				requirePanic(t, want, func() { _ = s.g.WriteOuts(out) })
 
 				return
 			}
 
-			if err := s.g.WriteOuts(t.Context(), out); err != nil {
+			if err := s.g.WriteOuts(out); err != nil {
 				t.Fatalf("pipeline outs: %v", err)
 			}
 		})
