@@ -1,22 +1,58 @@
 {
     "files": [
-        "x.a=0, x.f=f 0, y.a=0, y.g=g 0, z.a=0, z.g=g 0",
-        "x.a=1, x.f=f 1, y.a=1, y.g=g 1, z.a=1, z.g=g 1",
-        "x.a=2, x.f=f 2, y.a=2, y.g=g 2, z.a=2, z.g=g 2"
+        "x={a=0, f=f 0}, y={a=0, g=g 0}, z={a=0, g=g 0}",
+        "x={a=1, f=f 1}, y={a=1, g=g 1}, z={a=1, g=g 1}",
+        "x={a=2, f=f 2}, y={a=2, g=g 2}, z={a=2, g=g 2}"
+    ],
+    "mixed": [
+        {
+            "keyed": "x={k=f 0}",
+            "listed": "x=[f 0, g 0]",
+            "paired": "x={p=g 0, q=f 0}",
+            "whole": "x={a=0, f=f 0, g=g 0}, y={a=0, f=f 0, g=g 0}"
+        },
+        {
+            "keyed": "x={k=f 1}",
+            "listed": "x=[f 1, g 1]",
+            "paired": "x={p=g 1, q=f 1}",
+            "whole": "x={a=1, f=f 1, g=g 1}, y={a=1, f=f 1, g=g 1}"
+        },
+        {
+            "keyed": "x={k=f 2}",
+            "listed": "x=[f 2, g 2]",
+            "paired": "x={p=g 2, q=f 2}",
+            "whole": "x={a=2, f=f 2, g=g 2}, y={a=2, f=f 2, g=g 2}"
+        }
     ],
     "numbers": [
-        "x.a=0, y.a=0",
-        "x.a=1, y.a=1",
-        "x.a=2, y.a=2"
+        "x={a=0}, y={a=0}",
+        "x={a=1}, y={a=1}",
+        "x={a=2}, y={a=2}"
+    ],
+    "opened": [
+        "x=path 0, y=path 0",
+        "x=path 1, y=path 1"
+    ],
+    "opened_paths": {
+        "n0": "x=path 0, y=path 0",
+        "n1": "x=path 1, y=path 1"
+    },
+    "opened_places": [
+        "x={p=path 0}, y={p=path 0}",
+        "x={p=path 1}, y={p=path 1}"
+    ],
+    "opened_rows": [
+        "x=[path 0, path 1], y=[path 0, path 1]",
+        "x=[path 0], y=[path 0]"
     ],
     "text": [
-        "x.a=0, x.f=f 0, y.a=0, y.f=f 0",
-        "x.a=1, x.f=f 1, y.a=1, y.f=f 1",
-        "x.a=2, x.f=f 2, y.a=2, y.f=f 2"
+        "x={a=0, f=f 0}, y={a=0, f=f 0}",
+        "x={a=1, f=f 1}, y={a=1, f=f 1}",
+        "x={a=2, f=f 2}, y={a=2, f=f 2}"
     ],
     "within": [
-        "x.a=0, y.a=0",
-        "x.a=1, y.a=1",
-        "x.a=2, y.a=2"
+        "x={a=0}, y={a=0}",
+        "x={a=1}, y={a=1}",
+        "x={a=2}, y={a=2}"
     ]
 }
