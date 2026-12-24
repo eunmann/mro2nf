@@ -260,6 +260,20 @@ def resources(Path table) {
     }
 }
 
+// checkMount fails the run unless aws.batch.volumes, which the awsbatch
+// profile derives from the mro2nf_s3_mount param, mounts root, the param's
+// value: a -c config, read after the profile, changes the param alone.
+def checkMount(root) {
+    def volumes = nextflow.Global.session.config.navigate('aws.batch.volumes')
+    if (!root || !volumes) {
+        return
+    }
+    def paths = ((volumes instanceof List) ? volumes : volumes.toString().tokenize(',')).collect { v -> v.toString().trim().tokenize(':') }.collect { v -> v.size() > 1 ? v[1] : v[0] }
+    if (!paths.any { p -> root == p || root.startsWith(p + '/') }) {
+        error("aws.batch.volumes does not mount ${root}, the value of mro2nf_s3_mount: pass --mro2nf_s3_mount or a -params-file, or set both in the -c config")
+    }
+}
+
 // schedulerOptions are the clusterOptions of a stage task: those the run's
 // config sets every process, which a stage process's own directive would
 // otherwise replace, then mapped, those job_resources maps the job's special

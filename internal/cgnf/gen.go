@@ -40,7 +40,7 @@ func (p *project) workflows() (map[string]string, error) {
 
 	var b strings.Builder
 
-	b.WriteString("include { shq ; code ; ordered ; bundlesOf ; refBundles ; skeletons ; bundleLocations ; recordsOf ; published ; callStaged ; pool ; changed ; OUTS ; CALL ; NODES ; ENTRY ; ENTRY_FORKS ; " + wiringWorkflows + " } from './stage.nf'\n")
+	b.WriteString("include { shq ; code ; ordered ; bundlesOf ; refBundles ; skeletons ; bundleLocations ; recordsOf ; published ; callStaged ; pool ; checkMount ; changed ; OUTS ; CALL ; NODES ; ENTRY ; ENTRY_FORKS ; " + wiringWorkflows + " } from './stage.nf'\n")
 	writeIncludes(&b, root, nodes, "./stage.nf", "./"+subworkflowDir+"/")
 	b.WriteString("\n")
 	b.WriteString(p.paramsBlock())
@@ -220,6 +220,7 @@ func (p *project) planWiring(ws []*wiring) *wiring {
 	w.linef("if (params.mro2nf_require_image && !params.mro2nf_image) {")
 	w.linef("    error 'a container profile runs every task in params.mro2nf_image: pass --mro2nf_image <image>, an image built FROM the mro2nf runtime image that holds the pipeline code at the paths it was transpiled from'")
 	w.linef("}")
+	w.linef("checkMount(params.mro2nf_s3_mount)")
 	w.linef("PLAN(%s, %s, workflow.workDir.toUriString(), file(\"${projectDir}/%s\"), params.mro2nf_overrides ? file(params.mro2nf_overrides, checkIfExists: true) : [])", p.values(), p.graphMeta(planRun), mroAssets)
 	w.linef("%s = CALL(PLAN.out.call, %d).combine(PLAN.out.pipelines).map { c, v -> %s }.first()", w.def("shared"), cg.MaxValueBytes, p.graphMeta("call: c", "pipelines: v", stageRun))
 

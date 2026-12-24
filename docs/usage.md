@@ -260,6 +260,8 @@ No profile runs Singularity, Apptainer or Podman, and none was tested.
 nextflow run main.nf -profile docker --mro2nf_image <image>
 ```
 
+A `-c` config may name the image instead: `params.mro2nf_image = '<image>'`.
+
 Each container runs as the invoking user with `HOME=/tmp`
 (`process.containerOptions = '-u $(id -u):$(id -g) -e HOME=/tmp'`), so
 `work/` stays yours. A `docker.runOptions` in a `-c` config adds to that; a
@@ -305,7 +307,9 @@ path, as under `mrp`, so a stage may record it for a later stage to open.
 - A key no object has fails the run at its start. A key with an empty, `.`
   or `..` component is refused, as Mountpoint cannot show it.
 - `-resume` keys a mounted input on its path: put new data under a new key.
-- `--mro2nf_s3_mount <dir>` names another root.
+- `--mro2nf_s3_mount <dir>`, or a `-params-file`, names another root. A `-c`
+  config that sets the parameter must set `aws.batch.volumes` too, or the run
+  fails at its start.
 
 ### AWS HealthOmics
 
@@ -739,6 +743,7 @@ Then run the pipeline with `-resume`, which runs the failed task again itself.
 | `scheme '<scheme>' is not allowed` | pass a path or `s3://` URI, or `--mro2nf_allow_remote_inputs true` |
 | `bucket <bucket> is not mounted at /mnt/s3/<bucket>` | add the bucket to the stack's `mountBuckets`, or pass its `s3://` URI |
 | `a container profile runs every task in params.mro2nf_image` | pass `--mro2nf_image` |
+| `aws.batch.volumes does not mount <dir>, the value of mro2nf_s3_mount` | pass `--mro2nf_s3_mount` on the command line, or set both in the `-c` config |
 | `Process requirement exceeds available memory` (or `CPUs`) | set `process.resourceLimits` no larger than the executor's `cpus` and `memory` |
 
 ## Upgrading

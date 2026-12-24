@@ -39,7 +39,7 @@ func TestEmitTargetsAsProfiles(t *testing.T) {
 	checkContains(t, tree, "conf/container.config",
 		"params.mro2nf_confine = true\n",
 		"params.mro2nf_require_image = true\n",
-		"process.container = params.mro2nf_image\n",
+		"process.container = params.mro2nf_image ?: { params.mro2nf_image }\n",
 	)
 
 	if strings.Contains(ctr, "withName") {

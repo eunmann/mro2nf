@@ -154,7 +154,10 @@ params.mro2nf_confine = true
 params.mro2nf_require_image = true
 params.mro2nf_host_in_place = false
 
-process.container = params.mro2nf_image
+// A -c config is read after this file, so an image it sets is known only to
+// a task. Nextflow warns once that a closure's param is undefined, so the
+// closure is for that case alone.
+process.container = params.mro2nf_image ?: { params.mro2nf_image }
 `
 
 // healthomicsConfig is conf/healthomics.config: HealthOmics runs every
