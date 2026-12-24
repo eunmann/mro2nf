@@ -661,8 +661,10 @@ with their inputs under the S3 mount.
 ### File names Nextflow cannot stage
 
 Nextflow's stage-in script leaves `*`, `?`, `[`, `]`, `{`, `}`, `$` and control
-characters unquoted. PLAN refuses a staged input whose path holds one. Rename
-the file, or on `standard` and grid pass an absolute path, which is read in
+characters unquoted, so in `run[1]/` a task could stage the files of a `run1/`
+beside it. A run fails at its start if the project directory, the work
+directory or the `--mro2nf_overrides` path holds one. PLAN refuses a staged
+input whose path does. Rename the file, or on `standard` and grid pass an absolute path, which is read in
 place and never staged.
 
 ## mrp equivalents
@@ -743,6 +745,7 @@ Then run the pipeline with `-resume`, which runs the failed task again itself.
 | `scheme '<scheme>' is not allowed` | pass a path or `s3://` URI, or `--mro2nf_allow_remote_inputs true` |
 | `bucket <bucket> is not mounted at /mnt/s3/<bucket>` | add the bucket to the stack's `mountBuckets`, or pass its `s3://` URI |
 | `a container profile runs every task in params.mro2nf_image` | pass `--mro2nf_image` |
+| `which Nextflow's task stage-in script leaves unquoted` | rename the directory or file ([File names Nextflow cannot stage](#file-names-nextflow-cannot-stage)) |
 | `aws.batch.volumes does not mount <dir>, the value of mro2nf_s3_mount` | pass `--mro2nf_s3_mount` on the command line, or set both in the `-c` config |
 | `Process requirement exceeds available memory` (or `CPUs`) | set `process.resourceLimits` no larger than the executor's `cpus` and `memory` |
 

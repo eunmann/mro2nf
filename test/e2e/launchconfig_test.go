@@ -71,3 +71,49 @@ func TestConfigFileMountNeedsItsVolume(t *testing.T) {
 		t.Errorf("run.log lacks %q, or PLAN started:\n%s", want, raw)
 	}
 }
+
+// TestRunRefusesAPathBashExpands: a project or work dir, or an overrides
+// file, whose path holds a character Nextflow's stage-in script leaves
+// unquoted fails the run before any task. Beside a run1/, a project in
+// run[1]/ would otherwise stage run1's .mro files, and run on its inputs.
+func TestRunRefusesAPathBashExpands(t *testing.T) {
+	t.Parallel()
+
+	requireTools(t, "nextflow", "java", "python3")
+	buildBinaries(t)
+
+	dir := t.TempDir()
+	overrides := writeTestFile(t, filepath.Join(dir, "o{a,b}.json"), "{}")
+
+	for name, tc := range map[string]struct {
+		proj string
+		args []string
+		want string
+	}{
+		"project":   {"run[1]", nil, "the project directory " + filepath.Join(dir, "run[1]") + " holds '['"},
+		"work":      {"work", []string{"-work-dir", filepath.Join(dir, "w$HOME")}, "the work directory " + filepath.Join(dir, "w$HOME") + " holds '$'"},
+		"overrides": {"overrides", []string{"--mro2nf_overrides", overrides}, "the mro2nf_overrides file " + overrides + " holds '{'"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			proj := filepath.Join(dir, tc.proj)
+			if err := transpileInto(repoTools(), filepath.Join(root, "testdata", "diamond_min"), "pipeline.mro", proj); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := runNextflowAllowingFailedAttempts(t, proj, tc.args...); err == nil {
+				t.Fatal("the run succeeded")
+			}
+
+			raw, err := os.ReadFile(filepath.Join(proj, "run.log"))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if !strings.Contains(string(raw), tc.want) || strings.Contains(string(raw), "PLAN") {
+				t.Errorf("run.log lacks %q, or PLAN started:\n%s", tc.want, raw)
+			}
+		})
+	}
+}

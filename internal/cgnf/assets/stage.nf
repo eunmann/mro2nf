@@ -260,6 +260,16 @@ def resources(Path table) {
     }
 }
 
+// checkPath fails the run if path, what tasks stage files from, holds a
+// character Nextflow's stage-in script leaves for bash to expand: in
+// run[1]/, a task would stage the files of a run1/ beside it.
+def checkPath(String what, path) {
+    def unsafe = path.toString().find('[*?\\[\\]{}$\\x00-\\x1f\\x7f]')
+    if (unsafe) {
+        error("the ${what} ${path} holds '${unsafe}', which Nextflow's task stage-in script leaves unquoted, so bash could stage another file: rename it")
+    }
+}
+
 // checkMount fails the run unless aws.batch.volumes, which the awsbatch
 // profile derives from the mro2nf_s3_mount param, mounts root, the param's
 // value: a -c config, read after the profile, changes the param alone.
