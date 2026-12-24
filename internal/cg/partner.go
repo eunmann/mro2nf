@@ -35,6 +35,22 @@ type partner struct {
 	ref   *syntax.RefExp
 }
 
+// zipsOf calls visit with each partner st's bindings split, and the splits
+// enclosing it: none for a split of a stage output, and for an element of a
+// literal a map call around st forks, the forks it is at.
+func (g *Graph) zipsOf(st *syntax.CallGraphStage, visit func(p partner, ctx []splitCtx)) {
+	w := bindingWalk{g: g, reader: g.readerSplitsOf(st), visit: func(*syntax.RefExp, []splitCtx) {}, zip: visit}
+
+	for _, e := range bindings(st) {
+		w.exp(e, nil)
+		walkSplits(e, func(sp *syntax.SplitExp) {
+			if p, ok := g.partnerOf(st, sp); ok {
+				visit(p, nil)
+			}
+		})
+	}
+}
+
 // partnerSource is the stage output a split reads, and the gate it reads
 // it through: `split Q.o`, or `split Q.o unless G.f`.
 func partnerSource(sp *syntax.SplitExp) (*syntax.RefExp, *syntax.RefExp, bool) {
@@ -267,27 +283,18 @@ func (g *Graph) indexPartners() map[string]nodePartners {
 	errs := map[string][]error{}
 
 	for _, fqid := range slices.Sorted(maps.Keys(g.stages)) {
-		st := g.stages[fqid]
+		g.zipsOf(g.stages[fqid], func(p partner, _ []splitCtx) {
+			node := p.ref.Id
+			if was, ok := found[node][p.dir()]; ok && !sameRef(was.ref, p.ref) {
+				errs[node] = append(errs[node], fmt.Errorf("%w: %s.%s over %s", errPartnerSources, p.ref.Id, p.ref.OutputId, p.root.Fqid))
+			}
 
-		for _, e := range bindings(st) {
-			walkSplits(e, func(sp *syntax.SplitExp) {
-				p, ok := g.partnerOf(st, sp)
-				if !ok {
-					return
-				}
+			if found[node] == nil {
+				found[node] = map[string]partner{}
+			}
 
-				node := p.ref.Id
-				if was, ok := found[node][p.dir()]; ok && !sameRef(was.ref, p.ref) {
-					errs[node] = append(errs[node], fmt.Errorf("%w: %s.%s over %s", errPartnerSources, p.ref.Id, p.ref.OutputId, p.root.Fqid))
-				}
-
-				if found[node] == nil {
-					found[node] = map[string]partner{}
-				}
-
-				found[node][p.dir()] = p
-			})
-		}
+			found[node][p.dir()] = p
+		})
 	}
 
 	out := make(map[string]nodePartners, len(found))

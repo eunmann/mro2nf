@@ -93,6 +93,23 @@ func TestTopologyFeeders(t *testing.T) {
 	if r := nodeOf(t, topo, "FORK_FEEDERS.SIZES.SIZE").Reads; len(r) != 0 {
 		t.Errorf("SIZE reads %v, want only its fork elements", r)
 	}
+
+	// Of the literal it zips with that one, each instance gets its element of
+	// the files of the stage its own fork names.
+	pair := nodeOf(t, topo, "FORK_FEEDERS.PAIRS.PAIR")
+	zip := func(node string, ord int) Zip {
+		return Zip{Root: pair.Fqid, Node: "FORK_FEEDERS." + node, Output: "fs", Patterns: []ReadPattern{{When: map[string][]int{"FORK_FEEDERS.PAIRS": {ord}}}}}
+	}
+
+	if d := cmp.Diff([]Zip{zip("FA", 1), zip("FB", 0), zip("FOFF.FILES", 2)}, pair.Zips); d != "" {
+		t.Errorf("PAIR's zips (-want +got):\n%s", d)
+	}
+
+	for _, r := range pair.Reads {
+		if r.Node != "FORK_FEEDERS.FOFF.FLAG" {
+			t.Errorf("PAIR reads %v, want only the gate of FOFF's files", r)
+		}
+	}
 }
 
 // TestPostAlignedGates: a gating stage posts what its own instance decides:
@@ -195,6 +212,53 @@ pipeline P()
 
     map call EACH(
         xs = split [PASS.xs, [1]],
+    )
+
+    return ()
+}
+
+call P()
+`,
+		"would stage the whole of another collection": `
+stage ROWS(
+    out int[][] xss,
+    src py      "stages/rows",
+)
+
+stage ADD(
+    in  int x,
+    in  int z,
+    src py  "stages/add",
+)
+
+pipeline ZIP(
+    in int[] xs,
+    in int[] zs,
+)
+{
+    map call ADD(
+        x = split self.xs,
+        z = split self.zs,
+    )
+
+    return ()
+}
+
+pipeline P()
+{
+    call LIST as A(
+        n = 2,
+    )
+
+    call LIST as B(
+        n = 2,
+    )
+
+    call ROWS()
+
+    map call ZIP(
+        xs = split [A.xs, B.xs],
+        zs = split ROWS.xss,
     )
 
     return ()

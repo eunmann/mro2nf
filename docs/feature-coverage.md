@@ -42,7 +42,8 @@ transpile or the run's PLAN, before any stage starts.
 | map over a split stage, a sub-pipeline, another map call's outputs | Supported | fork *i* reads only upstream fork *i* |
 | nested map calls | Supported | an all-empty inner split known at start fails later than under `mrp` (`nested-empty-forks`) |
 | split of a runtime-gated output | Supported | |
-| map call within a map call over a literal of several stages' collections (`split [A.xs, B.xs]`) | Supported | each stage fixes the inner forks of its own elements |
+| map call within a map call over a literal of several stages' collections (`split [A.xs, B.xs]`) | Supported | each stage fixes the inner forks of its own elements; zipped with another such literal, a fork stages only its own element of each |
+| such a map call zipped with rows of a stage's nested output (`split [A.xs, B.xs]` with `split M.xss`) | Refused | each fork would stage its whole row; return each row from its own stage and zip a literal of them |
 | one fork's collection decided by several stages, such as a stage's output returned through a sub-pipeline another stage disables | Refused | map over a collection one stage returns |
 | a literal of stages' collections and of values, within a map call a stage's output forks | Refused | return the values from a stage |
 | empty or null split collection | Supported | typed empty result, as Martian 50ad6c0 |

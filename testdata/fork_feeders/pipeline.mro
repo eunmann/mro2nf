@@ -3,8 +3,9 @@
 # elements that name it, and the call graph those at the others, which run
 # though the stages beside them are disabled. Over an array and a map, of
 # values and files, with an empty, a null and a disabled stage's collection,
-# within a mapped sub-pipeline, two map calls deep, and read by a map call
-# over a stage.
+# within a mapped sub-pipeline, two map calls deep, read by a map call over a
+# stage, and zipped with another such literal, of other stages in its places,
+# one of them shorter and one disabled.
 filetype txt;
 
 stage FLAG(
@@ -35,6 +36,13 @@ stage SIZE(
     in  txt f,
     out int n,
     src py  "stages/size",
+)
+
+stage PAIR(
+    in  txt f,
+    in  txt g,
+    out int n,
+    src py  "stages/pair",
 )
 
 stage SUM(
@@ -68,6 +76,42 @@ pipeline SIZES(
 
     return (
         ns = SIZE.n,
+    )
+}
+
+pipeline PAIRS(
+    in  txt[] fs,
+    in  txt[] gs,
+    out int[] ns,
+)
+{
+    map call PAIR(
+        f = split self.fs,
+        g = split self.gs,
+    )
+
+    return (
+        ns = PAIR.n,
+    )
+}
+
+pipeline MAYBE_FILES(
+    in  int   flag,
+    out txt[] fs,
+)
+{
+    call FLAG(
+        x = self.flag,
+    )
+
+    call FILES(
+        n = 3,
+    ) using (
+        disabled = FLAG.off,
+    )
+
+    return (
+        fs = FILES.fs,
     )
 }
 
@@ -134,6 +178,7 @@ pipeline FORK_FEEDERS(
     out int[]      sums,
     out map<int[]> keyed,
     out int[][]    sizes,
+    out int[][]    pairs,
     out int[][]    one_off,
     out int[][]    two_off,
     out ROW[]      rows,
@@ -184,6 +229,15 @@ pipeline FORK_FEEDERS(
         fs = split [FA.fs, FB.fs],
     )
 
+    call MAYBE_FILES as FOFF(
+        flag = 2,
+    )
+
+    map call PAIRS(
+        fs = split [FA.fs, FB.fs, FA.fs, FB.fs],
+        gs = split [FB.fs, FA.fs, FOFF.fs, null],
+    )
+
     call MAYBE as OFF(
         n    = 2,
         flag = 2,
@@ -215,6 +269,7 @@ pipeline FORK_FEEDERS(
         sums    = SUM.s,
         keyed   = KEYED.ys,
         sizes   = SIZES.ns,
+        pairs   = PAIRS.ns,
         one_off = ONE_OFF.ys,
         two_off = TWO_OFF.ys,
         rows    = ROW,

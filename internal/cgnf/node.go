@@ -331,12 +331,18 @@ func (p *project) forkOn(w *wiring, inst string, n cg.TopoNode, root string, zr 
 }
 
 // zip adds to node n's instances, inst, z.Node's partner element at the
-// index token of their fork of z.Root.
+// index token of their fork of z.Root, to those within one of z's patterns
+// where it has any.
 func (p *project) zip(w *wiring, inst string, z cg.Zip, n cg.TopoNode, zr []string) string {
 	q := p.index[z.Node]
 
-	return fmt.Sprintf("ZIP(%s, %s, %s, %s, %d, %s)", inst, w.use(forksOf(q)), ilist(positions(n.Roots, p.topo.Nodes[q].Roots)),
-		gstr(cg.PartnerDir(z.Root, z.Node, z.Output)), slices.Index(zr, z.Root), gstr(cg.AbsentName))
+	limits := make([]string, len(z.Patterns))
+	for x, rp := range z.Patterns {
+		limits[x] = limitsArg(n, rp)
+	}
+
+	return fmt.Sprintf("ZIP(%s, %s, %s, %s, %d, %s, [%s])", inst, w.use(forksOf(q)), ilist(positions(n.Roots, p.topo.Nodes[q].Roots)),
+		gstr(cg.PartnerDir(z.Root, z.Node, z.Output)), slices.Index(zr, z.Root), gstr(cg.AbsentName), strings.Join(limits, ", "))
 }
 
 // elements is the channel of r's fork element items its producer fqid
@@ -468,17 +474,23 @@ func (p *project) patternsArg(n cg.TopoNode, u int, ps []cg.ReadPattern) string 
 	out := make([]string, len(ps))
 
 	for x, rp := range ps {
-		var limits []string
-
-		for _, root := range slices.Sorted(maps.Keys(rp.When)) {
-			limits = append(limits, fmt.Sprintf("[%d, %s]", slices.Index(n.Roots, root), ilist(rp.When[root])))
-		}
-
 		mine, theirs, _ := p.joinOn(n, u, rp.Align)
-		out[x] = fmt.Sprintf("[[%s], %s, %s]", strings.Join(limits, ", "), ilist(mine), ilist(theirs))
+		out[x] = fmt.Sprintf("[%s, %s, %s]", limitsArg(n, rp), ilist(mine), ilist(theirs))
 	}
 
 	return "[" + strings.Join(out, ", ") + "]"
+}
+
+// limitsArg is the limits of node n's pattern rp, each [position in n's
+// key, ordinals].
+func limitsArg(n cg.TopoNode, rp cg.ReadPattern) string {
+	limits := make([]string, 0, len(rp.When))
+
+	for _, root := range slices.Sorted(maps.Keys(rp.When)) {
+		limits = append(limits, fmt.Sprintf("[%d, %s]", slices.Index(n.Roots, root), ilist(rp.When[root])))
+	}
+
+	return "[" + strings.Join(limits, ", ") + "]"
 }
 
 // allFields is the fields argument of a step that takes every output.

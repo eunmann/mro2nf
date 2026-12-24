@@ -303,7 +303,7 @@ func (s *standIn) args(n TopoNode, elems []elemItem) (Instance, ArgsSpec) {
 	items, values, given := s.readAt(n.Reads, fork, ords)
 
 	for _, z := range n.Zips {
-		items = append(items, s.partner(z, fork)...)
+		items = append(items, s.partner(z, fork, ords)...)
 	}
 
 	for _, e := range elems {
@@ -400,10 +400,14 @@ func (s *standIn) resolvedReads(spec ArgsSpec) map[string]int {
 // partner element at its fork's index token, posted by the instance of
 // z.Node agreeing with it, or that instance's absent record; nothing when
 // no enabled instance posted one.
-func (s *standIn) partner(z Zip, fork Fork) []string {
+func (s *standIn) partner(z Zip, fork Fork, ords map[string]int) []string {
 	own := slices.IndexFunc(fork, func(p Part) bool { return p.Root.Fqid == z.Root })
 	if own < 0 {
 		s.t.Fatalf("an instance zipping %s has no fork of it", z.Root)
+	}
+
+	if z.Patterns != nil && !slices.ContainsFunc(z.Patterns, func(p ReadPattern) bool { return matches(p, nil, fork, ords) }) {
+		return nil
 	}
 
 	for _, p := range s.partners[PartnerDir(z.Root, z.Node, z.Output)] {

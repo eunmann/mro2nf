@@ -778,6 +778,10 @@ func (rp *cgReplay) zips(n cg.TopoNode, in replayInstance) []string {
 
 	for _, z := range n.Zips {
 		q := rp.nodes[z.Node]
+		if !readsInstance(n, q, z.Patterns, in.key, at(in.key, positions(n.Roots, q.Roots))) {
+			continue
+		}
+
 		want := at(in.key, positions(n.Roots, q.Roots))
 		token := cg.IndexToken(in.fork[slices.Index(n.Roots, z.Root)].Index)
 

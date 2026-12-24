@@ -52,11 +52,14 @@ type TopoNode struct {
 }
 
 // Zip is a node's split over its root Root of node Node's output Output,
-// which Node's post writes element by element (partner).
+// which Node's post writes element by element (partner). Patterns, where
+// set, limit it to the node's instances that read the output: those at the
+// elements that name it of a literal of stage outputs.
 type Zip struct {
-	Root   string `json:"root"`
-	Node   string `json:"node"`
-	Output string `json:"output"`
+	Root     string        `json:"root"`
+	Node     string        `json:"node"`
+	Output   string        `json:"output"`
+	Patterns []ReadPattern `json:"patterns,omitempty"`
 }
 
 // Gate is a stage whose outs a disable binding of a node reads. Each fork
@@ -296,6 +299,10 @@ func (g *Graph) topoNode(st *syntax.CallGraphStage) (TopoNode, error) {
 		}
 	}
 
+	if err := g.elementwise(st); err != nil {
+		return TopoNode{}, err
+	}
+
 	n.Reads, n.Zips = g.nodeReads(st)
 	n.Preflights = g.preflights(st)
 
@@ -327,15 +334,9 @@ func (g *Graph) nodeReads(st *syntax.CallGraphStage) ([]Read, []Zip) {
 		addRead(fields, ref)
 		patterns.ref(ref, ctx)
 	}}
-	zips := map[Zip]bool{}
 
 	for _, e := range bindings(st) {
 		w.exp(e, nil)
-		walkSplits(e, func(x *syntax.SplitExp) {
-			if p, ok := g.partnerOf(st, x); ok {
-				zips[Zip{Root: p.root.Fqid, Node: p.ref.Id, Output: p.ref.OutputId}] = true
-			}
-		})
 	}
 
 	reads := readList(fields)
@@ -343,7 +344,58 @@ func (g *Graph) nodeReads(st *syntax.CallGraphStage) ([]Read, []Zip) {
 		reads[i].Patterns = patterns.of(reads[i].Node)
 	}
 
-	return reads, slices.SortedFunc(maps.Keys(zips), compareZips)
+	return reads, g.nodeZips(st)
+}
+
+// nodeZips are the stage outputs st zips, in partner dir order.
+func (g *Graph) nodeZips(st *syntax.CallGraphStage) []Zip {
+	at := map[string]*aligner{}
+	zips := map[string]Zip{}
+
+	g.zipsOf(st, func(p partner, ctx []splitCtx) {
+		dir := p.dir()
+		if at[dir] == nil {
+			at[dir] = &aligner{}
+			zips[dir] = Zip{Root: p.root.Fqid, Node: p.ref.Id, Output: p.ref.OutputId}
+		}
+
+		at[dir].ref(p.ref, ctx)
+	})
+
+	for dir, z := range zips {
+		z.Patterns = at[dir].patterns()
+		zips[dir] = z
+	}
+
+	return slices.SortedFunc(maps.Values(zips), compareZips)
+}
+
+func compareZips(a, b Zip) int {
+	return strings.Compare(PartnerDir(a.Root, a.Node, a.Output), PartnerDir(b.Root, b.Node, b.Output))
+}
+
+// elementwise fails where a split over a root of st several stages feed
+// reads more of a stage's outs than its element, which every fork of the
+// root would stage.
+func (g *Graph) elementwise(st *syntax.CallGraphStage) error {
+	var bad *syntax.CallGraphStage
+
+	w := bindingWalk{g: g, reader: g.readerSplitsOf(st), visit: func(*syntax.RefExp, []splitCtx) {}, whole: func(root *syntax.CallGraphStage) {
+		if bad == nil && len(g.rootCountRefs(root)) > 1 {
+			bad = root
+		}
+	}}
+
+	for _, e := range bindings(st) {
+		w.exp(e, nil)
+	}
+
+	if bad == nil {
+		return nil
+	}
+
+	return fmt.Errorf("%w: the forks of %s are fixed by the outs of %s, and each fork of %s would stage the whole of another collection it splits; zip it with a literal of whole stage outputs, or map over a collection one stage returns",
+		ErrShapeUnsupported, bad.Fqid, strings.Join(g.rootCountRefs(bad), " and "), st.Fqid)
 }
 
 // bindings are st's input bindings, in input order, then its disable
@@ -410,10 +462,6 @@ func (g *Graph) preflights(st *syntax.CallGraphStage) []string {
 	}
 
 	return out
-}
-
-func compareZips(a, b Zip) int {
-	return strings.Compare(PartnerDir(a.Root, a.Node, a.Output), PartnerDir(b.Root, b.Node, b.Output))
 }
 
 // gates are the stages whose outs st's disable bindings read, each with how
@@ -878,7 +926,7 @@ func (t Topology) coverNodes(rs []TopoNode, sh shape) ([]error, map[string]bool)
 			errs = append(errs, fmt.Errorf("%w: %s is stage %s forked on %v, not %s forked on %v", errUncovered, rn.Fqid, rn.Stage, rn.Roots, n.Stage, n.Roots))
 		case !readsCovered(n.Reads, rn.Reads, sh) || !gatesCovered(n.Gates, rn.Gates, sh):
 			errs = append(errs, fmt.Errorf("%w: %s reads %v and is gated by %v, beyond %v and %v", errUncovered, rn.Fqid, rn.Reads, rn.Gates, n.Reads, n.Gates))
-		case !subset(n.Zips, rn.Zips) || !subset(n.Preflights, rn.Preflights):
+		case !zipsCovered(n.Zips, rn.Zips, sh) || !subset(n.Preflights, rn.Preflights):
 			errs = append(errs, fmt.Errorf("%w: %s zips %v and waits for %v, beyond %v and %v", errUncovered, rn.Fqid, rn.Zips, rn.Preflights, n.Zips, n.Preflights))
 		}
 
@@ -914,6 +962,15 @@ func readsCovered(have, want []Read, sh shape) bool {
 	}
 
 	return true
+}
+
+// zipsCovered is readsCovered of zips.
+func zipsCovered(have, want []Zip, sh shape) bool {
+	return !slices.ContainsFunc(want, func(w Zip) bool {
+		return !slices.ContainsFunc(have, func(h Zip) bool {
+			return h.Root == w.Root && h.Node == w.Node && h.Output == w.Output && sh.patternsCovered(h.Patterns, w.Patterns, w.Node)
+		})
+	})
 }
 
 // patternsCovered reports whether, of each instance want reads up at,
