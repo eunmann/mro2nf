@@ -232,9 +232,9 @@ func commonDir(roots []string) string {
 // file when Martian refuses it or it holds a call, else an invocation below
 // dir of each pipeline and stage it declares.
 func fileEntries(dir string, roots []string, name, path string) ([]Entry, error) {
-	_, _, ast, err := syntax.Compile(path, roots, false)
-	if err != nil {
-		return []Entry{{Name: name, Mro: path, MroPath: roots, Rejected: fmt.Errorf("compile: %w", err)}}, nil
+	ast, refusal := compile(path, roots)
+	if refusal != nil {
+		return []Entry{{Name: name, Mro: path, MroPath: roots, Rejected: fmt.Errorf("corpus file: %w", refusal)}}, nil
 	}
 
 	if ast.Call != nil {
@@ -260,6 +260,24 @@ func fileEntries(dir string, roots []string, name, path string) ([]Entry, error)
 	}
 
 	return out, nil
+}
+
+// compile is Martian's compile of the .mro file at path.
+func compile(path string, roots []string) (*syntax.Ast, error) {
+	var ast *syntax.Ast
+
+	err := guardPanic(func() error {
+		_, _, compiled, err := syntax.Compile(path, roots, false)
+		if err != nil {
+			return fmt.Errorf("compile: %w", err)
+		}
+
+		ast = compiled
+
+		return nil
+	})
+
+	return ast, err
 }
 
 // Invocation calls c, declared in the file at path, with each input
@@ -294,26 +312,28 @@ func Verdict(path string, roots []string) error {
 		return fmt.Errorf("read invocation: %w", err)
 	}
 
-	_, _, ast, err := syntax.ParseSourceBytes(src, path, roots, false)
-	if err != nil {
-		return fmt.Errorf("compile: %w", err)
-	}
+	return guardPanic(func() error {
+		_, _, ast, err := syntax.ParseSourceBytes(src, path, roots, false)
+		if err != nil {
+			return fmt.Errorf("compile: %w", err)
+		}
 
-	var p any
+		if _, err := ast.MakePipelineCallGraph("", ast.Call); err != nil {
+			return fmt.Errorf("call graph: %w", err)
+		}
 
-	func() {
-		defer func() { p = recover() }()
+		return nil
+	})
+}
 
-		_, err = ast.MakePipelineCallGraph("", ast.Call)
+// guardPanic is f's error, or its panic as one, so that a file Martian
+// panics on is one entry's refusal and not the end of the sweep.
+func guardPanic(f func() error) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("%w: %v", errMartianPanic, p)
+		}
 	}()
 
-	if p != nil {
-		return fmt.Errorf("call graph: %w: %v", errMartianPanic, p)
-	}
-
-	if err != nil {
-		return fmt.Errorf("call graph: %w", err)
-	}
-
-	return nil
+	return f()
 }
