@@ -54,8 +54,9 @@ func TestLaunchEdges(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 
-			if got := launchEdges(t, transpileDir(t, c.dir)); got > c.bound {
-				t.Errorf("-preview builds %d edges, want at most %d", got, c.bound)
+			// Under half the bound, launchEdges no longer reads the DAG.
+			if got := launchEdges(t, transpileDir(t, c.dir)); got > c.bound || got < c.bound/2 {
+				t.Errorf("-preview builds %d edges, want %d to %d", got, c.bound/2, c.bound)
 			}
 		})
 	}
