@@ -39,7 +39,8 @@ and the gate fails if the plumbing task count differs between widths, a
 lane's stage tasks differ from `mrp`'s job count, or the most bytes one
 stage task stages grows with the width. Each stage task stages only the
 upstream outs its `_args` read, as an `mrp` job reads only those forks'
-outs: `TestStandInStagesOnlyWhatItReads` holds every fixture to it.
+outs: `TestStandInStagesOnlyWhatItReads` holds every fixture its stand-in can
+run to it.
 Constant overhead is acceptable, scaling overhead is a bug.
 
 ## Architecture

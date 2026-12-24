@@ -13,8 +13,12 @@ whatever the identity it runs as can do.
 | `healthomics` | the image's user, with the run's IAM role |
 
 - Run only pipelines and images you trust, and give the AWS roles only the
-  buckets and services the pipeline needs. The example stack in
-  `deploy/awsbatch-cdk` lets its instances read only the buckets it mounts.
+  buckets and services the pipeline needs. In the example stack
+  (`deploy/awsbatch-cdk`), stage code can read the input buckets and read,
+  write and delete anywhere in the work bucket, other runs' results included.
+- On `awsbatch` a job role does not contain hostile stage code: Batch runs
+  containers on the host's network, where the instance's metadata service may
+  hand them the instance role.
 - A run reads file inputs by absolute path or `s3://` URI. Other URI schemes
   are refused unless `--mro2nf_allow_remote_inputs true`.
 - The container profiles fail a stage whose output resolves outside its task,
