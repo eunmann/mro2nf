@@ -1,3 +1,6 @@
+# One open PR per ecosystem: each entry's group takes every update, majors
+# included. A group covers version updates only unless applies-to says
+# otherwise, so security updates have a group of their own.
 version: 2
 updates:
   - package-ecosystem: gomod
@@ -5,9 +8,11 @@ updates:
     schedule:
       interval: weekly
     groups:
-      # Batch minor/patch bumps into one PR; majors stay separate for review.
-      go-minor-patch:
-        update-types: ["minor", "patch"]
+      go:
+        patterns: ["*"]
+      go-security:
+        applies-to: security-updates
+        patterns: ["*"]
     ignore:
       # Deliberately pinned by commit (see CLAUDE.md): upstream's untagged-major
       # tags resolve as +incompatible versions that would "upgrade" the pseudo-
@@ -22,9 +27,11 @@ updates:
     schedule:
       interval: weekly
     groups:
-      # Same policy as gomod: majors arrive individually for review.
-      actions-minor-patch:
-        update-types: ["minor", "patch"]
+      actions:
+        patterns: ["*"]
+      actions-security:
+        applies-to: security-updates
+        patterns: ["*"]
 
   # Base images are pinned as tag@digest; Dependabot moves both. A golang bump
   # must also move go.mod's toolchain line (TestRuntimeBuildGoIsToolchain). A
@@ -34,6 +41,9 @@ updates:
     directory: /deploy/runtime
     schedule:
       interval: weekly
+    groups:
+      docker:
+        patterns: ["*"]
     ignore:
       - dependency-name: golang
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
@@ -57,5 +67,8 @@ updates:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
     groups:
-      cdk-minor-patch:
-        update-types: ["minor", "patch"]
+      npm:
+        patterns: ["*"]
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]
