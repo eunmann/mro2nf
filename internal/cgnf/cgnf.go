@@ -28,6 +28,7 @@ var stageModule string
 var (
 	errReservedParam   = errors.New("entry input name is reserved by the generated project")
 	errKeywordParam    = errors.New("a Groovy or Nextflow keyword, which Nextflow's params block refuses as a param name")
+	errColonPath       = errors.New("an include path holds ':', which separates the include paths every task is given: rename the directory")
 	errUndeclaredInput = errors.New("the call binds an input the pipeline does not declare")
 	errNotStage        = errors.New("not a stage")
 )
@@ -157,6 +158,14 @@ func addMroFiles(files map[string]string, paths []string) error {
 }
 
 func newProject(src cg.Source, opts Options) (*project, error) {
+	// An entry that includes nothing needs no include path: Martian finds
+	// its stage code in its own dir.
+	for _, dir := range opts.MroPaths {
+		if len(src.Files) > 1 && strings.Contains(dir, ":") {
+			return nil, fmt.Errorf("emit: %w: %s", errColonPath, dir)
+		}
+	}
+
 	g, topo, err := src.Witness(opts.MroPaths)
 	if err != nil {
 		return nil, fmt.Errorf("emit: %w", err)

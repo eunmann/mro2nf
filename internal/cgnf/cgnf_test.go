@@ -773,6 +773,24 @@ func TestEmitRefusesReservedParam(t *testing.T) {
 	}
 }
 
+// TestEmitRefusesAColonInAnIncludePath: the tasks get the include path as
+// one ':'-separated string, so a dir whose own name holds one, which the
+// default path, the entry's dir, may have, is refused, unless the entry
+// includes no file.
+func TestEmitRefusesAColonInAnIncludePath(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "a:b")
+	writeTree(t, dir, map[string]string{"alone.mro": typedEntrySrc, "pipeline.mro": "@include \"lib.mro\"\n\n" + typedEntrySrc, "lib.mro": "filetype lib;\n"})
+
+	if err := Emit(filepath.Join(dir, "alone.mro"), Options{OutDir: t.TempDir(), MroPaths: []string{dir}}); err != nil {
+		t.Errorf("Emit of an entry with no include = %v", err)
+	}
+
+	err := Emit(filepath.Join(dir, "pipeline.mro"), Options{OutDir: t.TempDir(), MroPaths: []string{dir}})
+	if !errors.Is(err, errColonPath) || !strings.Contains(err.Error(), dir) {
+		t.Errorf("Emit = %v, want %v naming %s", err, errColonPath, dir)
+	}
+}
+
 // TestEmitTranspilesANullSourceLiteral (#621): a .mro whose own invocation
 // has a null source, which makes a gate fix whether a map call's forks are
 // null and the pipeline outs read it, transpiles: the project's topology
