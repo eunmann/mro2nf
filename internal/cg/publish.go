@@ -300,7 +300,36 @@ func (p *pipestance) placeOwn(origin string) (string, error) {
 		p.placed[top] = at
 	}
 
-	return filepath.Join(at, strings.TrimPrefix(origin, top)), nil
+	inner := filepath.Join(at, strings.TrimPrefix(origin, top))
+	if inner == at {
+		return at, nil
+	}
+
+	return inner, p.placeInner(inner, p.origins[origin])
+}
+
+// placeInner places at inner, in a placed directory, the file leaf at leaf
+// that a stage given the directory wrote into it, which the directory as
+// its producer returned it does not hold; any other is there already.
+func (p *pipestance) placeInner(inner, leaf string) error {
+	if _, err := os.Lstat(inner); !errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+
+	o, err := p.identify(leaf)
+	if err != nil {
+		return err
+	}
+
+	if err := os.MkdirAll(filepath.Dir(inner), fileio.DirPerm); err != nil {
+		return fmt.Errorf("pipeline outs: %w", err)
+	}
+
+	if err := shim.CopyShape(leaf, inner); err != nil {
+		return fmt.Errorf("pipeline outs: place %s: %w", leaf, err)
+	}
+
+	return p.recordSources(inner, placedSource{task: o.name})
 }
 
 // linkedSource is the source of the Linked file leaf at leaf, of origin o:
