@@ -5,7 +5,8 @@ filetype txt;
 # MKFILE returns at the same index, half of them, so mrp runs no USE job there
 # and each USE task stages its own MKFILE's file. FED maps over a literal of
 # two stages' files and splits each again, so each stage's post writes its own
-# elements' forks. Run at two widths (pipeline_w4.mro, pipeline_w16.mro):
+# elements' forks, and zips them with a literal of the other stage's, so each
+# JOINED task stages one file of either. Run at two widths (pipeline_w4.mro, pipeline_w16.mro):
 # plumbing tasks must be identical at both.
 
 stage MKFILE(
@@ -27,6 +28,13 @@ stage USE(
     src py  "stages/use",
 )
 
+stage JOINED(
+    in  txt f,
+    in  txt g,
+    out int n,
+    src py  "stages/joined",
+)
+
 pipeline INNER(
     in  txt  f,
     in  bool skip,
@@ -46,15 +54,17 @@ pipeline INNER(
 
 pipeline EACH(
     in  txt[] fs,
+    in  txt[] gs,
     out int[] ns,
 )
 {
-    map call USE(
+    map call JOINED(
         f = split self.fs,
+        g = split self.gs,
     )
 
     return (
-        ns = USE.n,
+        ns = JOINED.n,
     )
 }
 
@@ -84,6 +94,7 @@ pipeline REFSPLIT(
 
     map call EACH as FED(
         fs = split [A.fs, B.fs],
+        gs = split [B.fs, A.fs],
     )
 
     return (
