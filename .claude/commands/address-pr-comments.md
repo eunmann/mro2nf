@@ -47,7 +47,7 @@ query($owner: String!, $repo: String!, $pr: Int!) {
       }
     }
   }
-}' -f owner='{owner}' -f repo='{repo}' -F pr=<number>
+}' -F owner='{owner}' -F repo='{repo}' -F pr=<number>
 ```
 
 ## Step 3: Triage
