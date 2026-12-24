@@ -51,7 +51,7 @@ updates:
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   # AWS Batch CDK app. Its package-lock.json is committed, so bumps update the
-  # lockfile, and CI (cdk-validation.yml) compiles + synths the app on every
+  # lockfile, and pr-validation.yml's CDK job compiles + synths the app on every
   # bump. versioning-strategy (not lockfile presence) governs package.json:
   # increase-if-necessary rewrites a range only when the new version falls
   # outside it.
@@ -61,7 +61,7 @@ updates:
       interval: weekly
     versioning-strategy: increase-if-necessary
     # @types/node majors are pinned to the CI/runner Node major (see
-    # cdk-validation.yml's node-version comment): typings ahead of the runtime
+    # the CDK job's node-version comment): typings ahead of the runtime
     # let tsc pass on APIs the runtime lacks. Bump both together, by hand.
     ignore:
       - dependency-name: "@types/node"

@@ -33,6 +33,10 @@ var internalJobs = []string{
 	"E2E shard ${{ matrix.shard }}",
 }
 
+// optionalContexts are the pr-validation.yml checks that report on every PR,
+// as a required one must, but that branch protection does not require.
+var optionalContexts = []string{"CDK app"}
+
 const gateWorkflow = "pr-validation.yml"
 
 // workflowsDir is the repo's workflow dir, relative to this package's dir,
@@ -118,7 +122,7 @@ func TestRequiredContextsOnlyFromPRValidation(t *testing.T) {
 		}
 
 		for _, j := range workflowJobs(t, file) {
-			if slices.Contains(requiredContexts, j.name) {
+			if slices.Contains(slices.Concat(requiredContexts, optionalContexts), j.name) {
 				t.Errorf("%s job %q emits required context %q; only %s may", file, j.id, j.name, gateWorkflow)
 			}
 		}
@@ -126,8 +130,8 @@ func TestRequiredContextsOnlyFromPRValidation(t *testing.T) {
 }
 
 // TestRequiredContextsExact pins pr-validation.yml's job names to the required
-// set plus the internal jobs, each name on exactly one job, so a rename or an
-// added job forces a decision about branch protection.
+// and optional sets plus the internal jobs, each name on exactly one job, so a
+// rename or an added job forces a decision about branch protection.
 func TestRequiredContextsExact(t *testing.T) {
 	jobs := workflowJobs(t, gateWorkflow)
 
@@ -136,7 +140,7 @@ func TestRequiredContextsExact(t *testing.T) {
 		got = append(got, j.name)
 	}
 
-	want := slices.Concat(requiredContexts, internalJobs)
+	want := slices.Concat(requiredContexts, optionalContexts, internalJobs)
 	slices.Sort(got)
 	slices.Sort(want)
 

@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -708,9 +709,9 @@ func TestReleaseResolveStep(t *testing.T) {
 }
 
 // TestReleaseRequiresValidatedTree runs the gate's PR Validation check with a
-// stand-in gh: it accepts a PR's merge commit whose tree is its head's and
-// whose head has a green run, and refuses any other commit or any lookup
-// that fails.
+// stand-in gh: it accepts a commit of main that a PR into main merged, whose
+// tree is the PR head's and whose head has a green run, and refuses any other
+// commit or any lookup that fails.
 func TestReleaseRequiresValidatedTree(t *testing.T) {
 	requireTools(t, "bash", "jq")
 
@@ -726,9 +727,14 @@ func TestReleaseRequiresValidatedTree(t *testing.T) {
 		tree  = "git/commits/" + sha
 		hTree = "git/commits/" + head
 		runs  = "actions/workflows/pr-validation.yml/runs?head_sha=" + head + "&event=pull_request&status=success"
+		onto  = "compare/main..." + sha
 	)
 
-	merged := `[{"merge_commit_sha":"` + sha + `","head":{"sha":"` + head + `"}}]`
+	mergedInto := func(base string) string {
+		return `[{"merge_commit_sha":"` + sha + `","base":{"ref":"` + base + `"},"head":{"sha":"` + head + `"}}]`
+	}
+	merged := mergedInto("main")
+	behind := `{"status":"behind"}`
 	same := `{"tree":{"sha":"aaaa"}}`
 	green := `{"total_count":1}`
 
@@ -737,14 +743,20 @@ func TestReleaseRequiresValidatedTree(t *testing.T) {
 		responses map[string]string
 		ok        bool
 	}{
-		{"validated", map[string]string{pulls: merged, tree: same, hTree: same, runs: green}, true},
-		{"not a merge commit", map[string]string{pulls: `[]`, tree: same, hTree: same, runs: green}, false},
-		{"pulls lookup fails", map[string]string{tree: same, hTree: same, runs: green}, false},
-		{"trees differ", map[string]string{pulls: merged, tree: same, hTree: `{"tree":{"sha":"bbbb"}}`, runs: green}, false},
-		{"tree lookups fail", map[string]string{pulls: merged, runs: green}, false},
-		{"head tree lookup fails", map[string]string{pulls: merged, tree: same, runs: green}, false},
-		{"no green run", map[string]string{pulls: merged, tree: same, hTree: same, runs: `{"total_count":0}`}, false},
-		{"runs lookup fails", map[string]string{pulls: merged, tree: same, hTree: same}, false},
+		{"validated", map[string]string{pulls: merged, onto: behind, tree: same, hTree: same, runs: green}, true},
+		{"main's head", map[string]string{pulls: merged, onto: `{"status":"identical"}`, tree: same, hTree: same, runs: green}, true},
+		{"not a merge commit", map[string]string{pulls: `[]`, onto: behind, tree: same, hTree: same, runs: green}, false},
+		{"pulls lookup fails", map[string]string{onto: behind, tree: same, hTree: same, runs: green}, false},
+		{"merged into another branch", map[string]string{pulls: mergedInto("integration/x"), onto: behind, tree: same, hTree: same, runs: green}, false},
+		// GitHub names an open PR's test merge as its merge commit.
+		{"not on main", map[string]string{pulls: merged, onto: `{"status":"ahead"}`, tree: same, hTree: same, runs: green}, false},
+		{"diverged from main", map[string]string{pulls: merged, onto: `{"status":"diverged"}`, tree: same, hTree: same, runs: green}, false},
+		{"main lookup fails", map[string]string{pulls: merged, tree: same, hTree: same, runs: green}, false},
+		{"trees differ", map[string]string{pulls: merged, onto: behind, tree: same, hTree: `{"tree":{"sha":"bbbb"}}`, runs: green}, false},
+		{"tree lookups fail", map[string]string{pulls: merged, onto: behind, runs: green}, false},
+		{"head tree lookup fails", map[string]string{pulls: merged, onto: behind, tree: same, runs: green}, false},
+		{"no green run", map[string]string{pulls: merged, onto: behind, tree: same, hTree: same, runs: `{"total_count":0}`}, false},
+		{"runs lookup fails", map[string]string{pulls: merged, onto: behind, tree: same, hTree: same}, false},
 	}
 
 	for _, c := range cases {
@@ -882,7 +894,8 @@ var releasePublishing = map[string]func(*yamlNode) bool{
 }
 
 // TestReleasePublishesInOrder keeps every step that tags, pushes or releases
-// in the publish job, in the order tag, image, release, and the image job
+// in the publish job, in the order tag, image, release, latest, so a release
+// that fails partway leaves latest on the previous one, and the image job
 // building to an archive rather than a registry.
 func TestReleasePublishesInOrder(t *testing.T) {
 	jobs := readWorkflow(t, releaseWorkflow).get("jobs")
@@ -906,8 +919,10 @@ func TestReleasePublishesInOrder(t *testing.T) {
 	image := slices.IndexFunc(steps, stepRuns("skopeo copy"))
 	release := slices.IndexFunc(steps, stepUses("softprops/action-gh-release"))
 
-	if tag < 0 || image < tag || release < image {
-		t.Errorf("%s publish steps: tag %d, image %d, release %d; want them in that order", releaseWorkflow, tag, image, release)
+	latest := slices.IndexFunc(steps, stepRuns(":latest"))
+
+	if tag < 0 || image < tag || release < image || latest < release {
+		t.Errorf("%s publish steps: tag %d, image %d, release %d, latest %d; want them in that order", releaseWorkflow, tag, image, release, latest)
 	}
 
 	build := releaseStep(t, "image", stepUses("docker/build-push-action")).get("with")
@@ -1094,8 +1109,8 @@ func TestReleaseTagStep(t *testing.T) {
 
 // TestReleaseImagePush runs the publish job's image push with a stand-in
 // skopeo: it copies the OCI archive the image job uploaded, with every
-// manifest and digest as built, to the version's tag and, unless a
-// pre-release, to latest, and outputs the digest the provenance attests.
+// manifest and digest as built, to the version's tag alone, and outputs the
+// digest the provenance attests.
 func TestReleaseImagePush(t *testing.T) {
 	requireTools(t, "bash")
 
@@ -1118,15 +1133,68 @@ func TestReleaseImagePush(t *testing.T) {
 
 	const image = "ghcr.io/o/mro2nf-runtime"
 
-	for prerelease, tags := range map[string][]string{"false": {releaseTag, "latest"}, "true": {releaseTag}} {
-		want := make([]string, 0, len(tags))
-		for _, tag := range tags {
-			want = append(want, "docker://"+image+":"+tag)
+	out, dests := runImagePush(t, scalarOf(step.get("run")), image)
+	if out != "digest=sha256:built" {
+		t.Errorf("push step output %q, want the pushed digest", out)
+	}
+
+	if diff := cmp.Diff([]string{"docker://" + image + ":" + releaseTag}, dests); diff != "" {
+		t.Errorf("pushed tags (-want +got):\n%s", diff)
+	}
+
+	latest := releaseStep(t, "publish", stepRuns(":latest"))
+	if got := scalarOf(latest.get("if")); got != "${{ steps.latest.outputs.latest == 'true' }}" {
+		t.Errorf("%s moves the image's latest tag if %q, want only on the latest step's verdict", releaseWorkflow, got)
+	}
+
+	if _, dests := runImagePush(t, scalarOf(latest.get("run")), image); !slices.Equal(dests, []string{"docker://" + image + ":latest"}) {
+		t.Errorf("latest step pushed %q, want the latest tag alone", dests)
+	}
+}
+
+// TestReleaseLatestIsHighestVersion runs the publish job's latest step
+// against a remote's tags: only the highest stable version becomes latest, so
+// neither a patch of an older line nor a pre-release moves it back, and an
+// unreadable remote fails the step, which runs before anything is published.
+func TestReleaseLatestIsHighestVersion(t *testing.T) {
+	requireTools(t, "bash", "git")
+
+	steps := readWorkflow(t, releaseWorkflow).get("jobs").get("publish").get("steps").items
+
+	step := releaseStep(t, "publish", stepID("latest"))
+	if verdict, tag := slices.IndexFunc(steps, stepID("latest")), slices.IndexFunc(steps, stepRuns("git tag")); verdict > tag {
+		t.Errorf("%s publish decides latest at step %d, after the tag at %d", releaseWorkflow, verdict, tag)
+	}
+
+	if got := scalarOf(releaseStep(t, "publish", stepUses("softprops/action-gh-release")).get("with").get("make_latest")); got != "${{ steps.latest.outputs.latest }}" {
+		t.Errorf("%s make_latest = %q, want the latest step's verdict", releaseWorkflow, got)
+	}
+
+	cases := []struct{ version, tags, want string }{
+		{"v0.7.0", "v0.5.0 v0.6.0", "true"},
+		{"v0.6.1", "v0.6.0 v0.7.0", "false"},
+		{"v0.10.0", "v0.9.0", "true"},
+		{"v0.9.1", "v0.9.0 v0.10.0", "false"},
+		{"v0.7.0", "v0.7.0-rc1 v0.8.0-rc1", "true"},
+		{"v0.8.0-rc1", "v0.7.0", "false"},
+		{"v0.1.0", "", "true"},
+		{"v0.7.0", "nightly v0.6 v9.9.9x", "true"},
+	}
+
+	for _, c := range cases {
+		remote, commit := releaseRemote(t)
+		for tag := range strings.FieldsSeq(c.tags) {
+			releaseGit(t, remote, "tag", tag, commit)
 		}
 
-		if diff := cmp.Diff(want, runImagePush(t, scalarOf(step.get("run")), image, prerelease)); diff != "" {
-			t.Errorf("prerelease %s: pushed tags (-want +got):\n%s", prerelease, diff)
+		env := append(slices.Clone(releaseGitEnv), "VERSION="+c.version, "PRERELEASE="+strconv.FormatBool(strings.Contains(c.version, "-")))
+		if got := strings.TrimSpace(runReleaseStep(t, scalarOf(step.get("run")), releaseClone(t, remote, commit), env...)); got != "latest="+c.want {
+			t.Errorf("%s beside %q: output %q, want latest=%s", c.version, c.tags, got, c.want)
 		}
+	}
+
+	if log, out, err := execReleaseStep(t, scalarOf(step.get("run")), t.TempDir(), "VERSION=v0.7.0", "PRERELEASE=false"); err == nil {
+		t.Errorf("latest step passed without a remote, output %q\n%s", out, log)
 	}
 }
 
@@ -1367,16 +1435,16 @@ func TestReleaseImagePushNeedsDigest(t *testing.T) {
 	script := scalarOf(releaseStep(t, "publish", stepRuns("skopeo copy")).get("run"))
 
 	log, out, err := execReleaseStep(t, script, tmp, "PATH="+bin+":"+os.Getenv("PATH"),
-		"VERSION="+releaseTag, "PRERELEASE=false", "IMAGE=ghcr.io/o/mro2nf-runtime", "RUNNER_TEMP="+tmp)
+		"VERSION="+releaseTag, "IMAGE=ghcr.io/o/mro2nf-runtime", "RUNNER_TEMP="+tmp)
 	if err == nil || strings.Contains(out, "digest=") {
 		t.Errorf("push without a digest file: err %v, output %q; want a failure and no digest\n%s", err, out, log)
 	}
 }
 
-// runImagePush runs the publish job's image push script with a stand-in
-// skopeo that records its arguments and returns the destinations it copied
-// the downloaded archive to, each whole and as built.
-func runImagePush(t *testing.T, script, image, prerelease string) []string {
+// runImagePush runs one of the publish job's skopeo scripts with a stand-in
+// skopeo that records its arguments and returns the script's output and the
+// destinations it copied the downloaded archive to, each whole and as built.
+func runImagePush(t *testing.T, script, image string) (string, []string) {
 	t.Helper()
 
 	const fake = "#!/bin/bash\nprintf '%s\\n' \"$*\" >> \"$SKOPEO_LOG\"\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = --digestfile ]; then printf sha256:built > \"$2\"; fi\n  shift\ndone\n"
@@ -1389,11 +1457,7 @@ func runImagePush(t *testing.T, script, image, prerelease string) []string {
 	log := filepath.Join(tmp, "skopeo.log")
 
 	out := runReleaseStep(t, script, tmp, "PATH="+bin+":"+os.Getenv("PATH"), "SKOPEO_LOG="+log,
-		"VERSION="+releaseTag, "PRERELEASE="+prerelease, "IMAGE="+image, "RUNNER_TEMP="+tmp)
-
-	if got := strings.TrimSpace(out); got != "digest=sha256:built" {
-		t.Errorf("prerelease %s: push step output %q, want the pushed digest", prerelease, got)
-	}
+		"VERSION="+releaseTag, "IMAGE="+image, "RUNNER_TEMP="+tmp)
 
 	raw, err := os.ReadFile(log)
 	if err != nil {
@@ -1405,11 +1469,11 @@ func runImagePush(t *testing.T, script, image, prerelease string) []string {
 	for line := range strings.Lines(string(raw)) {
 		args := strings.Fields(line)
 		if !slices.Contains(args, "--all") || !slices.Contains(args, "--preserve-digests") || !slices.Contains(args, "oci-archive:"+filepath.Join(tmp, releaseImageArchive)) {
-			t.Errorf("prerelease %s: skopeo %s does not copy the whole archive as built", prerelease, line)
+			t.Errorf("skopeo %s does not copy the whole archive as built", line)
 		}
 
 		dests = append(dests, args[len(args)-1])
 	}
 
-	return dests
+	return strings.TrimSpace(out), dests
 }

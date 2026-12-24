@@ -111,16 +111,19 @@ func TestNightlyFailureReport(t *testing.T) {
 		t.Errorf("report job %q lacks permissions issues: write", r.id)
 	}
 
-	var script strings.Builder
-	for _, step := range job.get("steps").items {
-		if run := step.get("run"); run != nil {
-			script.WriteString(run.scalar)
-		}
+	requireTools(t, "bash", "jq")
+
+	step := job.get("steps").items[0]
+	if got := scalarOf(step.get("env").get("NEEDS")); got != "${{ toJSON(needs) }}" {
+		t.Errorf("report job %q env NEEDS = %q, want every job's result", r.id, got)
 	}
 
-	for _, want := range []string{"gh issue create", "gh issue comment"} {
-		if !strings.Contains(script.String(), want) {
-			t.Errorf("report job %q never runs %q", r.id, want)
+	const results = `{"gate":{"result":"success"},"e2e":{"result":"failure"},"scale":{"result":"skipped"},"vulncheck":{"result":"failure"}}`
+
+	for issue, want := range map[string]string{"": "issue\ncreate\n", "17": "issue\ncomment\n17\n"} {
+		log := runIssueStep(t, scalarOf(step.get("run")), "", issue, "NEEDS="+results)
+		if !strings.HasPrefix(log, want) || !strings.Contains(log, "https://run/1") || !strings.Contains(log, "Failed jobs: e2e, vulncheck.") {
+			t.Errorf("open issue %q: gh got\n%s\nwant it to start %q and name the run and the failed jobs", issue, log, want)
 		}
 	}
 }
@@ -569,10 +572,10 @@ func TestNightlyGenDiffFilesDivergences(t *testing.T) {
 	}
 }
 
-// runIssueStep runs the gen-diff issue step with a fake gh on PATH, the
-// findings file and the open issue number (or "") gh reports, and returns
-// the arguments of gh's create or comment call.
-func runIssueStep(t *testing.T, script, findings, issue string) string {
+// runIssueStep runs an issue step with a fake gh on PATH, the findings file,
+// the open issue number (or "") gh reports and env added, and returns the
+// arguments of gh's create or comment call.
+func runIssueStep(t *testing.T, script, findings, issue string, env ...string) string {
 	t.Helper()
 
 	bin, log := t.TempDir(), filepath.Join(t.TempDir(), "gh.log")
@@ -583,6 +586,7 @@ func runIssueStep(t *testing.T, script, findings, issue string) string {
 	cmd := exec.Command("bash", "-c", script)
 	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "FAKE_GH_LOG="+log, "FAKE_ISSUE="+issue,
 		"GEN_FINDINGS="+findings, "RUN_URL=https://run/1", "ARTIFACT_URL=https://artifact/2", "GITHUB_SHA=abc123")
+	cmd.Env = append(cmd.Env, env...)
 
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("issue step: %v\n%s", err, out)

@@ -2,6 +2,11 @@
 
 Install mro2nf, transpile a Martian pipeline, and run it with Nextflow.
 
+> [!NOTE]
+> This page describes the `main` branch, which can be ahead of the latest
+> release. For a release, read the docs at its tag; to follow this page,
+> build [from source](#from-source).
+
 ## Requirements
 
 | Need | For |
@@ -44,8 +49,13 @@ The archive holds three programs:
 | `mrjob` | Martian's job runner, which `mre` runs for `py` and `comp` stages |
 
 Keep `mre` and `mrjob` in one directory: `mre` runs the `mrjob` beside it.
-Releases after v0.6.0 carry build provenance, which
-`gh attestation verify <archive> --repo eunmann/mro2nf` checks.
+Releases after v0.6.0 carry build provenance. This checks that the release
+workflow built an archive:
+
+```bash
+gh attestation verify "mro2nf-$tag-$platform.tar.gz" --repo eunmann/mro2nf \
+    --signer-workflow eunmann/mro2nf/.github/workflows/release.yml
+```
 
 ### From source
 
@@ -123,6 +133,20 @@ cat results/pipeline_outs.json        # {"sum": 110}
 The run has 8 tasks: PLAN, the split of `SUM_SQUARES`, one task per chunk
 (3), its join, `REPORT`, and OUTS. `mrp` runs the same 6 stage jobs.
 
+### Your own pipeline
+
+From a shell where `mrp` runs the pipeline, as local tasks inherit its
+environment:
+
+```bash
+mro2nf -mropath "$MROPATH" -o out my_run.mro   # the file you would pass mrp
+cd out
+nextflow run main.nf                           # with the call's own arguments
+```
+
+Give other inputs as [parameters](#pipeline-inputs). To run it in containers,
+build [its image](#your-pipelines-image).
+
 ### Outputs
 
 | Path | Holds |
@@ -143,6 +167,8 @@ whose inputs did not change.
 - A changed `--mro2nf_psid` or `--mro2nf_profile` re-runs every task;
   `--mro2nf_monitor`, every stage task and OUTS; an overrides file, the
   stages whose resources or profiles it changes and the tasks after them.
+- A changed `--mro2nf_mre` re-runs every task; `--mro2nf_mrjob`,
+  `--mro2nf_adapters` or `--mro2nf_confine`, every stage task and OUTS.
 - A `-c` change to `cpus` or `memory` re-runs nothing.
 - An input read in place is keyed on its path; a staged input on its path,
   size and modification time (a directory's own, not its files'). Give
@@ -151,6 +177,17 @@ whose inputs did not change.
 > [!WARNING]
 > Nextflow does not see edits to stage code. After changing stage code, run
 > without `-resume`.
+
+### Clean up work/
+
+`work/` keeps every run's intermediate files until you delete them. `results/`
+holds copies, so deleting `work/` loses no output, only what `-resume` reuses:
+
+```bash
+nextflow log                          # list the runs
+nextflow clean -f -before <run name>  # delete the tasks of the runs before it
+nextflow clean -f <run name>          # delete one run's tasks
+```
 
 ## Profiles
 
@@ -230,19 +267,26 @@ path, as under `mrp`, so a stage may record it for a later stage to open.
 
 ### AWS HealthOmics
 
+Push the pipeline's image to a private ECR repository HealthOmics may pull from
+(the example stack's allows it).
+
 HealthOmics takes no `-c` and applies `standard`, the local profile, to a run
 that names none. So `package.sh` builds a workflow whose own config is
 `conf/base.config`, the `healthomics` profile's settings and the image pinned
 by digest, with no profiles and no executor:
 
 ```bash
-IMAGE=$(docker inspect --format '{{index .RepoDigests 0}}' <repo>:<tag>)
+docker push <account>.dkr.ecr.<region>.amazonaws.com/<repo>:<tag>
+IMAGE=$(docker inspect --format '{{index .RepoDigests 0}}' \
+    <account>.dkr.ecr.<region>.amazonaws.com/<repo>:<tag>)
 ./package.sh "$IMAGE"            # writes workflow.zip
 WF=$(aws omics create-workflow --engine NEXTFLOW --main main.nf \
     --definition-zip fileb://workflow.zip \
     --parameter-template file://parameter-template.json \
     --query 'id' --output text)
+aws omics wait workflow-active --id "$WF"
 aws omics start-run --workflow-id "$WF" --role-arn <role ARN> \
+    --parameters file://inputs.json \
     --output-uri s3://<bucket>/omics-out
 ```
 
@@ -297,7 +341,7 @@ loads it at launch; PLAN does the type checks.
 | `--mro2nf_overrides <file>` | none | `mrp`'s `--overrides` file ([below](#mrp---overrides)) |
 | `--mro2nf_monitor true` | `false` | `mrp`'s `--monitor`: `mrjob` kills a job over its memory request |
 | `--mro2nf_profile <mode>` | `disable` | `mrp`'s `--profile`: `cpu`, `line`, `mem`, `perf`, `pyflame` or `pyspy` profiles each job an overrides key does not ([below](#mrp---overrides)) |
-| `--mro2nf_confine true` | `false` | fail a task whose output resolves outside its work directory, instead of copying it in; the container profiles always confine |
+| `--mro2nf_confine true` | `false` | fail a task whose output resolves outside its work directory, instead of copying it in; the container profiles set it |
 | `--mro2nf_image <image>` | none | the image every task runs in; the container profiles require it |
 | `--mro2nf_mre <path>` | `mre` on `PATH` | the `mre` the tasks run |
 | `--mro2nf_mrjob <path>` | the `mrjob` beside `mre` | the `mrjob` for `py` and `comp` stages |
@@ -313,10 +357,7 @@ another Martian runtime, such as a vendor bundle's. A boolean option alone
 Under confinement, an output path that every task sees stays a path, as under
 `mrp`: one under the include path, a stage's code dir, an input read in place
 or the S3 mount. Any other path into the image, such as a library's data dir,
-fails the task where `mrp` keeps it, as mro2nf knows no other part of the
-image. Allowing one would take a profile param listing extra read-only roots,
-which mro2nf does not have; the `standard` and grid profiles copy such a file
-in.
+fails the task where `mrp` keeps it. Unconfined, such a file is copied in.
 
 ### job_resources
 
@@ -365,7 +406,9 @@ the run before any stage. Each job's resources resolve as under `mrp`, into its
 task and what the stage sees. A `*.profile` key, or `--mro2nf_profile` for a
 job no key sets, profiles the job as under `mrp`: the stage's adapter profiles `cpu`, `line` and `mem`, and `mrjob` runs
 `perf`, `pyspy` and `pyflame` from the task's `PATH`, logging and running the
-job unprofiled without it. The profile lands in the job's metadata directory
+job unprofiled without it. `line` also needs the Python package
+`line_profiler`. The runtime image has none of these, so add them to your
+pipeline's image. The profile lands in the job's metadata directory
 ([A task's work directory](#a-tasks-work-directory)). `force_volatile` has no
 effect.
 
@@ -457,15 +500,26 @@ cd out
 nextflow run main.nf -profile docker --mro2nf_image split-test:local -params-file inputs.json
 ```
 
-Install what the stages need in the same image: Python packages, and the
-program a stage whose `src` names a command runs. A task whose code compiles to
+Install what the stages need in the same image: the program a stage whose `src`
+names a command runs, and Python packages, before the `COPY` of the code so an
+edit to it does not reinstall them:
+
+```dockerfile
+FROM mro2nf-runtime:local
+COPY requirements.txt /tmp/
+RUN pip install --no-cache-dir -r /tmp/requirements.txt
+COPY . /abs/path/the/pipeline/was/transpiled/from/
+```
+
+A task whose code compiles to
 another pipeline than PLAN planned fails with `the node compiles to another
 spec than the run's plan holds`.
 
 ### A vendor bundle such as Cell Ranger
 
 A bundle runs its stages under its own environment and writes the call it
-runs into a generated `.mro`. These steps ran Cell Ranger 10.1.0 `count`:
+runs into a generated `.mro`. These steps ran Cell Ranger 10.1.0 `count` on
+AWS, by hand:
 
 1. `cellranger count --id=<id> --fastqs=<dir> --transcriptome=<dir> --dry`
    writes `__<id>.mro`.
@@ -479,6 +533,16 @@ runs into a generated `.mro`. These steps ran Cell Ranger 10.1.0 `count`:
 
 Cell Ranger writes its FASTQ path into JSON that later stages open, so on
 `awsbatch` the FASTQ bucket must be [mounted](#reading-s3-inputs-in-place).
+
+Without an image, transpile as in step 2 and run on `standard` from a shell
+that sourced the bundle's `sourceme.bash`, under the bundle's own Martian. This
+is the route `make test-cellranger` compares with `mrp`:
+
+```bash
+nextflow run main.nf \
+    --mro2nf_mrjob <bundle>/external/martian/bin/mrjob \
+    --mro2nf_adapters <bundle>/external/martian/adapters
+```
 
 ### A CUDA image
 
@@ -601,6 +665,21 @@ job's stdout and stderr, and the text of `_errors` or `_assert`, into the
 task's. To read `_args`, `_jobinfo` or `_outs`, re-run the inputs on the
 `docker` profile.
 
+### Re-run one failed task by hand
+
+On `standard` and `docker`, a failed task's directory holds its staged inputs,
+so you can fix the stage code (on `docker`, rebuild the image under the same
+tag) and run just that job again. Move the old
+metadata directory away first: the job would report its old `_errors`.
+
+```bash
+cd work/ab/cdef…
+mv chnk0 chnk0.failed        # or split/, chnk<N>/, join/
+bash .command.run
+```
+
+Then run the pipeline with `-resume`, which runs the failed task again itself.
+
 ### Error messages
 
 | Message | Fix |
@@ -642,12 +721,8 @@ release's changes. From v0.5.0 or earlier, HealthOmics outputs moved from
 | OS | Linux, amd64 and arm64 (release archives and runtime image) |
 | Python | 3.12 in the runtime image |
 
-Live runs on AWS, last at build `e1afb3d` (2026-10-12 to 2026-10-14), with
-Nextflow 26.04.7 on the launch host:
-
-| Target | What ran | Result |
-|---|---|---|
-| AWS Batch | 40 fixtures, `results/` compared with a local run of each | 36 identical; 4 differ as expected (2 meant to fail, 1 too large for the queue, 1 granted by cluster rules) |
-| AWS Batch | `-resume` over S3 (4 fixtures); `-output-dir s3://…` | every stage task cached; published tree identical |
-| AWS Batch | Cell Ranger 10.1.0 `count` (pbmc_1k_v3), 4 runs | 153 tasks each; `metrics_summary.csv` identical across runs |
-| HealthOmics | 9 fixtures on engine 25.10.0, 4 on 26.04.0 | identical to local runs |
+No CI job runs on AWS. The last live runs, on AWS Batch and HealthOmics at
+build `e1afb3d` (October 2026), matched local runs of the same fixtures but for
+the ones meant to fail, too large for the queue, or granted by the cluster
+rules. Cell Ranger 10.1.0 `count` ran on Batch with the same
+`metrics_summary.csv` each time.

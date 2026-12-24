@@ -90,7 +90,7 @@ Run `/review-loop`: one full review of the branch, then checks of its own fixes,
    4. Merge with `gh pr merge --squash --delete-branch`, or enable auto-merge (`gh pr merge --auto --squash`) once steps 1–2 are done. Never push directly to `main`.
 
    A Copilot review is optional, since `/review-loop` is the required review. When the account has Copilot quota, `.claude/scripts/wait-copilot-review.sh <pr>`, run in the background, requests one and notifies once it lands.
-4. After merge, remove the worktree and delete the local branch: `git worktree remove ../wt-<short-name>` and `git branch -d feature/<short-name>`.
+4. After merge, remove the worktree and delete the local branch: `git worktree remove ../wt-<short-name>` and `git branch -D feature/<short-name>` (`-d` refuses: a squash merge leaves the branch's commits unmerged).
 
 ## Working Multiple Issues / PRs at Once
 

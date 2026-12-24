@@ -1,8 +1,8 @@
 name: PR Validation
 
-# Docs-only changes (markdown, docs/, the agent skills, LICENSE) can't affect
-# the code CI measures, so they skip the heavy jobs and run only the tests of
-# those files. This workflow is the ONLY
+# A PR that changes only files no code job reads (the `changes` job lists them)
+# skips the heavy jobs and runs only the tests of docs and agent files; one
+# that changes the CDK app also runs the CDK job. This workflow is the ONLY
 # source of the seven required contexts (#280): a second workflow posting the
 # same names lets branch protection accept its success before the real job
 # reports. TestRequiredContexts* guards that.
@@ -33,13 +33,14 @@ concurrency:
 # Every required job but Unit tests carries the same gate:
 #   needs: changes
 #   if: ${{ <status> && !(needs.changes.result == 'success' && needs.changes.outputs.code == 'false') }}
-# It skips only on a successful docs-only verdict, and GitHub counts a job
+# It skips only on a successful no-code verdict, and GitHub counts a job
 # skipped by `if:` as a passing required check. The explicit status function
 # (`!cancelled()`, or `always()` for the e2e aggregate) replaces the implicit
 # success(): without it a FAILED `changes` job would skip every required job,
 # and those skips would pass branch protection. With it, a failed `changes`
 # runs full validation. Unit tests runs on every PR and gates its code steps
-# on the same verdict.
+# on the same verdict. The CDK job has the same gate on the `cdk` verdict, so
+# it too can be made required.
 jobs:
   changes:
     name: Detect code changes
@@ -47,6 +48,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      cdk: ${{ steps.diff.outputs.cdk }}
     steps:
       # fetch-depth 2: a pull_request checkout is the PR's merge commit, and
       # its first parent is the base tip the PR merges into.
@@ -62,14 +64,21 @@ jobs:
           # --no-renames: a code file renamed into docs/ is still a code
           # deletion. Written to a file so a git failure fails the step.
           git diff --name-only --no-renames -z HEAD^1 HEAD > "$RUNNER_TEMP/changed"
-          code=false
+          code=false cdk=false
+          # A path no arm names is code. The CDK app's go.mod is code too: it
+          # keeps the app's node_modules out of every ./... walk.
           while IFS= read -r -d '' f; do
             case "$f" in
               *.md | docs/* | .claude/* | LICENSE) ;;
+              .github/dependabot.yml | .gitignore | scripts/aws/perf/*) ;;
+              deploy/awsbatch-cdk/go.mod | .github/workflows/pr-validation.yml)
+                echo "code and CDK change: $f"; code=true cdk=true ;;
+              deploy/awsbatch-cdk/*) echo "CDK change: $f"; cdk=true ;;
               *) echo "code change: $f"; code=true ;;
             esac
           done < "$RUNNER_TEMP/changed"
           echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "cdk=$cdk" >> "$GITHUB_OUTPUT"
 
   lint:
     name: Lint
@@ -114,7 +123,7 @@ jobs:
       - name: Build every package and test for each release platform
         run: make cross
 
-  # The one required job that runs on a docs-only PR: these packages test the
+  # The one required job that runs on a PR without code: these packages test the
   # files such a PR changes (doc links, the generated divergences table, the
   # agent hooks), so the gate moves from the job to its other steps.
   test:
@@ -138,6 +147,44 @@ jobs:
         if: ${{ !(needs.changes.result == 'success' && needs.changes.outputs.code == 'false') }}
         run: make cover
 
+  # The example AWS stack (deploy/awsbatch-cdk), a TypeScript app no other job
+  # reads. A PR of its files alone skips the e2e suites, so this job also runs
+  # the Go tests that hold the stack to the generated awsbatch profile.
+  cdk:
+    name: CDK app
+    needs: changes
+    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.cdk == 'false') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # Keep in lockstep with the @types/node major in package.json.
+          node-version: 24
+          cache: npm
+          cache-dependency-path: deploy/awsbatch-cdk/package-lock.json
+      - name: Install (reproducible, from the committed lockfile)
+        working-directory: deploy/awsbatch-cdk
+        run: npm ci
+      - name: Type-check
+        working-directory: deploy/awsbatch-cdk
+        run: npx tsc --noEmit
+      # Offline by design: bin/app.ts is environment-agnostic (Fn::GetAZs, no
+      # account lookups), so synth needs no AWS credentials.
+      - name: Synthesize
+        working-directory: deploy/awsbatch-cdk
+        run: npx cdk synth --quiet
+      - name: Assert the template
+        working-directory: deploy/awsbatch-cdk
+        run: npm test
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Check the stack against the awsbatch profile
+        run: go test -tags e2e -count=1 -run '^TestCDK' ./test/e2e/
+
   # Single source of truth for the E2E shard fan-out: the shard list is defined
   # here once, and E2E_SHARD_TOTAL below is DERIVED from its length — so the
   # matrix and the total can never silently desync (which would drop a fraction
@@ -146,7 +193,7 @@ jobs:
   #
   # NOTE: "Detect code changes", "E2E shard config" and "E2E shard N" are
   # internal contexts. Do NOT mark them required in branch protection: only the
-  # seven aggregate contexts are gates, and a docs-only PR skips the shards.
+  # seven aggregate contexts are gates, and a PR without code skips the shards.
   e2e-config:
     name: E2E shard config
     needs: changes
@@ -233,7 +280,7 @@ jobs:
 
   # Stable required branch-protection context aggregating the shards — DO NOT
   # rename (a renamed required check deadlocks every PR). Skipped (passing) only
-  # on a docs-only verdict; otherwise green only when every shard is green.
+  # on a no-code verdict; otherwise green only when every shard is green.
   # always() so it reports a failure, rather than stalling pending, when a
   # shard fails, is cancelled, or never ran because e2e-config failed.
   e2e:

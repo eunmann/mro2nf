@@ -19,7 +19,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import perfrun
 
 DOWNLOAD = re.compile(r'downloads\+=\("nxf_s3_download (\S+) (\S+)"\)')
-OUTPUTS = ('outs', 'chunks', 'chunkout', 'forks', 'chunk_refs', 'results', 'pipeline_outs.json')
+# results is OUTS's directory in the archived runs; publish is today's.
+OUTPUTS = ('outs', 'chunks', 'chunkout', 'forks', 'chunk_refs', 'nodes', 'publish', 'results', 'pipeline_outs.json')
 
 
 def prefix_sizes(run_dir):

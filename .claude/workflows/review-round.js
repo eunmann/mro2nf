@@ -29,14 +29,14 @@ const found = await parallel(A.groups.map(g => () =>
     { agentType: 'review-finder', label: `R${A.round} · ${g.name} · find`, phase: 'Find', schema: FINDINGS })
     .then(r => ({ g, findings: r ? r.findings : null }))))
 const failed = found.filter(r => !r || r.findings === null).map(r => (r ? r.g.name : '?'))
-const findings = []
-for (const r of found.filter(r => r && r.findings)) {
-  for (const f of r.findings) {
-    if (!findings.some(s => s.file === f.file && Math.abs(s.line - f.line) <= 3)) findings.push(f)
-  }
-}
 const order = { high: 0, medium: 1, low: 2 }
-findings.sort((a, b) => (order[a.severity] ?? 3) - (order[b.severity] ?? 3))
+const bySeverity = found.flatMap(r => (r && r.findings) || [])
+  .sort((a, b) => (order[a.severity] ?? 3) - (order[b.severity] ?? 3))
+// Two finders' reports of one defect: the same kind within a few lines.
+const findings = []
+for (const f of bySeverity) {
+  if (!findings.some(s => s.file === f.file && s.kind === f.kind && Math.abs(s.line - f.line) <= 3)) findings.push(f)
+}
 log(`findings after dedup: ${findings.length}`)
 let reply = null
 if (findings.length) {

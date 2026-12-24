@@ -44,7 +44,7 @@ env:
 
 jobs:
   # Publish only what CI validated. PR Validation runs on PRs only, so the
-  # commit must be a PR's squash merge with the same tree as the PR's head,
+  # commit must be a PR's squash merge on main with the tree of the PR's head,
   # and that head must have a green run. A commit pushed past a PR has no such
   # run and cannot be released. The workflow that builds and publishes must be
   # main's too, since a dispatch runs the release.yml of the branch it names.
@@ -112,9 +112,15 @@ jobs:
         run: |
           set -euo pipefail
           api() { gh api "repos/$GITHUB_REPOSITORY/$1" --jq "$2"; }
-          head=$(api "commits/$SHA/pulls" "map(select(.merge_commit_sha == \"$SHA\")) | .[0].head.sha // empty")
+          head=$(api "commits/$SHA/pulls" "map(select(.merge_commit_sha == \"$SHA\" and .base.ref == \"main\")) | .[0].head.sha // empty")
           [ -n "$head" ] || {
-            echo "::error::$SHA is not a PR's merge commit: release a commit that landed through a PR"
+            echo "::error::$SHA is not the merge commit of a PR into main: release a commit that landed on main through a PR"
+            exit 1
+          }
+          # An open PR's merge_commit_sha is GitHub's test merge, not on main.
+          onto=$(api "compare/main...$SHA" .status)
+          [ "$onto" = behind ] || [ "$onto" = identical ] || {
+            echo "::error::$SHA is not on main (compared with main it is $onto)"
             exit 1
           }
           tree=$(api "git/commits/$SHA" .tree.sha)
@@ -308,11 +314,11 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-  # The only job that writes. It runs after every build and smoke test succeeded, and never
-  # in a dry run: it tags, then pushes the image, then creates the release. A
-  # single job publishes because 4 build legs racing to create the same
-  # release is a known flakiness source (duplicate-release 409s in
-  # action-gh-release).
+  # The only job that writes. It runs after every build and smoke test
+  # succeeded, and never in a dry run: it tags, pushes the image, creates the
+  # release, then moves the image's latest tag. A single job publishes because
+  # build legs racing to create the same release is a known flakiness source
+  # (duplicate-release 409s in action-gh-release).
   publish:
     name: Tag and publish
     needs: [gate, build, smoke, image]
@@ -351,6 +357,19 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # `latest`, of the image and of the GitHub releases, is the highest
+      # stable version, so a patch of an older line leaves it where it is.
+      - name: Decide whether the version becomes latest
+        id: latest
+        run: |
+          set -euo pipefail
+          latest=false
+          if [ "$PRERELEASE" != true ]; then
+            tags=$(git ls-remote --tags --refs origin)
+            highest=$({ echo "$VERSION"; sed 's|.*refs/tags/||' <<< "$tags"; } | grep -xE 'v[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1)
+            if [ "$highest" = "$VERSION" ]; then latest=true; fi
+          fi
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
       # The notes are the tag's message as written: the default cleanup would
       # drop their `#` headings as comments. git refuses a tag that exists,
       # here or on the remote, so a release never moves one.
@@ -372,11 +391,7 @@ jobs:
         id: push
         run: |
           set -euo pipefail
-          tags=("$VERSION")
-          if [ "$PRERELEASE" != true ]; then tags+=(latest); fi
-          for tag in "${tags[@]}"; do
-            skopeo copy --all --preserve-digests --digestfile "$RUNNER_TEMP/image-digest" "oci-archive:$RUNNER_TEMP/runtime-image.tar" "docker://$IMAGE:$tag"
-          done
+          skopeo copy --all --preserve-digests --digestfile "$RUNNER_TEMP/image-digest" "oci-archive:$RUNNER_TEMP/runtime-image.tar" "docker://$IMAGE:$VERSION"
           digest=$(cat "$RUNNER_TEMP/image-digest")
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
       # GitHub offers no attestations to private repositories owned by a user
@@ -402,7 +417,14 @@ jobs:
             SHA256SUMS
           fail_on_unmatched_files: true
           prerelease: ${{ env.PRERELEASE }}
+          make_latest: ${{ steps.latest.outputs.latest }}
           # The action prepends body_path's text to the generated notes
-          # (src/github.ts at v3.0.3); empty notes leave just the list.
+          # (src/github.ts at v3.1.0); empty notes leave just the list.
           body_path: ${{ runner.temp }}/release-notes.md
           generate_release_notes: true
+      # Last, so a release that failed partway leaves latest as it was.
+      - name: Move the image's latest tag
+        if: ${{ steps.latest.outputs.latest == 'true' }}
+        run: |
+          set -euo pipefail
+          skopeo copy --all --preserve-digests "oci-archive:$RUNNER_TEMP/runtime-image.tar" "docker://$IMAGE:latest"

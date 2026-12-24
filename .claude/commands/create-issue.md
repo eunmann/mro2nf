@@ -92,7 +92,7 @@ Do not proceed to filing until the user responds with explicit approval. Interpr
 
 ## Step 5: Labels
 
-Every issue gets exactly one **type** label, one **priority** label, the **area** labels it touches, and a **milestone**. Never add size labels. `gh label list` and `gh api repos/{owner}/{repo}/milestones` show the current sets.
+Every issue gets exactly one **type** label, one **priority** label, and the **area** labels it touches. Never add size labels. `gh label list` shows the current set.
 
 ### Type (required — pick exactly one)
 
@@ -120,24 +120,20 @@ Every issue gets exactly one **type** label, one **priority** label, the **area*
 
 `security`, `simplification` (a step of the simplification epic), `needs-verification` (plausible, not yet reproduced), `epic` (a parent issue), `batch` (the issues one PR lands together)
 
-### Milestone (required)
-
-Pick the roadmap milestone the work belongs to (M0 Oracle → M5 Packaging + docs + hygiene); the master index issue lists their goals and exit criteria.
-
 ## Step 6: Place the Issue in the Tree
 
 Relationships carry all structure, never body text. GitHub shows sub-issues, progress and `blocked by` links on every issue, and keeps them current as issues close; a list of issue numbers in a body goes stale the moment one is filed or closed.
 
-The tree is: master index (#283) → epics (label `epic`) → batches (label `batch`) → issues. A **batch** is the set of issues one PR lands together, because they share files and code paths. Its PR closes every sub-issue.
+The tree is: epics (label `epic`) → batches (label `batch`) → issues. A **batch** is the set of issues one PR lands together, because they share files and code paths. Its PR closes every sub-issue.
 
 1. **Find the parent.** Read the open batches (`gh issue list --label batch`) and their sub-issues.
    - If one shares files or code paths with the new issue, file the issue under that batch.
-   - Otherwise, file it under the epic that owns the area, and create a batch when two or more of the epic's issues would share a PR.
-   - An issue has exactly one parent.
+   - Otherwise, file it under the open epic that owns the area, and create a batch when two or more of the epic's issues would share a PR.
+   - An issue has at most one parent. With no open batch or epic to hold it, it has none.
 2. **Add dependencies.** When the work can't start until another issue lands, add `blocked by` links. Link issue to issue for a precise dependency, and batch to batch for the order of whole PRs.
 3. **Split work across issues, not checklists.** Work that spans several PRs becomes a parent with one sub-issue per PR. An epic's remaining work must exist as open sub-issues, never as checklist lines in its body.
 
-Don't write `Part of #N`, related-issue lists or dependency lists in the body. Don't edit the master index either: it never lists issues. Mention another issue in prose only where the reasoning needs it, for example "mrp gives X here, as in #253".
+Don't write `Part of #N`, related-issue lists or dependency lists in the body. Mention another issue in prose only where the reasoning needs it, for example "mrp gives X here, as in #253".
 
 Set relationships with `gh` (v2.94+):
 
@@ -151,14 +147,13 @@ An issue split out later, during implementation, review or user testing, is plac
 
 ## Step 7: Create the Issue
 
-Create the GitHub Issue using `gh issue create`. Always include the `--label`, `--milestone` and `--parent` flags, plus `--blocked-by` when Step 6 found a dependency.
+Create the GitHub Issue using `gh issue create`. Always include the `--label` flags, plus `--parent` and `--blocked-by` when Step 6 found a parent or a dependency.
 
 ```
 gh issue create \
   --title "<concise title, under 70 chars>" \
   --label "<type>" --label "<area>" --label "<priority>" \
-  --milestone "<milestone title>" \
-  --parent <batch or epic number> \
+  --parent <batch or epic number, when any> \
   --blocked-by <issue numbers, when any> \
   --body "$(cat <<'EOF'
 ## Summary

@@ -3,8 +3,9 @@
 Which Martian features a transpiled pipeline supports. "Supported" means the
 e2e suite runs a fixture under both `mrp` and Nextflow and the outputs and
 every stage's `_args` and `_outs` match. "Differs" means supported, with a
-listed [divergence](divergences.md). Nothing unsupported fails
-silently: it fails the transpile or the run's PLAN, before any stage starts.
+listed [divergence](divergences.md). "Configured" means the setting is there
+and no test compares its effect with `mrp`. "Refused" means it fails the
+transpile or the run's PLAN, before any stage starts.
 
 ## Language
 
@@ -18,7 +19,7 @@ silently: it fails the transpile or the run's PLAN, before any stage starts.
 | `filetype`, `struct`, `T[]`, `T[][]`, `map<T>`, all scalar types | Supported | |
 | literals, bindings, projection through arrays and maps, `* = self` | Supported | resolved by Martian's own functions |
 | struct narrowing, key order, null propagation | Supported | |
-| number literal outside int64 or float64 | Refused | `mrp` panics on it |
+| number literal outside int64 or float64 | Refused | `mrp` panics on it; a JSON `-params-file` wraps such an int instead (`params-json-int-wrap`) |
 
 ## Calls and modifiers
 
@@ -54,7 +55,8 @@ silently: it fails the transpile or the run's PLAN, before any stage starts.
 | `martian` Python API | Supported | the real adapter runs |
 | `martian.alarm` | Supported | written to the task's stderr; no run-level summary |
 | output validation, `ASSERT` vs retryable errors | Supported | exit 42 is never retried, 75 is |
-| `--overrides`, `--monitor`, `--profile` | Supported | `--mro2nf_overrides` (resources and `*.profile`), `--mro2nf_monitor`, `--mro2nf_profile`; PLAN refuses a mode no profile names, as `mrp` does |
+| `--overrides`, `--monitor` | Supported | `--mro2nf_overrides` (resources and `*.profile`), `--mro2nf_monitor` |
+| `--profile` | Configured | `--mro2nf_profile`; PLAN refuses a mode no profile names, as `mrp` does |
 | `--auto-adjust-memory`, `--strict` | Not supported | a `-c` config can raise memory per retry |
 
 ## Files and outputs
@@ -72,9 +74,11 @@ silently: it fails the transpile or the run's PLAN, before any stage starts.
 
 | Feature | Status | Notes |
 |---|---|---|
-| local and grid jobmodes | Supported | `standard`, `slurm`, `sge`, `lsf`, `pbs` profiles |
+| local jobmode | Supported | `standard` profile |
+| grid jobmodes | Configured | `slurm`, `sge`, `lsf`, `pbs` profiles |
 | restart | Differs | Nextflow's `-resume` caches by content (`resume-content-cache`) |
-| `--maxjobs`, `--jobinterval`, `--localcores`, `--localmem` | Supported | in a `-c` config ([`mrp` equivalents](usage.md#mrp-equivalents)) |
+| `--localcores`, `--localmem` | Supported | in a `-c` config ([`mrp` equivalents](usage.md#mrp-equivalents)) |
+| `--maxjobs`, `--jobinterval` | Configured | in a `-c` config |
 | `--inspect`, web UI, `mrstat`, `mro graph` | Out of scope | Nextflow's trace, reports, `nextflow log`, `-with-dag` |
 | `--onfinish` | Out of scope | a `workflow.onComplete` handler |
 | VDR | Out of scope | no mid-run deletion |

@@ -74,7 +74,7 @@ The bar is `mrp` itself. Every difference a test finds must match an entry of
 |---|---|---|
 | Unit | `make test` | the call graph, resolver, topology, plan, posts, bundles, the emitter, and a stand-in run of every fixture through the `mre` subcommands |
 | Goldens | `make test-e2e` (`TestGolden`) | every fixture transpiled, run under Nextflow, and compared with its committed `mrp` output, on the differential's own run where that covers the fixture |
-| `mrp` differential | `make test-mrp-diff` | live `mrp` against Nextflow: the published tree, `pipeline_outs.json`, every stage's `_args`, `_outs` and `_jobinfo`, and failure parity; `TestMrpCallGraph` replays real pipestances through `mre` |
+| `mrp` differential | `make test-mrp-diff` | live `mrp` against Nextflow: the published tree, `pipeline_outs.json`, every stage's `_args`, `_outs` and `_jobinfo`, and failure parity. `make test-e2e` runs it, and `TestMrpCallGraph`, which replays real pipestances through `mre` |
 | Generative | `make gen-diff` | random programs from `test/gen` under both runners; a difference is shrunk to a minimal fixture |
 | Docker | `make test-e2e-docker` | container isolation, the AWS Batch profile run on local Docker, the HealthOmics package |
 | Overhead | `make bench`, `make test-scale` | tasks, staged bytes and driver heap at two widths per shape ([design](docs/design.md#the-overhead-rule)) |
@@ -92,24 +92,19 @@ No CI job runs on AWS. The last live runs are summarized in
 example stack's private bucket under `archive/2026-10-aws-validation/`.
 `scripts/aws/normcmp.py` compares an `mrp` `_outs` with a run's
 `pipeline_outs.json`, and [`scripts/aws/perf`](scripts/aws/perf/README.md)
-analyzes a Batch run's critical path. The Batch fixture matrix ran 40
-fixtures, among them `file_tree`, `split_forward_file`, `shared_out_file`,
-`map_call_entry`, `gate_chain`, `map_file_2d`, `forkdisabled`,
-`entry_filearr` and `entry_dir`, each with its `results/` compared with a
-local run. Add `dir_hidden` (empty directories and dotfiles over S3, #624) on
-the next live run.
+analyzes a Batch run's critical path.
 
 ## CI
 
 | Workflow | Runs | Gates |
 |---|---|---|
-| [`pr-validation.yml`](.github/workflows/pr-validation.yml) | every PR | lint, `go mod tidy`, `make vulncheck` and `make deadcode`; `make cross`; unit tests with `-race` and coverage; the e2e and docker suites; `make lint-nf`; `make bench` |
+| [`pr-validation.yml`](.github/workflows/pr-validation.yml) | every PR | lint, `go mod tidy`, `make vulncheck` and `make deadcode`; `make cross`; unit tests with `-race` and coverage; the e2e and docker suites; `make lint-nf`; `make bench`; on a change to `deploy/awsbatch-cdk`, the example stack's type-check, synth and tests |
 | [`nightly.yml`](.github/workflows/nightly.yml) | daily; weekly for the heavy tier | the e2e suites on Nextflow 26.04.0 and the latest stable, a 1,000-fork scale smoke, `make test-corpus` on the AGPL pipeline repos at pinned commits, unit tests, lint, vulnerability scans of the code and the runtime image; weekly, the full scale tier and a long `make gen-diff` |
-| [`cdk-validation.yml`](.github/workflows/cdk-validation.yml) | changes to `deploy/awsbatch-cdk` | compiles and synthesizes the example stack |
 | [`release.yml`](.github/workflows/release.yml) | dispatched by hand | cuts a release |
 
-A PR that changes only Markdown, `docs/`, `.claude/` or `LICENSE` skips the
-code jobs and runs only the tests that read those files. PR Validation does not
+A PR that changes only files no code job reads, such as Markdown, `docs/`,
+`.claude/` or the example stack, skips the code jobs and runs only the tests of
+those files; the `changes` job in `pr-validation.yml` lists them. PR Validation does not
 run again on `main`: a PR merges only when up to date with it. A failed nightly
 opens or comments on a "Nightly CI is failing" issue.
 
@@ -121,20 +116,23 @@ Write the notes to `notes.md`, then dispatch:
 gh workflow run release.yml -f version=v0.7.0 -f ref=main -F notes=@notes.md
 ```
 
-The workflow requires the commit to be a merged PR with a green PR Validation.
-It builds the archives for linux/amd64 and linux/arm64 and the multi-arch
+The workflow requires the commit to be on `main`, merged by a PR with a green PR
+Validation. It builds the archives for linux/amd64 and linux/arm64 and the multi-arch
 runtime image, scans the image with Grype, and smoke-tests each on its
-platform. Only then does it tag, push `ghcr.io/eunmann/mro2nf-runtime:<version>`
-(and `latest` for a non-pre-release), and publish the GitHub release with the
-archives, `SHA256SUMS`, the notes, and GitHub's list of merged PRs. A failure
-before publishing leaves nothing behind; if publishing fails partway, delete
-what it created and dispatch again. `-f dry_run=true` builds everything and
-publishes nothing.
+platform. Only then does it tag, push `ghcr.io/eunmann/mro2nf-runtime:<version>`,
+and publish the GitHub release with the archives, `SHA256SUMS`, the notes, and
+GitHub's list of merged PRs. The highest stable version becomes `latest`, for
+the image and the GitHub release. A failure before publishing leaves nothing
+behind; if publishing fails partway, delete the tag, image and release it
+created and dispatch again. `-f dry_run=true` builds everything and publishes
+nothing.
 
 The archives are reproducible: sorted entries, root ownership, the commit's
 time, and gzip without a name or timestamp. Releases after v0.6.0 carry build
-provenance (`gh attestation verify <file> --repo eunmann/mro2nf`, or
-`oci://ghcr.io/eunmann/mro2nf-runtime:<version>` for the image). v0.6.0 and
+provenance ([how to verify it](docs/usage.md#from-a-release); the image is
+`oci://ghcr.io/eunmann/mro2nf-runtime:<version>`). It names the commit the
+workflow was dispatched from; the image's `org.opencontainers.image.revision`
+label names the released one. v0.6.0 and
 earlier have none: `SHA256SUMS` is their only check.
 
 There is no changelog file; each

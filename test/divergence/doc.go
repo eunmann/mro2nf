@@ -19,7 +19,8 @@ const (
 var ErrNoSection = errors.New("no generated divergence section")
 
 // Markdown renders the allowlist as a table with one ⚠️ row per entry,
-// grouped by kind in a fixed order and sorted by id within a kind.
+// grouped by kind in a fixed order and sorted by id within a kind, then each
+// entry's details under its id, in the same order.
 func Markdown(a Allowlist) string {
 	order := []string{KindABI, KindPublishedTree, KindOutcome, KindMechanism}
 
@@ -32,9 +33,9 @@ func Markdown(a Allowlist) string {
 		return strings.Compare(x.ID, y.ID)
 	})
 
-	var b strings.Builder
+	var rows, details strings.Builder
 
-	b.WriteString("| Feature | Status | Divergence | Test |\n|---|---|---|---|\n")
+	rows.WriteString("| Feature | Status | Divergence |\n|---|---|---|\n")
 
 	for _, e := range entries {
 		tracking := "permanent"
@@ -47,11 +48,12 @@ func Markdown(a Allowlist) string {
 			tests[i] = "`" + ev + "`"
 		}
 
-		fmt.Fprintf(&b, "| %s | ⚠️ %s, %s | **`%s`**: %s %s%s | %s |\n",
-			cell(e.Feature), e.Kind, tracking, e.ID, cell(e.Summary), cell(e.Justification), scope(e), strings.Join(tests, ", "))
+		fmt.Fprintf(&rows, "| %s | ⚠️ %s, %s | [`%s`](#%s) |\n", cell(e.Feature), e.Kind, tracking, e.ID, e.ID)
+		fmt.Fprintf(&details, "\n### `%s`\n\n%s\n\n%s%s\n\nTests: %s.\n",
+			e.ID, e.Summary, e.Justification, scope(e), strings.Join(tests, ", "))
 	}
 
-	return b.String()
+	return rows.String() + details.String()
 }
 
 // scope renders the fixtures a fixture-scoped matcher applies on, or nothing

@@ -245,11 +245,13 @@ when the plumbing task count differs between widths, a lane's stage tasks
 differ from `mrp`'s job count, the most bytes one stage task stages grows with
 the width, a file is copied or uploaded once more per fork, a plumbing task
 touches a published file's bytes, or a lane exceeds `bench/baseline.json`.
-`make test-scale` runs the same shapes at up to 10,000 forks or chunks.
+`make test-scale` runs the shapes but `chain` and `mapgather`, and a wide
+fan-in, at up to 10,000 forks or chunks.
 `make gen-diff` and `TestCorpusStubDiff` hold every run's stage tasks to the
-jobs `mrp` ran. `TestStandInStagesOnlyWhatItReads` holds every fixture and every invocation of
-the real-world `.mro` corpus (`testdata/corpus`, `make test-corpus`) to the
-staging rule.
+jobs `mrp` ran. `TestStandInStagesOnlyWhatItReads` holds to the staging rule
+every fixture and every invocation of the real-world `.mro` corpus
+(`testdata/corpus`, `make test-corpus`) its stand-in can run; `standInSkipped`
+lists the others.
 
 ## Divergences
 
