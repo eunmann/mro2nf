@@ -326,13 +326,14 @@ func (tc mrpDiffCase) source() (string, string) {
 }
 
 // label is the case's subtest name: its fixture, and the invocation of a
-// testdata/ fixture's variant.
+// testdata/ fixture's variant, not after a slash, which would nest it under
+// the fixture's own case for shardSkip.
 func (tc mrpDiffCase) label() string {
 	if tc.mro == "" || tc.benchCase() {
 		return tc.name
 	}
 
-	return tc.name + "/" + strings.TrimSuffix(tc.mro, ".mro")
+	return tc.name + ":" + strings.TrimSuffix(tc.mro, ".mro")
 }
 
 // flags are the case's launch flags of mrp and of Nextflow.

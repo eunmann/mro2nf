@@ -44,7 +44,8 @@ var root string
 // multi-second run, so the skipped work is negligible.
 //
 // A test admitted to this shard claims it for its subtests: they run here
-// without hashing their own names. A test that does expensive shared work
+// whatever shard their own names have, so a test's name may not nest under
+// that of a test it is no subtest of. A test that does expensive shared work
 // before its legs (TestMrpDiff's one mrp run per fixture) gates itself first,
 // so that work runs on one shard and every leg runs beside it.
 func shardSkip(tb testing.TB) {
