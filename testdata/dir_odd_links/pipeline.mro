@@ -1,0 +1,32 @@
+# A directory output holding links no copy of it can hold, which a
+# downstream stage lists: one to itself, one through a file and one to the
+# directory that holds it. mrp hands the reader the directory as its producer
+# wrote it. Its outs publish no file: dir_dangling_link_out shows that such a
+# link cannot be published. Exercised by TestMrpDiff.
+stage MKLINKS(
+    out path d,
+    src py   "stages/mklinks",
+)
+
+stage LIST(
+    in  path   d,
+    out string entries,
+    src py     "stages/list",
+)
+
+pipeline DOL(
+    out string entries,
+)
+{
+    call MKLINKS()
+
+    call LIST(
+        d = MKLINKS.d,
+    )
+
+    return (
+        entries = LIST.entries,
+    )
+}
+
+call DOL()

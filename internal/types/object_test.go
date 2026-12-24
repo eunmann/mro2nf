@@ -2,6 +2,7 @@ package types_test
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -30,6 +31,28 @@ func encode(t *testing.T, v any) string {
 	}
 
 	return string(raw)
+}
+
+// TestDecodeJSONRefusesWhatIsNotText: a string a Go string cannot hold, an
+// escaped surrogate with no partner or a byte that is no UTF-8, fails rather
+// than decode to U+FFFD, which another value would then read as.
+func TestDecodeJSONRefusesWhatIsNotText(t *testing.T) {
+	for _, src := range []string{
+		`"caf\udce9.txt"`, `"\ud83d"`, `"\ud83dx"`, `"\ud83d\n"`, `"\ud83d\ud83d"`, `"\ude00\ud83d"`,
+		`{"\uDCE9":1}`, `["\\\udce9"]`, "\"caf\xe9\"",
+	} {
+		if v, err := types.DecodeJSON([]byte(src)); !errors.Is(err, types.ErrNotText) {
+			t.Errorf("DecodeJSON(%s) = %v, %v; want %v", src, v, err, types.ErrNotText)
+		}
+	}
+
+	for src, want := range map[string]string{
+		`"\ud83d\ude00"`: "\U0001F600", `"\\udce9"`: `\udce9`, `"\ufffd"`: "\uFFFD", `"\u00e9\n"`: "\u00e9\n", `"x" "\udce9"`: "x",
+	} {
+		if got := decodeOrdered(t, src); got != want {
+			t.Errorf("DecodeJSON(%s) = %q, want %q", src, got, want)
+		}
+	}
 }
 
 // TestDecodeJSONKeepsOrder checks objects decode with their source key order

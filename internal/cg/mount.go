@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/eunmann/mro2nf/internal/shim"
@@ -43,7 +44,7 @@ func MountEntryValues(src Source, inv *core.InvocationData, mroPaths []string, m
 			continue
 		}
 
-		mounted, changed, err := mountValue(tbl, p, raw, mount)
+		mounted, changed, err := mountValue(tbl, p, raw, slices.Contains(inv.SplitArgs, p.Id), mount)
 		if err != nil {
 			return nil, err
 		}
@@ -58,15 +59,10 @@ func MountEntryValues(src Source, inv *core.InvocationData, mroPaths []string, m
 
 // mountValue is the entry input p's value raw with each s3:// file leaf of
 // a mounted bucket at its mount path, and whether any leaf was one.
-func mountValue(tbl *types.Table, p *syntax.StructMember, raw json.RawMessage, mount shim.Mount) (json.RawMessage, bool, error) {
-	v, err := types.DecodeJSON(raw)
-	if err != nil {
-		return nil, false, fmt.Errorf("decode entry input %s: %w", p.Id, err)
-	}
-
+func mountValue(tbl *types.Table, p *syntax.StructMember, raw json.RawMessage, split bool, mount shim.Mount) (json.RawMessage, bool, error) {
 	changed := false
 
-	nv, err := tbl.Apply([]*syntax.StructMember{p}, map[string]any{p.Id: v}, func(s string) (string, error) {
+	nv, err := mapEntryLeaves(tbl, p, raw, split, func(s string) (string, error) {
 		at, ok, err := mountPath(p.Id, s, mount)
 		if err != nil {
 			return "", err
@@ -88,7 +84,7 @@ func mountValue(tbl *types.Table, p *syntax.StructMember, raw json.RawMessage, m
 		return raw, false, nil
 	}
 
-	enc, err := json.Marshal(nv[p.Id])
+	enc, err := json.Marshal(nv)
 	if err != nil {
 		return nil, false, fmt.Errorf("encode entry input %s: %w", p.Id, err)
 	}

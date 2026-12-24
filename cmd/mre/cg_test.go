@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -270,6 +271,24 @@ func TestArgsForkRecord(t *testing.T) {
 
 		if d := cmp.Diff(`{"n":`+strconv.Itoa(i+1)+`}`, args); d != "" {
 			t.Errorf("MAKE fork %d _args (-mrp +mre):\n%s", i, d)
+		}
+	}
+}
+
+// TestTasksCheckTheBuild: a stage task and OUTS fail in a project another
+// build transpiled, as PLAN does, before they read the pipeline: -resume
+// serves the PLAN another mre ran from cache. This build's own passes the
+// check.
+func TestTasksCheckTheBuild(t *testing.T) {
+	absent := filepath.Join(t.TempDir(), "absent.mro")
+
+	for _, sub := range []string{"stage", "outs"} {
+		if err := run(t.Context(), []string{sub, "-entry", absent, "-build", "v0.6.0"}); !errors.Is(err, errBuild) {
+			t.Errorf("mre %s of a project another build transpiled: %v, want errBuild", sub, err)
+		}
+
+		if err := run(t.Context(), []string{sub, "-entry", absent, "-build", testBuild()}); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("mre %s of a project this build transpiled: %v, want the missing entry", sub, err)
 		}
 	}
 }

@@ -1,0 +1,31 @@
+# A stage output string holding an unpaired surrogate, as Python decodes a
+# file name that is not UTF-8. mrp passes the string on as the stage wrote
+# it, and the run succeeds; mro2nf fails the stage (divergences.json,
+# unpaired-surrogate). Exercised by TestMrpDiffFailureParity.
+stage MAKE(
+    out string name,
+    src py     "stages/make",
+)
+
+stage USE(
+    in  string name,
+    out string seen,
+    src py     "stages/use",
+)
+
+pipeline US(
+    out string seen,
+)
+{
+    call MAKE()
+
+    call USE(
+        name = MAKE.name,
+    )
+
+    return (
+        seen = USE.seen,
+    )
+}
+
+call US()

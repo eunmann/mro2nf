@@ -70,7 +70,7 @@ func Emit(entry string, opts Options) error {
 		return err
 	}
 
-	src, err := cg.ReadSource(entry, opts.MroPaths)
+	src, err := cg.ReadEntry(entry, opts.MroPaths)
 	if err != nil {
 		return fmt.Errorf("emit: %w", err)
 	}
@@ -100,6 +100,8 @@ func Emit(entry string, opts Options) error {
 	if err := addMroFiles(files, src.Files); err != nil {
 		return err
 	}
+
+	files[filepath.Join(mroAssets, src.Path())] = src.Text
 
 	if err := p.addTargetFiles(files); err != nil {
 		return err
@@ -190,6 +192,10 @@ func newProject(src cg.Source, opts Options) (*project, error) {
 	}
 
 	p := &project{opts: opts, src: src, g: g, topo: topo, index: map[string]int{}, roots: map[string]cg.TopoRoot{}, readers: readers}
+
+	if err := p.checkOutNames(); err != nil {
+		return nil, err
+	}
 
 	if p.inputs, err = p.entryInputs(); err != nil {
 		return nil, err

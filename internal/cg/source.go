@@ -33,31 +33,64 @@ const witnessWidth = 2
 // the entry's includes and its stages' code beside the entry before the
 // search path, and _jobinfo records the include mrp records. Files are the
 // absolute paths of every .mro file the entry compiles from, itself and its
-// includes, sorted.
+// includes, sorted. Text is the entry file as it compiles, which a project
+// keeps in place of the file (ReadEntry).
 type Source struct {
 	Name       string
 	Dir        string
+	Text       string
 	Decls      string
 	Call       string
 	Invocation *core.InvocationData
 	Files      []string
 }
 
+// expandedMark ends an entry source whose environment variables ReadEntry
+// expanded, and a run's call that holds that source's declarations (Load).
+const expandedMark = "\n# mro2nf expanded the environment variables of this file at transpile.\n"
+
+// ReadEntry is ReadSource of the entry .mro at path as mrp reads an
+// invocation: with each $VAR and ${VAR} in it expanded from the environment,
+// an undefined one to nothing, wherever it stands (core/runtime.go
+// InvokePipeline, os.ExpandEnv), and none in a file it includes. The
+// values are those of the transpile: its Text holds them, so no run and no
+// task reads its own environment for them.
+func ReadEntry(path string, mroPaths []string) (Source, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return Source{}, fmt.Errorf("read %s: %w", path, err)
+	}
+
+	text := os.ExpandEnv(string(raw))
+	if text != string(raw) {
+		text += expandedMark
+	}
+
+	return readSource(text, path, mroPaths)
+}
+
 // ReadSource reads the entry .mro at path, compiling its invocation as mrp
-// would. The declarations are the file as Martian's formatter prints it,
-// less the call.
+// would but for the environment variables in it, which it leaves as they
+// are: a project's copy of the entry holds them expanded.
 func ReadSource(path string, mroPaths []string) (Source, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return Source{}, fmt.Errorf("read %s: %w", path, err)
 	}
 
-	decls, call, err := splitEntry(raw, path, mroPaths)
+	return readSource(string(raw), path, mroPaths)
+}
+
+// readSource is the source of the entry text read from path. The
+// declarations are the text as Martian's formatter prints it, less the
+// call.
+func readSource(text, path string, mroPaths []string) (Source, error) {
+	decls, call, err := splitEntry([]byte(text), path, mroPaths)
 	if err != nil {
 		return Source{}, err
 	}
 
-	ast, err := compileEntry(path, mroPaths)
+	ast, err := compileEntry([]byte(text), path, mroPaths)
 	if err != nil {
 		return Source{}, err
 	}
@@ -81,7 +114,7 @@ func ReadSource(path string, mroPaths []string) (Source, error) {
 	}
 
 	return Source{
-		Name: filepath.Base(abs), Dir: filepath.Dir(abs), Decls: decls, Call: call, Invocation: inv,
+		Name: filepath.Base(abs), Dir: filepath.Dir(abs), Text: text, Decls: decls, Call: call, Invocation: inv,
 		Files: slices.Sorted(maps.Keys(ast.Files)),
 	}, nil
 }
@@ -104,12 +137,15 @@ func splitEntry(src []byte, path string, mroPaths []string) (string, string, err
 	return keepNegativeZero(file.Format()), call, nil
 }
 
-// compileEntry compiles the entry .mro at path with its includes.
-func compileEntry(path string, mroPaths []string) (*syntax.Ast, error) {
+// compileEntry compiles the entry .mro src, read from path, with its
+// includes.
+func compileEntry(src []byte, path string, mroPaths []string) (*syntax.Ast, error) {
 	var ast *syntax.Ast
 
 	lit, err := recoverLiteral("compile "+path, func() error {
-		_, _, a, err := syntax.Compile(path, mroPaths, false)
+		var p syntax.Parser
+
+		_, _, a, err := p.ParseSourceBytes(src, path, mroPaths, false)
 		if err != nil {
 			return fmt.Errorf("compile %s: %w", path, err)
 		}
@@ -234,6 +270,17 @@ func (s Source) CoversLiteral(t Topology, mroPaths []string) error {
 // Path is the entry file's path, which the source compiles as.
 func (s Source) Path() string {
 	return filepath.Join(s.Dir, s.Name)
+}
+
+// runCall is the run's call as every task gets it (Load): call, after the
+// source's declarations where its environment variables were expanded, as
+// the entry file a task finds holds them unexpanded.
+func (s Source) runCall(call string) string {
+	if !strings.HasSuffix(s.Text, expandedMark) {
+		return call
+	}
+
+	return s.with(call) + expandedMark
 }
 
 // with is the source with call after the declarations.

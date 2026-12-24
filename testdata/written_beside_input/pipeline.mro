@@ -1,0 +1,73 @@
+filetype bai;
+filetype txt;
+
+# A stage that writes beside or over a file it was given and returns what it
+# wrote: an index beside its input, as samtools index writes x.bam.bai beside
+# x.bam, and an input sorted in place. mrp passes each to its reader, and
+# publishes it, as the file the stage wrote. Exercised by TestMrpDiff, whose
+# cloud leg stages each input as a copy.
+stage MAKE_READS(
+    in  string body,
+    out txt    reads,
+    src py     "stages/make_reads",
+)
+
+stage INDEX_READS(
+    in  txt reads,
+    out bai index,
+    out txt reads,
+    src py  "stages/index_reads",
+)
+
+stage SORT_READS(
+    in  txt reads,
+    out txt sorted,
+    src py  "stages/sort_reads",
+)
+
+stage READ_ALL(
+    in  txt      reads,
+    in  bai      index,
+    in  txt      sorted,
+    out string[] seen,
+    src py       "stages/read_all",
+)
+
+pipeline WBI(
+    out txt      reads,
+    out bai      index,
+    out txt      sorted,
+    out string[] seen,
+)
+{
+    call MAKE_READS(
+        body = "reads",
+    )
+
+    call MAKE_READS as MAKE_UNSORTED(
+        body = "cab",
+    )
+
+    call INDEX_READS(
+        reads = MAKE_READS.reads,
+    )
+
+    call SORT_READS(
+        reads = MAKE_UNSORTED.reads,
+    )
+
+    call READ_ALL(
+        reads  = INDEX_READS.reads,
+        index  = INDEX_READS.index,
+        sorted = SORT_READS.sorted,
+    )
+
+    return (
+        reads  = INDEX_READS.reads,
+        index  = INDEX_READS.index,
+        sorted = SORT_READS.sorted,
+        seen   = READ_ALL.seen,
+    )
+}
+
+call WBI()

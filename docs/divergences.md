@@ -35,7 +35,7 @@ on every fixture.
 | metadata files at the root of the published tree | ⚠️ published-tree, permanent | [`results-metadata-files`](#results-metadata-files) |
 | a file below an array of two or more dimensions in a pipeline output | ⚠️ published-tree, permanent | [`unpublished-file-paths`](#unpublished-file-paths) |
 | pipeline outs publishing a directory and a file inside it | ⚠️ outcome, permanent | [`dir-and-inner-file`](#dir-and-inner-file) |
-| pipeline outs publishing a directory holding a link its stage wrote that reaches nothing | ⚠️ outcome, permanent | [`dir-dangling-link`](#dir-dangling-link) |
+| pipeline outs publishing a directory holding a link that reaches nothing, or a directory that holds the link | ⚠️ outcome, permanent | [`dir-dangling-link`](#dir-dangling-link) |
 | failure messages and where a failure is recorded | ⚠️ outcome, permanent | [`failure-report-details`](#failure-report-details) |
 | a stage opening files beside a file input | ⚠️ outcome, permanent | [`input-file-siblings`](#input-file-siblings) |
 | an entry input named with a Groovy or Nextflow keyword | ⚠️ outcome, permanent | [`keyword-input`](#keyword-input) |
@@ -43,6 +43,7 @@ on every fixture.
 | an int beyond int64, or `-0.0`, in a JSON `-params-file` | ⚠️ outcome, permanent | [`params-json-int-wrap`](#params-json-int-wrap) |
 | a map call whose forks vary with an outer map call its source's producer is not forked on | ⚠️ outcome, permanent | [`post-outer-fork`](#post-outer-fork) |
 | a retried stage that deleted its file input | ⚠️ outcome, permanent | [`stage-deletes-input`](#stage-deletes-input) |
+| a stage output string that is not Unicode text | ⚠️ outcome, permanent | [`unpaired-surrogate`](#unpaired-surrogate) |
 | an adaptive (negative) `mem_gb` request on the local profiles | ⚠️ mechanism, permanent | [`adaptive-memory-pool`](#adaptive-memory-pool) |
 | `(local)` | ⚠️ mechanism, permanent | [`local-modifier-ignored`](#local-modifier-ignored) |
 | `outs/` move+symlink layout | ⚠️ mechanism, permanent | [`outs-files-copied`](#outs-files-copied) |
@@ -93,11 +94,11 @@ Tests: `TestMrpDiffFailureParity/dir_and_inner_file`, `TestWriteOutsHoldsOneTree
 
 ### `dir-dangling-link`
 
-When the outs publish a directory holding a link its stage wrote that reaches nothing, mrp publishes the link as the stage wrote it, and the run succeeds; mro2nf fails the run loudly, naming the link. A stage reading the directory sees the link under both, with the target the stage gave it.
+When the outs publish a directory holding a link that reaches nothing, or that reaches a directory holding it, written by its stage or given to the run, mrp publishes the link as it is, and the run succeeds; mro2nf fails the run loudly, naming the link. A stage reading the directory sees the link under both, with the target the stage gave it.
 
-The run publishes copies (Nextflow's `mode 'copy'`), and Nextflow 26.04 fails the copy of a link that reaches nothing with `NoSuchFileException`; an object store such as S3 holds no link (`aws s3 cp` skips it, exiting 2). Recreating the link only where `results/` is a filesystem would make the outcome depend on the profile, so every profile fails alike; publishing the directory without the link would change the published tree silently.
+The run publishes copies (Nextflow's `mode 'copy'`), and Nextflow 26.04 fails the copy of a link that reaches nothing with `NoSuchFileException`; a copy through a link to a directory that holds it has no end; an object store such as S3 holds no link (`aws s3 cp` skips it, exiting 2). Recreating the link only where `results/` is a filesystem would make the outcome depend on the profile, so every profile fails alike; publishing the directory without the link would change the published tree silently.
 
-Tests: `TestMrpDiffFailureParity/dir_dangling_link_out`, `TestWriteOutsRefusesAStageDanglingLink`, `TestMrpDiff/dir_dangling_link`, `TestRemovingAnOutcomeEntryFailsItsCase`.
+Tests: `TestMrpDiffFailureParity/dir_dangling_link_out`, `TestWriteOutsRefusesAStageDanglingLink`, `TestWriteOutsRefusesAGivenDanglingLink`, `TestMrpDiff/dir_dangling_link`, `TestMrpDiff/dir_odd_links`, `TestRemovingAnOutcomeEntryFailsItsCase`.
 
 ### `failure-report-details`
 
@@ -154,6 +155,14 @@ Martian's retry tests have a stage delete its file input, then fail transiently.
 Martian's docs say stages should never alter their inputs and must behave correctly if re-run (martian-docs `content/writing-stages/index.md`), and the tests' stage code says it breaks that rule. Giving each retry fresh copies of what it stages would copy every staged input on every retry.
 
 Tests: `TestMrpDiffFailureParity/retry_test`, `TestMrpDiffFailureParity/retry_map_call_map_test`, `TestNextflowOutcomeCountsLastAttempts`, `TestRemovingAnOutcomeEntryFailsItsCase`.
+
+### `unpaired-surrogate`
+
+A stage can write a string that is not Unicode text into its outs, such as a file name that is not UTF-8, which Python writes to JSON with an unpaired surrogate (`caf\udce9.txt`). mrp passes the string on as the stage wrote it, and the run succeeds; mro2nf fails the stage, naming the surrogate.
+
+mro2nf decodes a stage's outs to find the files they name, and Go's `encoding/json` replaces what it cannot hold with U+FFFD, so the next stage would get another string, and a path that names no file. The failure is loud where the replacement was silent.
+
+Tests: `TestMrpDiffFailureParity/unpaired_surrogate`, `TestDecodeJSONRefusesWhatIsNotText`, `TestRemovingAnOutcomeEntryFailsItsCase`.
 
 ### `adaptive-memory-pool`
 

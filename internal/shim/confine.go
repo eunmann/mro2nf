@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 // errOutsideWork is returned when a strict confinement meets a stage output
@@ -146,13 +147,54 @@ func (c *Confinement) staged(p string) bool {
 	return false
 }
 
+// kernelPath is the clean absolute path of the existing file the kernel
+// opens at p. A ".." after a symlink names the parent of what the link
+// reaches, where filepath.Clean drops the link with it; any other link in p
+// stays as it is spelled.
+func kernelPath(p string) (string, error) {
+	const up = ".."
+
+	names := strings.Split(p, string(filepath.Separator))
+	if !filepath.IsAbs(p) || !slices.Contains(names, up) {
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			return "", fmt.Errorf("resolve %s: %w", p, err)
+		}
+
+		return abs, nil
+	}
+
+	at := string(filepath.Separator)
+
+	for _, name := range names {
+		if name != up {
+			at = filepath.Join(at, name)
+
+			continue
+		}
+
+		dir, err := resolveSymlink(at)
+		if err != nil {
+			return "", err
+		}
+
+		if dir == "" {
+			return "", fmt.Errorf("resolve %s: %s: %w", p, at, fs.ErrNotExist)
+		}
+
+		at = filepath.Dir(dir)
+	}
+
+	return at, nil
+}
+
 // admit classifies a leaf src, following its symlinks one hop at a time. A
 // strict confinement returns errOutsideWork, naming src and its target, where
 // it would otherwise report leafOutside.
 func (c *Confinement) admit(src string) (leafKind, error) {
-	p, err := filepath.Abs(src)
+	p, err := kernelPath(src)
 	if err != nil {
-		return leafOwn, fmt.Errorf("resolve %s: %w", src, err)
+		return leafOwn, err
 	}
 
 	for range maxLinkHops {
@@ -189,10 +231,12 @@ func (c *Confinement) admit(src string) (leafKind, error) {
 		}
 
 		if !filepath.IsAbs(target) {
-			target = filepath.Join(filepath.Dir(p), target)
+			target = filepath.Dir(p) + string(filepath.Separator) + target
 		}
 
-		p = filepath.Clean(target)
+		if p, err = kernelPath(target); err != nil {
+			return leafOwn, err
+		}
 	}
 
 	return leafOwn, fmt.Errorf("resolve %s: %w", src, errLinkHops)
@@ -250,13 +294,9 @@ func (c *Confinement) stagedInputs() ([]string, error) {
 			return nil
 		}
 
-		target, err := filepath.EvalSymlinks(p)
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-
-		if err != nil {
-			return fmt.Errorf("resolve %s: %w", p, err)
+		target, err := resolveSymlink(p)
+		if err != nil || target == "" {
+			return err
 		}
 
 		if !withinAny(target, c.work) {

@@ -263,8 +263,13 @@ func (f *runFlags) stamp(in job.Instance, sub string) error {
 
 // bundleOpts are how the bundle of what a job, whose metadata dir under the
 // work dir is sub, returns treats the files it names: confined, strictly
-// under -confine, but for those under the run's read-only roots.
+// under -confine, but for those under the run's read-only roots. The job has
+// run, so what it changed of the files its task staged is settled first.
 func (f *runFlags) bundleOpts(sub string) (shim.Opts, error) {
+	if err := f.staged.Settle(); err != nil {
+		return shim.Opts{}, fmt.Errorf("%s: %w", sub, err)
+	}
+
 	conf, err := shim.ConfineStage(f.rt.Work, sub, f.confine, f.roots)
 	if err != nil {
 		return shim.Opts{}, fmt.Errorf("confine %s outputs: %w", sub, err)
@@ -588,8 +593,8 @@ func writeOutsBundle(dir string, raw json.RawMessage, params []*syntax.StructMem
 // jobOuts is a job's _outs, raw, by output, each value in its encoded key
 // order and number lexemes, as mrp reads them (core/stage.go:1209-1214,
 // :1280-1292): a stage with no outputs has none, whatever its job wrote,
-// and one with outputs must have written an object, null, or the empty
-// string the adapter writes for none.
+// and one with outputs must have written an object, or null, which a join
+// reads as that chunk's outs.
 func jobOuts(raw json.RawMessage, hasOuts bool) (map[string]any, error) {
 	if !hasOuts {
 		return map[string]any{}, nil

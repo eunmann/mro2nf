@@ -1,0 +1,39 @@
+# A split whose chunk defs hold a value for a parameter of the stage itself,
+# a file the split wrote. mrp lays each chunk def over the stage's args
+# (core/jobdef.go MergeArguments), so a chunk's main reads the split's file
+# and the join the stage's own. Exercised by TestMrpDiff.
+filetype txt;
+
+stage MAKE(
+    out txt f,
+    src py  "stages/make",
+)
+
+stage SHARD(
+    in  txt      f,
+    out string[] mains,
+    out string   joined,
+    src py       "stages/shard",
+) split (
+    in  int      i,
+    out string   seen,
+)
+
+pipeline COI(
+    out string[] mains,
+    out string   joined,
+)
+{
+    call MAKE()
+
+    call SHARD(
+        f = MAKE.f,
+    )
+
+    return (
+        mains  = SHARD.mains,
+        joined = SHARD.joined,
+    )
+}
+
+call COI()

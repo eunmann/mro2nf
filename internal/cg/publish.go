@@ -56,8 +56,8 @@ type pipestance struct {
 	entry map[string]string
 	// sources maps each placed path, by its file's identity, which
 	// PostProcess's rename keeps, to the file the run publishes it from,
-	// and stageLinks holds, by the link's own identity, each placed link a
-	// stage wrote that reaches nothing.
+	// and stageLinks holds, by the link's own identity, each link placed as
+	// itself (shim.CopyShape).
 	sources    map[fileKey]placedSource
 	stageLinks map[fileKey]struct{}
 	n          int
@@ -300,7 +300,36 @@ func (p *pipestance) placeOwn(origin string) (string, error) {
 		p.placed[top] = at
 	}
 
-	return filepath.Join(at, strings.TrimPrefix(origin, top)), nil
+	inner := filepath.Join(at, strings.TrimPrefix(origin, top))
+	if inner == at {
+		return at, nil
+	}
+
+	return inner, p.placeInner(inner, p.origins[origin])
+}
+
+// placeInner places at inner, in a placed directory, the file leaf at leaf
+// that a stage given the directory wrote into it, which the directory as
+// its producer returned it does not hold; any other is there already.
+func (p *pipestance) placeInner(inner, leaf string) error {
+	if _, err := os.Lstat(inner); !errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+
+	o, err := p.identify(leaf)
+	if err != nil {
+		return err
+	}
+
+	if err := os.MkdirAll(filepath.Dir(inner), fileio.DirPerm); err != nil {
+		return fmt.Errorf("pipeline outs: %w", err)
+	}
+
+	if err := shim.CopyShape(leaf, inner); err != nil {
+		return fmt.Errorf("pipeline outs: place %s: %w", leaf, err)
+	}
+
+	return p.recordSources(inner, placedSource{task: o.name})
 }
 
 // linkedSource is the source of the Linked file leaf at leaf, of origin o:
@@ -333,9 +362,8 @@ func (p *pipestance) copy(leaf, root string, src placedSource) (string, error) {
 }
 
 // recordSources records the source of each path of the tree placed at at:
-// src, and below it, the same path below src. A link there is one the
-// stage wrote that reaches nothing, as CopyShape places every other link's
-// target.
+// src, and below it, the same path below src. A link there is one CopyShape
+// placed as itself, as it places every other link's target.
 func (p *pipestance) recordSources(at string, src placedSource) error {
 	err := filepath.WalkDir(at, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -397,9 +425,9 @@ type leafOrigin struct {
 }
 
 // origin identifies the file leaf at leaf, and reports false for a path
-// naming no file.
+// naming no file, one through a file included.
 func (p *pipestance) origin(leaf string) (leafOrigin, bool, error) {
-	if _, err := os.Lstat(leaf); errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Lstat(leaf); errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return leafOrigin{}, false, nil
 	} else if err != nil {
 		return leafOrigin{}, false, fmt.Errorf("pipeline outs: %w", err)
@@ -803,9 +831,10 @@ func (p *pipestance) source(at, rel string, d fs.DirEntry) (placedSource, bool, 
 }
 
 // reachesAll fails on a link below the placed dir at at, rel in outs/,
-// that reaches nothing: one its stage wrote, or the one PostProcess leaves
-// where it moved out an entry the pipeline outs publish apart from the dir.
-// The dir is PostProcess's link to it for a Linked dir.
+// that no copy can hold: one the dir came with (refuseStageLink), or the
+// one PostProcess leaves, reaching nothing, where it moved out an entry the
+// pipeline outs publish apart from the dir. The dir is PostProcess's link to
+// it for a Linked dir.
 func (p *pipestance) reachesAll(at, rel string) error {
 	root, err := filepath.EvalSymlinks(at)
 	if err != nil {
@@ -817,11 +846,13 @@ func (p *pipestance) reachesAll(at, rel string) error {
 			return err
 		}
 
+		at := rel + filepath.ToSlash(strings.TrimPrefix(path, root))
+
 		if _, err := os.Stat(path); err != nil {
-			return p.danglingLink(path, rel+filepath.ToSlash(strings.TrimPrefix(path, root)), err)
+			return p.danglingLink(path, at, err)
 		}
 
-		return nil
+		return p.refuseStageLink(path, at)
 	})
 	if err != nil {
 		return fmt.Errorf("published dir outs/%s: %w", rel, err)
@@ -831,16 +862,14 @@ func (p *pipestance) reachesAll(at, rel string) error {
 }
 
 // danglingLink is the error for the link at at, rel in outs/, that reaches
-// nothing: a stage's own (stageLink), or else, below a published directory,
-// the one PostProcess leaves where it moved out an entry that the pipeline
-// outs publish separately from the directory. The message names only the
-// link: the directory may sit inside a map, struct or array output at any
-// depth.
+// nothing: one its directory came with (refuseStageLink), or else, below a
+// published directory, the one PostProcess leaves where it moved out an entry
+// that the pipeline outs publish separately from the directory. The message
+// names only the link: the directory may sit inside a map, struct or array
+// output at any depth.
 func (p *pipestance) danglingLink(at, rel string, err error) error {
-	if k, kerr := keyOf(at, os.Lstat); kerr == nil {
-		if _, ok := p.stageLinks[k]; ok {
-			return stageLink(rel, err)
-		}
+	if err := p.refuseStageLink(at, rel); err != nil {
+		return err
 	}
 
 	if !strings.Contains(rel, "/") {
@@ -853,14 +882,25 @@ func (p *pipestance) danglingLink(at, rel string, err error) error {
 		errUnpublished, rel, err)
 }
 
-// stageLink is the error for the link at rel in outs/ that its stage wrote
-// reaching nothing. Nextflow publishes a copy of what a link reaches, which
-// this link has none of, and an object store holds no link.
-func stageLink(rel string, err error) error {
-	return fmt.Errorf("%w: outs/%s is a link its stage wrote that reaches nothing; mrp publishes it as it is and succeeds, "+
-		"but the run publishes copies into a results dir, possibly an object store, which cannot hold it "+
-		"(write no link that reaches nothing into a published output): %w",
-		errUnpublished, rel, err)
+// refuseStageLink fails on the link at at, rel in outs/, that its directory
+// came with, from its stage or from the run's inputs, and that reaches
+// nothing or a directory holding it. Nextflow publishes a copy of what a
+// link reaches, which this link has none of, and an object store holds no
+// link.
+func (p *pipestance) refuseStageLink(at, rel string) error {
+	k, err := keyOf(at, os.Lstat)
+	if err != nil {
+		return err
+	}
+
+	if _, ok := p.stageLinks[k]; !ok {
+		return nil
+	}
+
+	return fmt.Errorf("%w: outs/%s is a link that reaches nothing, or a directory that holds it, as its directory was written or given; "+
+		"mrp publishes it as it is and succeeds, but the run publishes copies into a results dir, possibly an object store, "+
+		"which cannot hold it (keep such a link out of a published directory)",
+		errUnpublished, rel)
 }
 
 // within reports whether path lies below dir.

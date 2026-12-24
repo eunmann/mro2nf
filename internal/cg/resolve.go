@@ -19,7 +19,7 @@ var (
 	errShape = errors.New("unexpected expression shape")
 
 	// errNoElement is core's elementError for an index past the end of an
-	// array or a key a map lacks (core/resolve.go:718 getArrayElement, :714
+	// array or a key a map lacks (core/resolve.go:718 getArrayElement, :765
 	// getMapElement). The element reads null, and an input that reads one
 	// still runs under mrp's default enforcement level (core/stage.go:1402
 	// getBindings), as a zipped split over a shorter source does.
@@ -56,19 +56,19 @@ type resolver struct {
 // args resolves every input binding of st at fork into the map mrp writes as
 // the fork's _args (core/resolve.go:61 resolveInputs). An input that reads a
 // missing element keeps the value resolved around it, and its error is
-// returned in unresolved, as resolveInputs keeps a binding's partial value
-// beside its error.
-func (r *resolver) args(st *syntax.CallGraphStage, fork Fork) (core.MarshalerMap, []error, error) {
+// returned first, as resolveInputs keeps a binding's partial value beside
+// its error.
+func (r *resolver) args(st *syntax.CallGraphStage, fork Fork) (core.MarshalerMap, error, error) {
 	out, missing, err := r.core().Inputs(st.Fqid, coreFork(fork))
 	if err != nil {
 		return nil, nil, fmt.Errorf("args of %s: %w", st.Fqid, err)
 	}
 
-	if missing == nil {
-		return out, nil, nil
+	if missing != nil {
+		missing = fmt.Errorf("resolve input bindings for %s at fork %s: %w", st.Fqid, fork, missing)
 	}
 
-	return out, []error{missing}, nil
+	return out, missing, nil
 }
 
 // disabled reports whether st's instance at fork, of the fork counts lens,

@@ -529,26 +529,54 @@ func newDirRun(t *testing.T, skeletons bool, write func(d string)) (*publishRun,
 // outs, naming the link, rather than publish the directory without it, as
 // the run publishes copies, which the link has none of, into a results dir
 // that may be an object store.
+//
+// So does one that reaches the directory holding it, whose copy has no end.
 func TestWriteOutsRefusesAStageDanglingLink(t *testing.T) {
 	for name, skeletons := range stagings() {
-		t.Run(name, func(t *testing.T) {
-			r, _ := newDirRun(t, skeletons, func(d string) {
-				writeFileOf(t, filepath.Join(d, "real.txt"), "real")
+		for _, target := range []string{"/nonexistent", "dangling", "."} {
+			t.Run(name+" "+target, func(t *testing.T) {
+				r, _ := newDirRun(t, skeletons, func(d string) {
+					writeFileOf(t, filepath.Join(d, "real.txt"), "real")
 
-				if err := os.Symlink("/nonexistent", filepath.Join(d, "dangling")); err != nil {
-					t.Fatal(err)
+					if err := os.Symlink(target, filepath.Join(d, "dangling")); err != nil {
+						t.Fatal(err)
+					}
+				})
+
+				err := r.writeOuts(stagedLocations(r))
+				if !errors.Is(err, errUnpublished) {
+					t.Fatalf("pipeline outs publishing a stage's dangling link: %v, want %v", err, errUnpublished)
+				}
+
+				if want := "outs/d/dangling is a link that reaches nothing, or a directory that holds it"; !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q lacks %q", err, want)
 				}
 			})
+		}
+	}
+}
 
-			err := r.writeOuts(stagedLocations(r))
-			if !errors.Is(err, errUnpublished) {
-				t.Fatalf("pipeline outs publishing a stage's dangling link: %v, want %v", err, errUnpublished)
-			}
+// TestWriteOutsRefusesAGivenDanglingLink: a directory the run was given that
+// holds such a link fails the same way, and the message lays the link to no
+// stage.
+func TestWriteOutsRefusesAGivenDanglingLink(t *testing.T) {
+	given := t.TempDir()
+	if err := os.Symlink("/nonexistent", filepath.Join(given, "gone")); err != nil {
+		t.Fatal(err)
+	}
 
-			if want := "outs/d/dangling is a link its stage wrote that reaches nothing"; !strings.Contains(err.Error(), want) {
-				t.Errorf("error %q lacks %q", err, want)
-			}
-		})
+	r := newRun(t, `pipeline P(in path d, out path d,)
+{
+    return (d = self.d,)
+}
+call P(d = "`+given+`",)
+`)
+
+	t.Chdir(t.TempDir())
+
+	err := r.g.WriteOuts(t.Context(), OutsSpec{Work: "work", Manifest: "publish.json", OutsJSON: "pipeline_outs.json"})
+	if want := "outs/d/gone is a link that reaches nothing"; !errors.Is(err, errUnpublished) || !strings.Contains(err.Error(), want) {
+		t.Errorf("pipeline outs publishing a given dangling link: %v, want %v saying %q", err, errUnpublished, want)
 	}
 }
 

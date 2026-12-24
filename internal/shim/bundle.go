@@ -355,8 +355,12 @@ func writeRaw(path string, data []byte) error {
 // replaced by the marker m gives it. Ordinal dirs are sequenced so distinct
 // files never collide, and leaves of one origin share one marker. Every
 // other string that begins with the reserved prefix is escaped, a file leaf
-// naming no file included.
+// naming no file included. A nil payload, a chunk's null _outs, stays nil.
 func markFiles(m leafMarker, payload map[string]any, params []*syntax.StructMember, tbl *types.Table) (map[string]any, error) {
+	if payload == nil {
+		return payload, nil
+	}
+
 	escaped := make(map[string]any, len(payload))
 	for k, v := range payload {
 		ev, err := escapeValue(v)
@@ -404,46 +408,33 @@ func (m leafMarker) mark(leaf string) (string, error) {
 		return leaf, nil
 	}
 
-	if held, err := m.roots.Holds(src); err != nil || held {
+	// A path that names no file, or a link that reaches none, stays the path
+	// it is: mrp nulls it only when it publishes, and a join may read the
+	// string before.
+	abs, err := kernelPath(src)
+	if namesNothing(err) {
+		return leaf, nil
+	}
+
+	if err != nil {
+		return "", err
+	}
+
+	if held, err := m.roots.Holds(abs); err != nil || held {
 		return leaf, err
 	}
 
-	// A declared output file the stage legitimately never wrote: keep the path
-	// string unchanged rather than erroring on stat. Martian keeps it as-is at
-	// stage finalize and only nulls it at publish; a downstream join may still
-	// need the path string. See bug 4. os.Stat (not Lstat) follows symlinks so
-	// a dangling symlink is treated as absent too, rather than aborting the
-	// bundle in CopyTree's symlink resolution (matching publish's emitFile).
-	// The same stat records the leaf's ground-truth dir-ness for the marker;
-	// a non-IsNotExist error falls through to CopyTree, which reports it
-	// precisely.
+	// Any other error is left to the copy, which reports it.
 	info, err := os.Stat(src)
-	if os.IsNotExist(err) {
+	if namesNothing(err) {
 		return leaf, nil
 	}
 
 	isDir := err == nil && info.IsDir()
 
-	abs, err := filepath.Abs(src)
-	if err != nil {
-		return "", fmt.Errorf("resolve file leaf %s: %w", src, err)
-	}
-
-	if marker, ok, err := m.reference(abs); err != nil || ok {
+	marker, origin, err := m.identify(src, abs)
+	if err != nil || marker != "" {
 		return marker, err
-	}
-
-	origin, err := m.origin(src, abs)
-	if err != nil {
-		return "", err
-	}
-
-	if marker, ok := m.marks[origin.Path]; ok {
-		return marker, nil
-	}
-
-	if marker, ok := m.ownReference(origin); ok {
-		return marker, nil
 	}
 
 	name, err := leafName(src, abs)
@@ -465,16 +456,48 @@ func (m leafMarker) mark(leaf string) (string, error) {
 	return m.marks[origin.Path], nil
 }
 
-// origin is the origin of the leaf at src, whose absolute path is abs, that
-// the bundle leaf holding it recorded, or the one this write establishes for
-// a leaf no bundle recorded.
-func (m leafMarker) origin(src, abs string) (Origin, error) {
-	o, ok, err := enclosingOrigin(abs)
-	if err != nil || ok {
-		return o, err
+// identify is the marker of the leaf at src, whose absolute path is abs,
+// where the bundle needs no copy of it: a reference, or a file the bundle
+// holds already. It is "" for any other, whose origin it returns.
+func (m leafMarker) identify(src, abs string) (string, Origin, error) {
+	changed, err := m.staged.changedByJob(abs)
+	if err != nil {
+		return "", Origin{}, err
 	}
 
-	linked, err := m.linked(src)
+	if !changed {
+		if marker, ok, err := m.reference(abs); err != nil || ok {
+			return marker, Origin{}, err
+		}
+	}
+
+	origin, err := m.origin(src, abs, changed)
+	if err != nil {
+		return "", Origin{}, err
+	}
+
+	if marker, ok := m.marks[origin.Path]; ok {
+		return marker, origin, nil
+	}
+
+	marker, _ := m.ownReference(origin)
+
+	return marker, origin, nil
+}
+
+// origin is the origin of the leaf at src, whose absolute path is abs, that
+// the bundle leaf holding it recorded, or the one this write establishes for
+// a leaf no bundle recorded, or one the task's job changed since, which is
+// another file than its producer's.
+func (m leafMarker) origin(src, abs string, changed bool) (Origin, error) {
+	if !changed {
+		o, ok, err := enclosingOrigin(abs)
+		if err != nil || ok {
+			return o, err
+		}
+	}
+
+	linked, err := m.linked(src, abs)
 
 	return Origin{Path: abs, Linked: linked}, err
 }
@@ -505,11 +528,27 @@ func enclosingOrigin(abs string) (Origin, bool, error) {
 	return Origin{}, false, nil
 }
 
-// linked reports whether mrp links the leaf src, which no bundle recorded:
-// a file the run was given, written without a confinement, or a stage output
-// that is a symlink or lies outside its task, such as the real path of an
-// entry file its args name.
-func (m leafMarker) linked(src string) (bool, error) {
+// besideLeaf reports whether the path abs, which is no bundle leaf, is or
+// lies in what a stage wrote into a leaf's ordinal dir, beside the leaf.
+func besideLeaf(abs string) (bool, error) {
+	for p := abs; p != filepath.Dir(p); p = filepath.Dir(p) {
+		if _, _, ok := LeafBundle(p); ok {
+			_, recorded, err := readOrdinalOrigin(filepath.Dir(p))
+
+			return recorded, err
+		}
+	}
+
+	return false, nil
+}
+
+// linked reports whether mrp links the leaf src, whose absolute path is
+// abs, which no bundle recorded: a file the run was given, written without a
+// confinement, or a stage output that is a symlink or lies outside its task,
+// such as the real path of an entry file its args name. One written beside
+// a staged input is the stage's own file in mrp's pipestance, though the
+// input's real path lies in its producer's task.
+func (m leafMarker) linked(src, abs string) (bool, error) {
 	if m.conf == nil {
 		return true, nil
 	}
@@ -521,6 +560,10 @@ func (m leafMarker) linked(src string) (bool, error) {
 
 	if info.Mode()&os.ModeSymlink != 0 {
 		return true, nil
+	}
+
+	if beside, err := besideLeaf(abs); err != nil || beside {
+		return false, err
 	}
 
 	kind, err := m.conf.admit(src)
@@ -621,6 +664,13 @@ func (o Origin) record() string {
 	return o.Path
 }
 
+// names reports whether o is the origin of the leaf at path, and not of
+// another file in its ordinal dir: every writer names a leaf by its
+// origin's basename (leafName).
+func (o Origin) names(path string) bool {
+	return filepath.Base(o.Path) == filepath.Base(path)
+}
+
 // parseOrigin is the origin record records, and false for one no writer
 // records.
 func parseOrigin(record string) (Origin, bool) {
@@ -630,7 +680,8 @@ func parseOrigin(record string) (Origin, bool) {
 }
 
 // ReadOrigin returns the origin recorded beside the file leaf at the absolute
-// path abs, and false when abs is no leaf of a bundle or none is recorded.
+// path abs, and false when abs is no leaf of a bundle or none is recorded,
+// or it is another file a stage wrote beside the leaf.
 func ReadOrigin(abs string) (Origin, bool, error) {
 	if _, _, ok := LeafBundle(abs); !ok {
 		return Origin{}, false, nil
@@ -641,7 +692,11 @@ func ReadOrigin(abs string) (Origin, bool, error) {
 		return Origin{}, false, fmt.Errorf("origin of %s: %w", abs, err)
 	}
 
-	return o, recorded, nil
+	if !recorded || !o.names(abs) {
+		return Origin{}, false, nil
+	}
+
+	return o, true, nil
 }
 
 // readOrdinalOrigin returns the origin recorded in a leaf's ordinal dir,
@@ -727,6 +782,18 @@ func (c copyNode) dangling(src string) error {
 	return c.shape.link(src, c.dst)
 }
 
+func (c copyNode) cycle(src string, above treeNode) error {
+	if top, ok := above.(copyNode); ok && c.shape != nil {
+		if back, err := leadsBack(src, c.dst, top.dst); err != nil {
+			return err
+		} else if back {
+			return c.shape.link(src, c.dst)
+		}
+	}
+
+	return cycleError(src)
+}
+
 func (c copyNode) file(src string, info fs.FileInfo) error {
 	if !c.pol.copyOnly {
 		if err := os.Link(src, c.dst); err == nil {
@@ -763,9 +830,17 @@ func (c copyNode) child(name string) (treeNode, bool) {
 }
 
 func (c copyNode) leave(info fs.FileInfo, empty bool) error {
-	if empty && c.shape != nil {
-		if err := c.shape.emptyDir(c.dst); err != nil {
+	mode := info.Mode().Perm()
+
+	if c.shape != nil {
+		linked, err := c.shape.leaveDir(c.dst, empty)
+		if err != nil {
 			return err
+		}
+
+		// A reader restores the links in place.
+		if linked {
+			mode |= ownerWrite
 		}
 	}
 
@@ -773,7 +848,7 @@ func (c copyNode) leave(info fs.FileInfo, empty bool) error {
 	// a nicety, not a contract (publish names every leaf and reads by path), and a
 	// filesystem that rejects the chmod would otherwise fail a copy that the prior
 	// MkdirAll-with-source-mode tolerated. A more-permissive fileio.DirPerm is safe.
-	_ = os.Chmod(c.dst, info.Mode().Perm())
+	_ = os.Chmod(c.dst, mode)
 
 	return nil
 }
@@ -836,7 +911,7 @@ func copyFileContents(src, dst string, info os.FileInfo) error {
 	}
 
 	// The deferred close is the error-path safety net; the happy path closes via
-	// CloseChecked so a close(2) failure propagates (closed guards a double close).
+	// closeChecked so a close(2) failure propagates (closed guards a double close).
 	closed := false
 	defer func() {
 		if !closed {

@@ -446,6 +446,10 @@ func TestPlanRefusesAsMrp(t *testing.T) {
 		t.Errorf("plan with a non-int x: %v, want errOverrideParse", err)
 	}
 
+	if _, err := plan(t, "chain_gate", `{"ghost":4}`); !errors.Is(err, errNoInput) || !strings.Contains(err.Error(), `"ghost"`) {
+		t.Errorf("plan with a value of no input: %v, want errNoInput naming it", err)
+	}
+
 	if _, err := plan(t, "empty_fork_gated", `{"none":[1]}`); err != nil {
 		t.Errorf("plan of a runtime-gated split of a non-empty literal: %v", err)
 	}

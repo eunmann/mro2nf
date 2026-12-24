@@ -303,12 +303,14 @@ func walkPublishedRel(path, rel string, linked bool, rootMeta []string, visit fu
 // cloud adds a leg run under cloudConfig, each task in its own scratch dir
 // with its inputs copied in, as on an object-store work dir. overrides names
 // an mrp --overrides file in the fixture's dir, which both runs are launched
-// with.
+// with. overwrites marks a stage that writes over its input, so mrp's
+// finished pipestance holds that file as no producer wrote it.
 type mrpDiffCase struct {
-	name      string
-	mro       string
-	cloud     bool
-	overrides string
+	name       string
+	mro        string
+	cloud      bool
+	overrides  string
+	overwrites bool
 }
 
 // benchCase reports whether the case is a bench/ fixture's.
@@ -375,6 +377,9 @@ var mrpDiffCases = []mrpDiffCase{
 	// #624: a link that reaches nothing inside a directory output reaches its
 	// reader, from the producer's bundle and from a copy of it.
 	{name: "dir_dangling_link", cloud: true},
+	// So do links to themselves, through a file and to a directory that
+	// holds them.
+	{name: "dir_odd_links", cloud: true},
 	// #665: a link to a subdirectory inside a directory output reaches its
 	// reader, from the producer's bundle and from a copy of it.
 	{name: "dir_link_dir", cloud: true},
@@ -388,6 +393,12 @@ var mrpDiffCases = []mrpDiffCase{
 	// #543: a stage opening a companion file beside its entry file input
 	// finds it, as under mrp: every task reads a head-node path in place.
 	{name: "entry_file_sibling"},
+	// An index a stage writes beside its input, and an input it sorts in
+	// place, are the files the stage wrote, from the producer's bundle and
+	// from a copy of it.
+	{name: "written_beside_input", cloud: true, overwrites: true},
+	// mrp expands the environment variables of the file it is invoked with.
+	{name: "entry_env_vars"},
 	{name: "map_file"},
 	{name: "map_file_keyed"},
 	{name: "map_split_file"},
@@ -397,6 +408,9 @@ var mrpDiffCases = []mrpDiffCase{
 	// #217: a split phase creates a custom-filetype file and returns it as a
 	// per-chunk arg the JOIN reads.
 	{name: "split_chunk_file"},
+	// A chunk def over a file input of the stage itself: its main reads the
+	// split's file, from the split's bundle and from a copy of it.
+	{name: "chunk_overrides_input", cloud: true},
 	// Coverage matrix: file leaves at the split/join chunk boundary — the
 	// region #217 lived in. Nested struct chunk-def, array-of-files chunk-out,
 	// and a directory chunk-out.
@@ -810,6 +824,9 @@ var mrpOutcomeCases = []mrpOutcomeCase{
 	// it; mro2nf stages only the files the producer's outs name, so the
 	// stage fails.
 	{name: "output_file_sibling", mrp: runOutcome{}, divergence: "input-file-siblings"},
+	// A stage output string that is not Unicode text. mrp hands it on as
+	// written; mro2nf fails the stage.
+	{name: "unpaired_surrogate", mrp: runOutcome{}, divergence: "unpaired-surrogate"},
 	// An int beyond int64 in a JSON params file. mrp refuses the literal
 	// before it makes a pipestance; Nextflow wraps the JSON int into int64,
 	// and the run succeeds.

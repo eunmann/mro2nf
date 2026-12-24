@@ -10,8 +10,13 @@ import (
 )
 
 // errSymlinkCycle is returned by walkTree when a directory reaches one of its
-// own ancestors through a symlink, which would otherwise recurse unbounded.
+// own ancestors through a symlink, which would otherwise recurse unbounded,
+// and the visitor has no copy of the link to make (cycle).
 var errSymlinkCycle = errors.New("directory symlink cycle")
+
+func cycleError(src string) error {
+	return fmt.Errorf("walk %s: %w", src, errSymlinkCycle)
+}
 
 // treeNode is a visitor at one path of the tree walkTree walks: a copy of
 // the tree, its shape, or its bundle skeleton.
@@ -20,6 +25,9 @@ type treeNode interface {
 	admit(src string) (treeNode, error)
 	// dangling visits src, a link that reaches nothing.
 	dangling(src string) error
+	// cycle visits src, which reaches the dir that above, one of the node's
+	// ancestors, visits.
+	cycle(src string, above treeNode) error
 	// file visits the file at path, which src resolves to.
 	file(path string, info fs.FileInfo) error
 	// dir visits a dir before its entries are read.
@@ -35,10 +43,10 @@ type treeNode interface {
 // the recursion stack bound it: a dir that (via a symlink) reaches one of
 // its own ancestors would otherwise recurse until ENAMETOOLONG.
 func walkTree(src string, n treeNode) error {
-	return walkNode(src, n, map[dirID]struct{}{})
+	return walkNode(src, n, map[dirID]treeNode{})
 }
 
-func walkNode(src string, n treeNode, ancestors map[dirID]struct{}) error {
+func walkNode(src string, n treeNode, ancestors map[dirID]treeNode) error {
 	resolved, err := resolveSymlink(src)
 	if err != nil {
 		return err
@@ -61,9 +69,9 @@ func walkNode(src string, n treeNode, ancestors map[dirID]struct{}) error {
 		return n.file(resolved, info)
 	}
 
-	release, cycle := enterDir(info, ancestors)
-	if cycle {
-		return fmt.Errorf("walk %s: %w", resolved, errSymlinkCycle)
+	release, above := enterDir(info, n, ancestors)
+	if above != nil {
+		return n.cycle(src, above)
 	}
 
 	defer release()
@@ -108,16 +116,23 @@ func resolveSymlink(src string) (string, error) {
 		return src, nil
 	}
 
-	resolved, err := filepath.EvalSymlinks(src)
-	if os.IsNotExist(err) {
+	if _, err := os.Stat(src); namesNothing(err) {
 		return "", nil
 	}
 
+	resolved, err := filepath.EvalSymlinks(src)
 	if err != nil {
 		return "", fmt.Errorf("resolve symlink %s: %w", src, err)
 	}
 
 	return resolved, nil
+}
+
+// namesNothing reports whether err, a stat's, says its path names nothing:
+// it is missing, runs through a file, or is a link that leads back to
+// itself.
+func namesNothing(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP)
 }
 
 // dirID identifies a directory by (device, inode) — the same identity os.SameFile
@@ -127,21 +142,33 @@ type dirID struct {
 	dev, ino uint64
 }
 
-// enterDir records dir's (device, inode) in ancestors for cycle detection. The
-// bool is true when it was already on the recursion stack (a cycle); the returned
-// func pops it on unwind.
-func enterDir(dir os.FileInfo, ancestors map[dirID]struct{}) (func(), bool) {
+// enterDir records dir, which n visits, in ancestors for cycle detection. When
+// dir was already on the recursion stack (a cycle), it returns the node that
+// visits it there; the returned func pops dir on unwind.
+func enterDir(dir os.FileInfo, n treeNode, ancestors map[dirID]treeNode) (func(), treeNode) {
 	st, ok := dir.Sys().(*syscall.Stat_t)
 	if !ok {
-		return func() {}, false
+		return func() {}, nil
 	}
 
 	id := dirID{dev: st.Dev, ino: st.Ino}
-	if _, seen := ancestors[id]; seen {
-		return func() {}, true
+	if seen, ok := ancestors[id]; ok {
+		return func() {}, seen
 	}
 
-	ancestors[id] = struct{}{}
+	ancestors[id] = n
 
-	return func() { delete(ancestors, id) }, false
+	return func() { delete(ancestors, id) }, nil
+}
+
+// leadsBack reports whether src is a link whose copy at the path at, with
+// the same target text, names the path top, as src leads to the dir top is
+// the copy of.
+func leadsBack(src, at, top string) (bool, error) {
+	target, linked, err := readLink(src)
+	if err != nil || !linked || filepath.IsAbs(target) {
+		return false, err
+	}
+
+	return filepath.Join(filepath.Dir(at), target) == top, nil
 }

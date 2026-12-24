@@ -90,12 +90,12 @@ func (g *Graph) WriteArgs(spec ArgsSpec) (Instance, core.LazyArgumentMap, error)
 		return in, nil, err
 	}
 
-	args, unresolved, err := r.args(st, fork)
+	args, missing, err := r.args(st, fork)
 	if err != nil {
 		return Instance{}, nil, err
 	}
 
-	if err := reportUnresolved(spec.Log, in, unresolved); err != nil {
+	if err := reportMissing(spec.Log, missing); err != nil {
 		return Instance{}, nil, err
 	}
 
@@ -125,20 +125,17 @@ func (g *Graph) checkDigest(st *syntax.CallGraphStage, want string) error {
 	return nil
 }
 
-// reportUnresolved logs the inputs of in that read a missing element, as
-// mrp's getBindings does at its default enforcement level
-// (core/stage.go:1402-1440). mrp's --strict mode is not supported.
-func reportUnresolved(log io.Writer, in Instance, unresolved []error) error {
-	if len(unresolved) == 0 {
+// reportMissing logs missing, the error of the inputs that read a missing
+// element, nil for none, as mrp's getBindings does at its default
+// enforcement level (core/stage.go:1402-1440). mrp's --strict mode is not
+// supported.
+func reportMissing(log io.Writer, missing error) error {
+	if missing == nil || log == nil {
 		return nil
 	}
 
-	err := fmt.Errorf("resolve input bindings for %s at fork %s: %w", in.Node, in.Fork, errors.Join(unresolved...))
-
-	if log != nil {
-		if _, werr := fmt.Fprintln(log, err); werr != nil {
-			return fmt.Errorf("log unresolved inputs: %w", werr)
-		}
+	if _, err := fmt.Fprintln(log, missing); err != nil {
+		return fmt.Errorf("log missing elements: %w", err)
 	}
 
 	return nil

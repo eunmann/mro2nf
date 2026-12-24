@@ -32,7 +32,8 @@ const (
 	// for its stdout and stderr to close: mre tees them through pipes, which
 	// a background child the stage left running can hold open.
 	orphanStdioGrace = 2 * time.Second
-	maxAlarmLine     = 1 << 20
+	maxForwardLine   = 1 << 20
+	maxLogLines      = 100
 )
 
 // job is one phase job: mrp's shell name for it, its node's name and its
@@ -192,9 +193,15 @@ func (r Runtime) run(ctx context.Context, code Code, j *job) error {
 		return err
 	}
 
-	j.forwardAlarms()
+	j.forward(core.AlarmFile, "ALARM", math.MaxInt)
 
-	return j.outcome(runErr)
+	err = j.outcome(runErr)
+	if err != nil {
+		j.forward(core.LogFile, "LOG", maxLogLines)
+		j.forward(core.ProgressFile, "PROGRESS", maxLogLines)
+	}
+
+	return err
 }
 
 // stdio gives the job mrp's _stdout and _stderr, with their headers
@@ -287,21 +294,33 @@ func (j *job) outcome(runErr error) error {
 	return nil
 }
 
-// forwardAlarms writes each line of the job's _alarm to mre's stderr, so
-// the task log carries the alarms mrp prints when the run ends.
-func (j *job) forwardAlarms() {
-	f, err := os.Open(j.meta.MetadataFilePath(core.AlarmFile))
+// forward writes the last limit lines of the job's metadata file name to
+// mre's stderr, each as label: the alarms mrp prints when the run ends, and of a
+// failed job, whose metadata an executor with no shared work dir drops, the
+// log and the last progress message its stage code wrote.
+func (j *job) forward(name core.MetadataFileName, label string, limit int) {
+	f, err := os.Open(j.meta.MetadataFilePath(name))
 	if err != nil {
 		return
 	}
 	defer func() { _ = f.Close() }()
 
 	sc := bufio.NewScanner(f)
-	sc.Buffer(nil, maxAlarmLine)
+	sc.Buffer(nil, maxForwardLine)
+
+	var lines []string
 
 	for sc.Scan() {
 		if line := strings.TrimSpace(sc.Text()); line != "" {
-			fmt.Fprintf(os.Stderr, "mre: ALARM: %s: %s\n", j.name, line)
+			lines = append(lines, line)
 		}
+
+		if len(lines) > limit {
+			lines = lines[1:]
+		}
+	}
+
+	for _, line := range lines {
+		fmt.Fprintf(os.Stderr, "mre: %s: %s: %s\n", label, j.name, line)
 	}
 }

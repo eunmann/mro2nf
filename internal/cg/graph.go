@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/eunmann/mro2nf/internal/types"
 	"github.com/martian-lang/martian/martian/core"
@@ -57,10 +58,16 @@ type Graph struct {
 // ParseSourceBytes, then MakePipelineCallGraph), with call, when set, in
 // place of the entry's own call: the run's call PLAN rebuilt
 // (Source.RebuildCall) over the entry's declarations is the invocation
-// PLAN compiled.
+// PLAN compiled. A call that holds the declarations itself, those of an
+// entry whose environment variables the transpile expanded, is that
+// invocation whole.
 func Load(entry, call string, mroPaths []string) (*Graph, error) {
 	if len(mroPaths) == 0 {
 		mroPaths = []string{filepath.Dir(entry)}
+	}
+
+	if strings.HasSuffix(call, expandedMark) {
+		return Compile([]byte(call), entry, mroPaths)
 	}
 
 	raw, err := os.ReadFile(entry)

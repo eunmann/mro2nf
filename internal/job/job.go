@@ -34,10 +34,11 @@ var (
 	// retries (core/node.go:858 isErrorTransient).
 	ErrAssert = errors.New("stage assertion failed")
 
-	errFailed     = errors.New("stage failed")
-	errIncomplete = errors.New("job exited without completing")
-	errNotStage   = errors.New("not a stage")
-	errChunks     = errors.New("chunk outs do not match the chunks")
+	errFailed      = errors.New("stage failed")
+	errIncomplete  = errors.New("job exited without completing")
+	errNoStageDefs = errors.New("the split completed without writing _stage_defs")
+	errNotStage    = errors.New("not a stage")
+	errChunks      = errors.New("chunk outs do not match the chunks")
 )
 
 // journalSafe encodes a fork id for a job name, as core's encodeJournalName

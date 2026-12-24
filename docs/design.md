@@ -212,8 +212,9 @@ files and records with `mrp`'s modes.
   from the producer's work directory, so a file is uploaded once.
 - **Linked args.** A task links its args' leaves below its args directory
   rather than copying them.
-- **Shapes.** An object store keeps no empty directory or dangling link, so a
-  bundle records them beside the leaf and each reader restores them.
+- **Shapes.** An object store keeps no empty directory or dangling link, and a
+  link to a directory that holds it has no finite copy, so a bundle records
+  them beside the leaf and each reader restores them.
 - **Confinement.** A stage output that resolves outside the task is copied in,
   or, under `--mro2nf_confine` and on the container profiles, fails the task.
   Paths into the pipeline's code and read-only input roots stay paths.

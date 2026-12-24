@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // Object is a decoded JSON object with its members in source order. mrp passes
@@ -25,8 +28,13 @@ type Member struct {
 	Value any
 }
 
-// errJSONToken reports a JSON token the ordered decoder cannot place.
-var errJSONToken = errors.New("unexpected JSON token")
+var (
+	// errJSONToken reports a JSON token the ordered decoder cannot place.
+	errJSONToken = errors.New("unexpected JSON token")
+	// ErrNotText reports a JSON string that is not Unicode text, which
+	// encoding/json decodes with U+FFFD in place of what it cannot hold.
+	ErrNotText = errors.New("a string is not Unicode text, such as a file name that is not UTF-8")
+)
 
 // Get returns the value of key k and whether o has it.
 func (o Object) Get(k string) (any, bool) {
@@ -161,7 +169,8 @@ func objectMap(o Object) map[string]any {
 // and Object values, so numbers keep their source token (42.0 stays 42.0) and
 // objects their source key order. A repeated key keeps its first position and
 // takes its last value, as encoding/json and Python's json do. Data after the
-// value is not read, as with json.Decoder.Decode.
+// value is not read, as with json.Decoder.Decode. A string that is not Unicode
+// text is an error, since a Go string cannot carry it unchanged.
 func DecodeJSON(raw []byte) (any, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -171,7 +180,62 @@ func DecodeJSON(raw []byte) (any, error) {
 		return nil, fmt.Errorf("decode json: %w", err)
 	}
 
+	if err := checkText(raw[:dec.InputOffset()]); err != nil {
+		return nil, fmt.Errorf("decode json: %w", err)
+	}
+
 	return v, nil
+}
+
+// escapeLen is the length of a \uXXXX escape.
+const escapeLen = 6
+
+// checkText returns ErrNotText where raw, valid JSON, holds a byte that is no
+// UTF-8 or an escaped surrogate with no partner.
+func checkText(raw []byte) error {
+	if !utf8.Valid(raw) {
+		return ErrNotText
+	}
+
+	for {
+		i := bytes.IndexByte(raw, '\\')
+		if i < 0 {
+			return nil
+		}
+
+		raw = raw[i:]
+
+		r, ok := escapedRune(raw)
+		if !ok {
+			raw = raw[len(`\n`):]
+
+			continue
+		}
+
+		raw = raw[escapeLen:]
+
+		if !utf16.IsSurrogate(r) {
+			continue
+		}
+
+		if low, _ := escapedRune(raw); utf16.DecodeRune(r, low) == utf8.RuneError {
+			return fmt.Errorf(`%w: \u%x has no partner`, ErrNotText, r)
+		}
+
+		raw = raw[escapeLen:]
+	}
+}
+
+// escapedRune is the code unit of the \uXXXX escape raw starts with, and
+// false where it starts with none.
+func escapedRune(raw []byte) (rune, bool) {
+	if len(raw) < escapeLen || !bytes.HasPrefix(raw, []byte(`\u`)) {
+		return 0, false
+	}
+
+	n, err := strconv.ParseUint(string(raw[2:escapeLen]), 16, 16)
+
+	return rune(n), err == nil
 }
 
 func decodeValue(dec *json.Decoder) (any, error) {

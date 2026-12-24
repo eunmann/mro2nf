@@ -24,7 +24,8 @@ func members(ps []*syntax.StructMember) []member {
 }
 
 // TestParams pins the role -> parameter-set selection every bundle producer
-// relies on: a split stage's chunk inputs, and its outputs with its chunk
+// relies on: a split stage's inputs with its chunk inputs, as a chunk def may
+// set either (core/jobdef.go MergeArguments), and its outputs with its chunk
 // outputs for a chunk's main; a pipeline has no chunk parameters.
 func TestParams(t *testing.T) {
 	ast := compile(t, typesSrc)
@@ -38,7 +39,7 @@ func TestParams(t *testing.T) {
 	}{
 		{"stage in", stage, types.RoleIn, []member{{"scale", "float"}}},
 		{"stage out", stage, types.RoleOut, []member{{"data", "file"}, {"count", "int"}}},
-		{"stage chunk in", stage, types.RoleChunkIn, []member{{"part", "int"}}},
+		{"stage chunk in", stage, types.RoleChunkIn, []member{{"scale", "float"}, {"part", "int"}}},
 		{"stage main out", stage, types.RoleMainOut, []member{{"data", "file"}, {"count", "int"}, {"piece", "txt"}}},
 		{"pipeline in", top, types.RoleIn, []member{{"k", "float"}}},
 		{"pipeline out", top, types.RoleOut, []member{{"made", "MAKE"}}},

@@ -13,7 +13,7 @@ const (
 	RoleIn      = "in"      // a callable's input params (mre stage's args, plan)
 	RoleOut     = "out"     // a callable's output params (mre stage's job and post, outs)
 	RoleMainOut = "mainout" // a split stage's per-chunk main outputs, out + chunkOut (mre stage's job)
-	RoleChunkIn = "chunkin" // a split stage's per-chunk input params (mre stage's job)
+	RoleChunkIn = "chunkin" // the params a split stage's chunk def may set, in + chunkIn (mre stage's job)
 )
 
 // ErrUnknownRole reports a role outside the Role* constants.
@@ -36,7 +36,7 @@ func Params(c syntax.Callable, role string) ([]*syntax.StructMember, error) {
 			return nil, nil
 		}
 
-		return inMembers(stage.ChunkIns), nil
+		return append(inMembers(c.GetInParams()), inMembers(stage.ChunkIns)...), nil
 	case RoleMainOut:
 		out := outMembers(c.GetOutParams())
 		if stage != nil {

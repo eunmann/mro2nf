@@ -25,15 +25,18 @@ import (
 	"github.com/martian-lang/martian/martian/util"
 )
 
-// errBuild reports a project transpiled by another mro2nf build than this
-// mre's, whose flags and records the project's tasks may not match.
-var errBuild = errors.New("the project and mre are different mro2nf builds")
+var (
+	// errBuild reports a project transpiled by another mro2nf build than this
+	// mre's, whose flags and records the project's tasks may not match.
+	errBuild   = errors.New("the project and mre are different mro2nf builds")
+	errNoInput = errors.New("entry value for no input of")
+)
 
 // planFlags are `mre plan`'s inputs and outputs.
 type planFlags struct {
 	entry, values, mropath, call, nodes, roots, leaves, files, work string
 	overrides, psid, s3Mount, runWork, codeMropath, pipelines       string
-	build, profile                                                  string
+	build, profile, launch                                          string
 	hostInputs, hostInPlace, remoteInputs                           bool
 	local                                                           job.Pool
 }
@@ -56,6 +59,7 @@ func (f *planFlags) define(fs *flag.FlagSet) {
 	fs.BoolVar(&f.hostInputs, "host-inputs", true, "an entry file value may name a head-node path")
 	fs.BoolVar(&f.hostInPlace, "host-in-place", false, "every task reads a head-node path in place, as the tasks run on the host's filesystem; otherwise it is staged")
 	fs.StringVar(&f.runWork, "run-workdir", "", "the run's work dir, which no head-node path read in place may be or hold")
+	fs.StringVar(&f.launch, "launch-dir", "", "the dir the run was launched in, where this task can read it: a relative input that is a pipeline output is refused only when it names a file there")
 	fs.BoolVar(&f.remoteInputs, "remote-inputs", false, "an entry file value may name a URI of any scheme, not only s3")
 	fs.StringVar(&f.s3Mount, "s3-mount", "", "the root every task may mount input buckets under, read-only: an s3://<bucket>/<key> entry file value whose bucket is a directory there is <root>/<bucket>/<key>, which no task stages; any other is staged")
 	fs.StringVar(&f.work, "work", ".", "scratch dir")
@@ -114,7 +118,7 @@ func runPlan(_ context.Context, argv []string) error {
 		return fmt.Errorf("plan: %w", err)
 	}
 
-	p, err := cg.MakePlan(src, inv, paths, f.work, cg.ReadInPlace{Mount: mount, Host: f.hostInPlace})
+	p, err := cg.MakePlan(src, inv, paths, f.work, cg.ReadInPlace{Mount: mount, Host: f.hostInPlace, Launch: f.launch})
 	if err != nil {
 		return fmt.Errorf("plan: %w", err)
 	}
@@ -130,6 +134,16 @@ func runPlan(_ context.Context, argv []string) error {
 	return f.write(p, job.Runtime{PSID: f.psid, Overrides: over, Local: f.local})
 }
 
+// checkBuild refuses a project that build transpiled when it is not this
+// mre's.
+func checkBuild(build string) error {
+	if mine := buildinfo.Version(version); build != mine {
+		return fmt.Errorf("%w: project transpiled by %s, mre is %s; run the project with the mre of the build that transpiled it, or transpile it again with this build's mro2nf", errBuild, build, mine)
+	}
+
+	return nil
+}
+
 // checkRun refuses a project another build transpiled, and a run mrp
 // would not start: one with no entry, or a psid, pool or profile mode mrp
 // refuses.
@@ -138,8 +152,8 @@ func (f *planFlags) checkRun() error {
 		return errNoEntry
 	}
 
-	if mine := buildinfo.Version(version); f.build != mine {
-		return fmt.Errorf("plan: %w: project transpiled by %s, mre is %s; run the project with the mre of the build that transpiled it, or transpile it again with this build's mro2nf", errBuild, f.build, mine)
+	if err := checkBuild(f.build); err != nil {
+		return fmt.Errorf("plan: %w", err)
 	}
 
 	if err := util.ValidateID(f.psid); err != nil {
@@ -217,7 +231,7 @@ func (f *planFlags) writeEntryFiles(p cg.Plan) error {
 // a command-line param is a string, a null as the null literal mrp's
 // invocation takes, and a split input's value in Martian's invocation form,
 // {"split": v}, whose v the rebuilt call splits. An input the values leave
-// out keeps the source's value.
+// out keeps the source's value; a value of no input is an error.
 func overlayInvocation(src cg.Source, valuesFile string, mroPaths []string) (*core.InvocationData, error) {
 	inv := *src.Invocation
 	inv.Args = maps.Clone(src.Invocation.Args)
@@ -239,6 +253,12 @@ func overlayInvocation(src cg.Source, valuesFile string, mroPaths []string) (*co
 	params, tbl, err := src.InParams(inv.Call, mroPaths)
 	if err != nil {
 		return nil, fmt.Errorf("plan: entry params: %w", err)
+	}
+
+	for _, k := range slices.Sorted(maps.Keys(over)) {
+		if !slices.ContainsFunc(params, func(p *syntax.StructMember) bool { return p.Id == k }) {
+			return nil, fmt.Errorf("%w %s: %q", errNoInput, inv.Call, k)
+		}
 	}
 
 	if err := splitOverrides(over, inv.SplitArgs); err != nil {

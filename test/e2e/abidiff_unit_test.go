@@ -238,7 +238,8 @@ func TestHashDirTree(t *testing.T) {
 // TestHashDirTreeFollowsDirLinks: a link inside a tree to a directory hashes
 // as the directory its reader lists through it, so mrp's tree, which keeps
 // the link, and mro2nf's copy, which holds the directory, hash alike (#665).
-// A link back to an ancestor has no finite tree and fails.
+// A link back to a directory that holds it hashes as its target; a tree that
+// comes back to itself with no such link has no finite form and fails.
 func TestHashDirTreeFollowsDirLinks(t *testing.T) {
 	linked := t.TempDir()
 	writeTestFile(t, filepath.Join(linked, "sub", "inner.txt"), "inner")
@@ -265,13 +266,34 @@ func TestHashDirTreeFollowsDirLinks(t *testing.T) {
 		t.Errorf("a link to a directory hashes %s, its copy %s; want equal", a, b)
 	}
 
-	cycle := t.TempDir()
-	if err := os.Symlink(".", filepath.Join(cycle, "loop")); err != nil {
+	looped := func(target string) string {
+		cycle := t.TempDir()
+		if err := os.Symlink(target, filepath.Join(cycle, "loop")); err != nil {
+			t.Fatal(err)
+		}
+
+		sum, err := hashDirTree(cycle)
+		if err != nil {
+			t.Fatalf("hash a tree with a link to %s: %v", target, err)
+		}
+
+		return sum
+	}
+
+	if a, b := looped("."), looped("."); a != b || a == looped("loop") {
+		t.Errorf("trees linking to their own root hash %s and %s, want equal and unlike one holding a link to itself", a, b)
+	}
+
+	through := t.TempDir()
+	inner := filepath.Join(through, "outer", "inner")
+	writeTestFile(t, filepath.Join(inner, "x.txt"), "x")
+
+	if err := os.Symlink("..", filepath.Join(inner, "up")); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := hashDirTree(cycle); !errors.Is(err, errTreeCycle) {
-		t.Errorf("a tree linking to its own root hashes with %v, want %v", err, errTreeCycle)
+	if _, err := hashDirTree(inner); !errors.Is(err, errTreeCycle) {
+		t.Errorf("a tree that holds itself below a link hashes with %v, want %v", err, errTreeCycle)
 	}
 }
 

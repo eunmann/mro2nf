@@ -1,9 +1,7 @@
 package cg
 
 import (
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -93,7 +91,7 @@ func MakePlan(src Source, inv *core.InvocationData, mroPaths []string, scratch s
 		return Plan{}, err
 	}
 
-	p := Plan{Call: call}
+	p := Plan{Call: src.runCall(call)}
 
 	if p.Leaves, err = g.EntryLeaves(); err != nil {
 		return Plan{}, err
@@ -128,7 +126,7 @@ func MakePlan(src Source, inv *core.InvocationData, mroPaths []string, scratch s
 		p.Nodes = append(p.Nodes, pn)
 	}
 
-	if p.Outs, err = g.planOuts(leaves); err != nil {
+	if p.Outs, err = g.planOuts(leaves, in.Launch); err != nil {
 		return Plan{}, err
 	}
 
@@ -136,8 +134,12 @@ func MakePlan(src Source, inv *core.InvocationData, mroPaths []string, scratch s
 }
 
 // planOuts is the pipeline and the entry files its outs read.
-func (g *Graph) planOuts(leaves map[string]int) (PlanNode, error) {
+func (g *Graph) planOuts(leaves map[string]int, launch string) (PlanNode, error) {
 	pn := PlanNode{Fqid: g.Fqid()}
+
+	if err := g.vetOutsPaths(launch); err != nil {
+		return PlanNode{}, err
+	}
 
 	outs, err := g.outsEntryFiles(leaves)
 	if err != nil {
@@ -543,75 +545,4 @@ func (g *Graph) decl(fqid string) (*syntax.Stage, error) {
 	}
 
 	return s, nil
-}
-
-// specDigest identifies a stage node's resolved spec: its stage's code,
-// resources and parameters, its bindings, disable bindings and fork roots
-// in Martian's own JSON form of a call graph, and what its post writes for
-// its readers.
-func (g *Graph) specDigest(st *syntax.CallGraphStage) (string, error) {
-	s, ok := st.Callable().(*syntax.Stage)
-	if !ok {
-		return "", fmt.Errorf("%s: %w: not a stage", st.Fqid, ErrShapeUnsupported)
-	}
-
-	readers, err := g.postReaders(st)
-	if err != nil {
-		return "", err
-	}
-
-	spec := map[string]any{
-		"readers":   readers,
-		"stage":     s.Id,
-		"split":     s.Split,
-		"src":       []any{s.Src.Type, s.Src.Path, s.Src.Args},
-		"in":        inTypes(s.InParams),
-		"out":       outTypes(s.OutParams),
-		"chunk_in":  inTypes(s.ChunkIns),
-		"chunk_out": outTypes(s.ChunkOuts),
-		"bindings":  st.ResolvedInputs(),
-		"disabled":  st.Disabled(),
-		"roots":     st.ForkRoots(),
-	}
-
-	if r := s.Resources; r != nil {
-		spec["resources"] = []any{r.Threads, r.MemGB, r.VMemGB, r.Special, r.StrictVolatile}
-	}
-
-	raw, err := json.Marshal(spec)
-	if err != nil {
-		return "", fmt.Errorf("spec of %s: %w", st.Fqid, err)
-	}
-
-	sum := sha256.Sum256(raw)
-
-	return hex.EncodeToString(sum[:]), nil
-}
-
-func inTypes(ps *syntax.InParams) []string {
-	if ps == nil {
-		return nil
-	}
-
-	return paramTypes(ps.List)
-}
-
-func outTypes(ps *syntax.OutParams) []string {
-	if ps == nil {
-		return nil
-	}
-
-	return paramTypes(ps.List)
-}
-
-// paramTypes are a parameter list's names and types, without the source
-// locations its declaration carries.
-func paramTypes[P syntax.StructMemberLike](list []P) []string {
-	out := make([]string, len(list))
-	for i, p := range list {
-		t := p.GetTname()
-		out[i] = p.GetId() + " " + t.String()
-	}
-
-	return out
 }

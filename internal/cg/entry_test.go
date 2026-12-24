@@ -2,6 +2,7 @@ package cg
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -424,5 +425,109 @@ func requireEchoPublished(t *testing.T) {
 
 	if d := cmp.Diff(map[string]string{"echoed.txt": "ref"}, publishedFiles(t, "results")); d != "" {
 		t.Errorf("published tree (-want +got):\n%s", d)
+	}
+}
+
+// splitEntryFilesMRO is a top-level map call over a file input and one of
+// type %[1]s holding files, split by %[2]s and %[3]s.
+const splitEntryFilesMRO = `filetype txt;
+
+struct Sample(
+    txt   reads,
+    txt[] more,
+    int   n,
+)
+
+stage USE(
+    in  txt   f,
+    in  %[1]s s,
+    in  txt   ref,
+    out int   n,
+    src py    "stages/use",
+)
+
+pipeline P(
+    in  txt   f,
+    in  %[1]s s,
+    in  txt   ref,
+    out int   n,
+)
+{
+    call USE(
+        f   = self.f,
+        s   = self.s,
+        ref = self.ref,
+    )
+
+    return (
+        n = USE.n,
+    )
+}
+
+map call P(
+    f   = split %[2]s,
+    s   = split %[3]s,
+    ref = "/ref/genome.txt",
+)
+`
+
+// TestPlanStagesSplitEntryFiles: the file values inside a top-level call's
+// split inputs, an array's or a map's, nested ones too, are entry file
+// values like any other: each fork stages its own, a mounted bucket's is
+// read at its mount path, and a task finds them at the indices PLAN gave.
+func TestPlanStagesSplitEntryFiles(t *testing.T) {
+	cases := map[string]string{
+		"array": fmt.Sprintf(splitEntryFilesMRO, "Sample", `["s3://refs/a.txt", "s3://b/b.txt"]`,
+			`[{ reads: "s3://b/x.txt", more: ["/data/x.txt"], n: 1 }, { reads: "s3://b/y.txt", more: ["/data/y.txt"], n: 2 }]`),
+		"map": fmt.Sprintf(splitEntryFilesMRO, "txt[]", `{ "k0": "s3://refs/a.txt", "k1": "s3://b/b.txt" }`,
+			`{ "k0": ["s3://b/x.txt", "/data/x.txt"], "k1": ["s3://b/y.txt", "/data/y.txt"] }`),
+	}
+
+	for name, mro := range cases {
+		t.Run(name, func(t *testing.T) {
+			root := s3Mount(t, "refs")
+			p := planUnder(t, mro, ReadInPlace{Mount: root})
+
+			want := []EntryLeaf{
+				{Input: "f", Value: filepath.Join(string(root), "refs", "a.txt"), InPlace: true},
+				{Input: "f", Value: "s3://b/b.txt"},
+				{Input: "s", Value: "s3://b/x.txt"},
+				{Input: "s", Value: "/data/x.txt"},
+				{Input: "s", Value: "s3://b/y.txt"},
+				{Input: "s", Value: "/data/y.txt"},
+				{Input: "ref", Value: "/ref/genome.txt"},
+			}
+			if d := cmp.Diff(want, p.Leaves); d != "" {
+				t.Fatalf("entry leaves (-want +plan):\n%s", d)
+			}
+
+			if d := cmp.Diff([]PlanFiles{{Key: "0", Leaves: []int{2, 3, 6}}, {Key: "1", Leaves: []int{1, 4, 5, 6}}}, p.Nodes[0].Files); d != "" {
+				t.Errorf("USE's staged entry files (-want +plan):\n%s", d)
+			}
+
+			assertTaskLeaves(t, mro, p, want)
+		})
+	}
+}
+
+// TestSplitFileReaders: the witness keeps a split input's literal, which
+// may hold no file where a launch's does, so every stage node, and the
+// pipeline, counts as a reader of entry files where a split input's type
+// holds one.
+func TestSplitFileReaders(t *testing.T) {
+	src := sourceOf(t, fmt.Sprintf(splitEntryFilesMRO, "Sample", `[null, null]`, `[{ reads: null, more: [], n: 1 }, null]`))
+
+	g, _, err := src.Witness(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	readers, err := g.EntryFileReaders()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if d := cmp.Diff(map[string]bool{"P": true, "P.USE": true}, readers); d != "" {
+		t.Errorf("readers of entry files (-want +got):\n%s", d)
 	}
 }

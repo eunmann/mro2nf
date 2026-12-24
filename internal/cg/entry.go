@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/eunmann/mro2nf/internal/shim"
 	"github.com/eunmann/mro2nf/internal/types"
@@ -53,10 +54,12 @@ type EntryLeaf struct {
 // they are: a path under the S3 mount, and, where Host, any absolute path,
 // as on the profiles whose tasks run on the host's own filesystem. A
 // container profile's task sees only what it stages and mounts, so there
-// Host is false and a head-node path is staged.
+// Host is false and a head-node path is staged. Launch is the dir the run
+// was launched in, where Host, else "".
 type ReadInPlace struct {
-	Mount shim.Mount
-	Host  bool
+	Mount  shim.Mount
+	Host   bool
+	Launch string
 }
 
 // Holds reports whether every task reads value in place.
@@ -131,21 +134,90 @@ func (g *Graph) entryFileValues() ([]EntryLeaf, error) {
 			continue
 		}
 
-		v, err := types.DecodeJSON(raw)
-		if err != nil {
-			return nil, fmt.Errorf("decode entry input %s: %w", p.Id, err)
-		}
-
-		_, err = tbl.Apply([]*syntax.StructMember{p}, map[string]any{p.Id: v}, func(s string) (string, error) {
+		if _, err := mapEntryLeaves(tbl, p, raw, slices.Contains(inv.SplitArgs, p.Id), func(s string) (string, error) {
 			if !seen[s] {
 				seen[s] = true
 				out = append(out, EntryLeaf{Input: p.Id, Value: s})
 			}
 
 			return s, nil
-		})
+		}); err != nil {
+			return nil, err
+		}
+	}
+
+	return out, nil
+}
+
+// splitMember is the member of a split input's value, in Martian's
+// invocation form, that holds the collection the call splits.
+const splitMember = "split"
+
+// mapEntryLeaves is the entry input p's value raw with each of its file
+// leaves mapped by fn. A split input, one of the invocation's SplitArgs, is
+// {"split": <collection>}, each element of which is a value of p's type.
+func mapEntryLeaves(tbl *types.Table, p *syntax.StructMember, raw json.RawMessage, split bool, fn types.Transform) (any, error) {
+	v, err := types.DecodeJSON(raw)
+	if err != nil {
+		return nil, fmt.Errorf("decode entry input %s: %w", p.Id, err)
+	}
+
+	apply := func(v any) (any, error) {
+		out, err := tbl.Apply([]*syntax.StructMember{p}, map[string]any{p.Id: v}, fn)
 		if err != nil {
 			return nil, fmt.Errorf("entry input %s: %w", p.Id, err)
+		}
+
+		return out[p.Id], nil
+	}
+
+	if !split {
+		return apply(v)
+	}
+
+	obj, _ := types.AsObject(v)
+	out := slices.Clone(obj)
+
+	for i, m := range obj {
+		if m.Key != splitMember {
+			continue
+		}
+
+		if out[i].Value, err = mapElements(m.Value, apply); err != nil {
+			return nil, err
+		}
+	}
+
+	return out, nil
+}
+
+// mapElements is the collection v, an array or an object, with each element
+// mapped by fn, in order.
+func mapElements(v any, fn func(any) (any, error)) (any, error) {
+	if arr, ok := v.([]any); ok {
+		out := make([]any, len(arr))
+
+		for i, e := range arr {
+			var err error
+			if out[i], err = fn(e); err != nil {
+				return nil, err
+			}
+		}
+
+		return out, nil
+	}
+
+	obj, ok := types.AsObject(v)
+	if !ok {
+		return v, nil
+	}
+
+	out := slices.Clone(obj)
+
+	for i, m := range obj {
+		var err error
+		if out[i].Value, err = fn(m.Value); err != nil {
+			return nil, err
 		}
 	}
 
@@ -154,8 +226,27 @@ func (g *Graph) entryFileValues() ([]EntryLeaf, error) {
 
 // EntryFileReaders are the stage nodes a binding of which reads a file
 // value of the call's arguments, and the pipeline, by its Fqid, when its
-// outs do.
+// outs do. Where a split input can hold a file they are every stage node and
+// the pipeline: the witness holds that input's literal, not a value of each
+// type (Source.Witness), so which nodes read a file a launch gives it is
+// not known.
 func (g *Graph) EntryFileReaders() (map[string]bool, error) {
+	out := map[string]bool{}
+
+	splits, err := g.splitsFiles()
+	if err != nil {
+		return nil, err
+	}
+
+	if splits {
+		out[g.Fqid()] = true
+		for fqid := range g.stages {
+			out[fqid] = true
+		}
+
+		return out, nil
+	}
+
 	all, err := g.entryFileValues()
 	if err != nil {
 		return nil, err
@@ -165,8 +256,6 @@ func (g *Graph) EntryFileReaders() (map[string]bool, error) {
 	for i, l := range all {
 		values[l.Value] = i
 	}
-
-	out := map[string]bool{}
 
 	for fqid, st := range g.stages {
 		found := map[int]bool{}
@@ -194,6 +283,37 @@ func (g *Graph) EntryFileReaders() (map[string]bool, error) {
 	return out, nil
 }
 
+// splitsFiles reports whether the type of an input the call splits holds a
+// file.
+func (g *Graph) splitsFiles() (bool, error) {
+	inv, err := g.Invocation()
+	if err != nil {
+		return false, err
+	}
+
+	params, err := g.Params(inv.Call, types.RoleIn)
+	if err != nil {
+		return false, fmt.Errorf("entry params: %w", err)
+	}
+
+	for _, p := range params {
+		if !slices.Contains(inv.SplitArgs, p.Id) {
+			continue
+		}
+
+		files, err := g.Table().HasFiles(p.Tname)
+		if err != nil {
+			return false, fmt.Errorf("entry input %s: %w", p.Id, err)
+		}
+
+		if files {
+			return true, nil
+		}
+	}
+
+	return false, nil
+}
+
 // Fqid is the pipeline the invocation calls: the prefix of every node's
 // fqid, and the one PLAN's entry files of the pipeline outs are keyed by.
 func (g *Graph) Fqid() string {
@@ -215,6 +335,75 @@ func (g *Graph) outsEntryFiles(values map[string]int) ([]int, error) {
 	}
 
 	return slices.Sorted(maps.Keys(found)), nil
+}
+
+// namesNoFile reports whether the relative path rel is known to name nothing
+// below dir, "" for a dir this process cannot read.
+func namesNoFile(dir, rel string) bool {
+	if dir == "" {
+		return false
+	}
+
+	_, err := os.Lstat(filepath.Join(dir, rel))
+
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
+// vetOutsPaths refuses a relative entry file value that is itself a
+// pipeline output, unless it names no file below launch, the dir the run was
+// launched in ("" where PLAN cannot read it). mrp looks for it below its own
+// working dir when it publishes, and publishes a null where it finds none;
+// no task shares that dir, so OUTS would publish a null for a file too.
+func (g *Graph) vetOutsPaths(launch string) error {
+	ro := g.root.ResolvedOutputs()
+	if ro == nil || ro.Exp == nil {
+		return nil
+	}
+
+	all, err := g.entryFileValues()
+	if err != nil {
+		return err
+	}
+
+	relative := map[string]string{}
+
+	for _, l := range all {
+		if l.Value != "" && !filepath.IsAbs(l.Value) && !uriScheme.MatchString(l.Value) {
+			relative[l.Value] = l.Input
+		}
+	}
+
+	if len(relative) == 0 {
+		return nil
+	}
+
+	raw, err := json.Marshal(ro.Exp)
+	if err != nil {
+		return fmt.Errorf("encode pipeline outs: %w", err)
+	}
+
+	v, err := types.DecodeJSON(raw)
+	if err != nil {
+		return fmt.Errorf("decode pipeline outs: %w", err)
+	}
+
+	params, err := g.Params(g.root.Call().DecId, types.RoleOut)
+	if err != nil {
+		return fmt.Errorf("pipeline outs: %w", err)
+	}
+
+	_, err = forkShape{tbl: g.Table(), params: params, typ: ro.Type}.each(v, func(leaf string) (string, error) {
+		if input, ok := relative[leaf]; ok && !namesNoFile(launch, leaf) {
+			return "", fmt.Errorf("%w: entry input '%s': a pipeline output is this relative path, and no task reads the launch directory; pass an absolute path", ErrEntryFile, input)
+		}
+
+		return leaf, nil
+	})
+	if err != nil {
+		return fmt.Errorf("pipeline outs: %w", err)
+	}
+
+	return nil
 }
 
 // VetHostLeaf refuses a head-node path read in place where the tasks do not

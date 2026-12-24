@@ -90,6 +90,8 @@ It also refuses:
 - an entry input named with a Groovy or Nextflow keyword, such as `def` or
   `class`, which Nextflow's `params` block cannot declare (divergence
   `keyword-input`);
+- a pipeline output published as `pipeline_outs.json`, the name of the outs
+  JSON at the root of `results/`;
 - a number literal `mrp` panics on: an int outside int64, a float beyond
   float64, or a `threads`, `mem_gb` or `vmem_gb` beyond float32.
 
@@ -539,8 +541,8 @@ the pipeline's code.
 
 `ghcr.io/eunmann/mro2nf-runtime:<tag>` holds `mre`, `mrjob` and the Martian
 adapters at `/opt/mro2nf`, on `PATH`, on `python:3.12-slim`, for linux/amd64
-and linux/arm64. Use the tag of the release that transpiled the project: PLAN
-fails under another build's `mre` with
+and linux/arm64. Use the tag of the release that transpiled the project: every
+task fails under another build's `mre` with
 `project transpiled by <build>, mre is <build>`.
 
 For an unreleased build, build the image from the same checkout, with the
@@ -634,7 +636,13 @@ staged into it, so mro2nf stages each file to the tasks whose `_args` name it.
 ### File inputs
 
 A file input is an absolute path or an `s3://` URI. Other schemes need
-`--mro2nf_allow_remote_inputs true`.
+`--mro2nf_allow_remote_inputs true`. A relative path reaches a stage as
+written, as under `mrp`, and names nothing in its job directory. `mrp` also
+publishes a pipeline output that is a relative path from the directory it was
+started in, or null where it finds no file there. mro2nf publishes null, so
+PLAN refuses a relative input that is a pipeline output when it names a file in
+the launch directory, or on a profile whose tasks cannot look there. A relative
+path a stage returns is always published as null.
 
 | Input | `standard`, grid | `docker` | `awsbatch` | `healthomics` |
 |---|---|---|---|---|
@@ -675,6 +683,14 @@ the same path. Give the file a file type instead.
 Cell Ranger `count` writes its FASTQ path into JSON; `multi` and `aggr` take a
 CSV of paths. They run on `standard`, grid, `healthomics`, and on `awsbatch`
 with their inputs under the S3 mount.
+
+### Environment variables in the `.mro`
+
+`mro2nf` expands `$VAR` and `${VAR}` everywhere in the `.mro` it is given, and
+an undefined one to nothing, as `mrp` does. Neither expands them in a file it
+includes, nor in a launch param. The values are those of the transpile's
+environment: they are written into the project in clear text, and a run's own
+environment does not change them. Transpile again to change one.
 
 ### File names Nextflow cannot stage
 
@@ -730,9 +746,9 @@ On `awsbatch` the work directory is on S3, and Nextflow uploads a task's
 outputs only when it succeeds. A failed task keeps `.command.sh`,
 `.command.run`, `.command.out`, `.command.err`, `.command.log` (also the job's
 CloudWatch log stream), `.command.trace` and `.exitcode`. `mre` copies the
-job's stdout and stderr, and the text of `_errors` or `_assert`, into the
-task's. To read `_args`, `_jobinfo` or `_outs`, re-run the inputs on the
-`docker` profile.
+job's stdout and stderr, the text of `_errors` or `_assert`, and a failed
+job's last `martian.log_*` lines and progress message into the task's. To
+read `_args`, `_jobinfo` or `_outs`, re-run the inputs on the `docker` profile.
 
 ### Re-run one failed task by hand
 

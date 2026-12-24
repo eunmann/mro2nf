@@ -15,22 +15,21 @@ var errNotObject = errors.New("expected a JSON object")
 // rawToMap decodes a JSON object into a map of its values, each decoded by
 // types.DecodeJSON, so a number keeps its token (42.0 stays 42.0) and a nested
 // object its key order across the bundle round-trip; the top level is written
-// back with its keys sorted, as mrp writes every _args and _outs. An empty
-// payload, JSON null, or the empty string the Martian adapter writes for a
-// stage with no outputs yields an empty map. Any other non-object payload (an
-// array, a number, or corrupt JSON) is an error, so genuinely malformed outputs
-// surface instead of silently becoming empty.
+// back with its keys sorted, as mrp writes every _args and _outs. JSON null
+// yields a nil map; any other payload, an empty one included, is an error.
 func rawToMap(raw json.RawMessage) (map[string]any, error) {
-	out := map[string]any{}
+	var out map[string]any
 
 	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte(`""`)) {
+	if bytes.Equal(trimmed, []byte("null")) {
 		return out, nil
 	}
 
-	if trimmed[0] != '{' {
-		return nil, fmt.Errorf("decode payload: %w, got %.32s", errNotObject, trimmed)
+	if !bytes.HasPrefix(trimmed, []byte("{")) {
+		return nil, fmt.Errorf("decode payload: %w, got %.32q", errNotObject, trimmed)
 	}
+
+	out = map[string]any{}
 
 	v, err := types.DecodeJSON(trimmed)
 	if err != nil {
