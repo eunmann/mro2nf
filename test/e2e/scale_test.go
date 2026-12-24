@@ -196,10 +196,10 @@ func TestScaleZipGated(t *testing.T)       { runScaleShape(t, scaleShapes["zipga
 func TestScaleForkDisabled(t *testing.T)   { runScaleShape(t, scaleShapes["forkdisabled"]) }
 func TestScaleSplitBroadcast(t *testing.T) { runScaleShape(t, scaleShapes["splitbroadcast"]) }
 
-// TestScaleWideFanin (#503) runs TestWidePipelineRuns' pipeline plus FANIN,
+// TestScaleWideFanin (#503) runs TestWidePipelineCompiles' pipeline plus FANIN,
 // whose 210 inputs pass maxTakes (internal/cgnf/scope.go), the most
-// channels one workflow takes. Its 442 extra stage tasks outlast a PR's e2e
-// shard; TestEmitBoundsEveryWorkflow pins its wiring on every PR.
+// channels one workflow takes. Its stage tasks outlast a PR's e2e shard;
+// TestEmitBoundsEveryWorkflow pins its wiring on every PR.
 func TestScaleWideFanin(t *testing.T) {
 	t.Parallel()
 
