@@ -14,7 +14,7 @@
 #
 # Base images are pinned by digest, so a moved tag cannot change the image;
 # Dependabot (docker) bumps tag and digest together.
-FROM --platform=$BUILDPLATFORM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -29,7 +29,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath -o /out/mrjob github.com/martian-lang/martian/cmd/mrjob
 
-FROM python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 # bash launcher + ps (Nextflow task metrics) + coreutils + aws CLI (S3 staging on
 # AWS Batch). No ENTRYPOINT: the backend invokes the generated command directly.
 # Versions are not pinned: Debian drops a superseded version from its mirrors
