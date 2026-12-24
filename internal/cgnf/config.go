@@ -51,12 +51,14 @@ func processConfig() string {
 // Only a failure that can pass on a second attempt is retried: mre exits %d
 // when a job's error names a transient cause (a signal, ENOMEM, a scheduler
 // failure, mrp's jobmanagers/retry.json), and an executor kill or timeout
-// exits 128 + its signal, or 104, the range nf-core pipelines retry. A stage
-// exception, an ASSERT (42) or a failed mre step fails again, so it ends the
-// run on its first attempt. A retry requests the same cpus and memory, as
-// mrp retries a job at its request without --auto-adjust-memory.
+// exits 128 + its signal, or 104, the range nf-core pipelines retry. A grid
+// job that dies with its node leaves no exit code, which Nextflow reads as
+// Integer.MAX_VALUE, or an empty one, -1. A stage exception, an ASSERT (42)
+// or a failed mre step fails again, so it ends the run on its first attempt.
+// A retry requests the same cpus and memory, as mrp retries a job at its
+// request without --auto-adjust-memory.
 process {
-    errorStrategy = { task.exitStatus in ([%d, 104] + (130..145)) ? 'retry' : 'terminate' }
+    errorStrategy = { task.exitStatus in ([%d, 104, -1, Integer.MAX_VALUE] + (130..145)) ? 'retry' : 'terminate' }
     maxRetries = %d
 
     // A job's special "gpu" or "gpu:N", as mrp resolves it (the stage's, or

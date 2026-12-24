@@ -714,15 +714,16 @@ func TestEmitSizesNodesUnderOverrides(t *testing.T) {
 }
 
 // TestEmitRetriesWhatMrpRetries: a task is retried, as many times as mrp
-// retries a job, only on mre's transient exit or an executor kill or
-// timeout (104, 130-145), never on a stage exception, an ASSERT or a failed
-// mre step, which would fail again; and a retry requests the memory and cpus
-// of the first attempt, as mrp retries a job at its request (#506).
+// retries a job, only on mre's transient exit, an executor kill or timeout
+// (104, 130-145) or a job that left no exit code (TestGridRetriesALostJob),
+// never on a stage exception, an ASSERT or a failed mre step, which would
+// fail again; and a retry requests the memory and cpus of the first attempt,
+// as mrp retries a job at its request (#506).
 func TestEmitRetriesWhatMrpRetries(t *testing.T) {
 	cfg := readTree(t, emitFixture(t, "split_test"))["conf/base.config"]
 
 	for _, want := range []string{
-		"errorStrategy = { task.exitStatus in ([75, 104] + (130..145)) ? 'retry' : 'terminate' }",
+		"errorStrategy = { task.exitStatus in ([75, 104, -1, Integer.MAX_VALUE] + (130..145)) ? 'retry' : 'terminate' }",
 		"maxRetries = 2",
 		"params.mro2nf_monitor = false\n",
 	} {

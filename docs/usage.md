@@ -438,6 +438,7 @@ twice (`mrp`'s `default_retries`), at the same cpus and memory:
 | 42 | the stage failed an `ASSERT` (`martian.exit`) | no |
 | 75 | a failure `mrp` retries: an `_errors` line matches a `retry_on` pattern of `mrp`'s `jobmanagers/retry.json` (a signal, `ENOMEM`, a scheduler failure) | yes |
 | 104, 130–145 | the executor killed the task or stopped it at a time limit (137: out of memory) | yes |
+| none (`-` in the trace) | the job began and left no exit code, as on a grid node that died | yes |
 | 1 | a stage exception, or a failed `mre` step | no |
 
 A retry of a stage that deleted its file input may fail before the stage
