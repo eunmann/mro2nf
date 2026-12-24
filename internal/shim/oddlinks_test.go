@@ -85,6 +85,25 @@ func TestCycleACopyWouldRedirectFails(t *testing.T) {
 	}
 }
 
+// TestBundleOfItsOwnDirFails: an output naming the dir its bundle is written
+// to, or one that holds it, has no end to copy, so the write fails.
+func TestBundleOfItsOwnDirFails(t *testing.T) {
+	for _, above := range []bool{false, true} {
+		dir := t.TempDir()
+		bundle := filepath.Join(dir, "outs")
+		writeFileAt(t, filepath.Join(bundle, "x.txt"), "x")
+
+		leaf := bundle
+		if above {
+			leaf = dir
+		}
+
+		if _, err := shim.WriteItem(bundle, map[string]any{"d": leaf}, typestest.Fields(t, "d path"), fileTable(t), shim.Opts{}, shim.Staged{}); err == nil {
+			t.Errorf("wrote a bundle in %s holding %s, want an error; its record is %q", bundle, leaf, readPayload(t, bundle))
+		}
+	}
+}
+
 // TestOutputLinkThroughAFileNamesNothing: an output that is a link to
 // itself or through a file, or a path through a file, names no file, so it
 // stays the path it is, as one that reaches nothing does.
