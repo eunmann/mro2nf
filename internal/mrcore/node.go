@@ -238,7 +238,7 @@ func (set *ForkIdSet) makeScopedForkIDs(srcs syntax.ForkRootList, scope ForkId, 
 	set.expandStaticForks(lookup)
 }
 
-// scopedParts are the parts makeForkIdParts (fork.go:183) lists for split,
+// scopedParts are the parts makeForkIdParts (fork.go:174) lists for split,
 // specialized first for the scope's indices as expandStaticForks would
 // specialize it (getForkSrc): a root inside an outer fork lists its own
 // element's parts, where the unspecialized source's length and keys walk

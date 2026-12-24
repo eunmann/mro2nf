@@ -24,7 +24,6 @@ const minOrdinalWidth = 4
 
 var (
 	errInvalidOuts = mrcore.ErrInvalidOuts
-	errMultiSource = errors.New("fork root reads several stages")
 	errPostDirs    = errors.New("a post writes its outs into a Fields dir, a Values file and a FieldRefs file, " +
 		"and the elements it feeds into a Forks dir, a ForkValues file and a ForkRefs file")
 )
@@ -205,12 +204,6 @@ func (g *Graph) writeForks(spec PostSpec, s *stagedStore) error {
 // posted writes the forks of every root the posting instance's stage feeds,
 // and its partner elements.
 func (w forkWriter) posted(in Instance) error {
-	for _, root := range w.r.g.sortedRoots() {
-		if refs := w.r.g.rootCountRefs(root); len(refs) > 1 && slices.Contains(refs, in.Node) {
-			return fmt.Errorf("%w: %s", errMultiSource, root.Fqid)
-		}
-	}
-
 	for _, root := range w.r.g.fedBy(in.Node) {
 		if err := w.root(root, counted{fork: in.Fork, lens: in.Lens}); err != nil {
 			return err

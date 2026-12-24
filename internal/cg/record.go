@@ -30,7 +30,8 @@ var (
 )
 
 // Instance identifies one stage instance: its node, its fork, and whether
-// it is disabled. Lens are the fork counts of its parts (Graph.ForkID).
+// it is disabled, which no record holds, as a disabled instance posts
+// nothing. Lens are the fork counts of its parts (Graph.ForkID).
 type Instance struct {
 	Node     string
 	Fork     Fork
@@ -39,10 +40,9 @@ type Instance struct {
 }
 
 type instanceJSON struct {
-	Node     string     `json:"node"`
-	Fork     []partJSON `json:"fork"`
-	Lens     []int      `json:"lens"`
-	Disabled bool       `json:"disabled"`
+	Node string     `json:"node"`
+	Fork []partJSON `json:"fork"`
+	Lens []int      `json:"lens"`
 }
 
 // Element is one fork of a runtime fork root: its fork (the root's outer
@@ -91,11 +91,11 @@ func (g *Graph) instance(rec instanceJSON) (Instance, error) {
 		return Instance{}, fmt.Errorf("%w: %d counts, %d parts", errLens, len(rec.Lens), len(f))
 	}
 
-	return Instance{Node: rec.Node, Fork: f, Lens: rec.Lens, Disabled: rec.Disabled}, nil
+	return Instance{Node: rec.Node, Fork: f, Lens: rec.Lens}, nil
 }
 
 func (in Instance) encode() instanceJSON {
-	return instanceJSON{Node: in.Node, Fork: in.Fork.encode(), Lens: orEmpty(in.Lens), Disabled: in.Disabled}
+	return instanceJSON{Node: in.Node, Fork: in.Fork.encode(), Lens: orEmpty(in.Lens)}
 }
 
 func writeInstance(dir string, in Instance) error {

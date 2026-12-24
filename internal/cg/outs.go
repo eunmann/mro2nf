@@ -33,9 +33,9 @@ type OutsSpec struct {
 	EntryFiles map[string]string
 	// Work is the dir the pipestance is reconstructed in.
 	Work string
-	// Manifest receives the published tree as the run publishes it: a line
-	// per entry, its path in the tree and, tab-separated, where the task
-	// that wrote it keeps it. OutsJSON receives the outs JSON that names
+	// Manifest receives the published tree as the run publishes it: a JSON
+	// array of its entries, each with its path in the tree and where the
+	// task that wrote it keeps it. OutsJSON receives the outs JSON that names
 	// each published file by its path in the tree.
 	Manifest, OutsJSON string
 }

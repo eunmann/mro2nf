@@ -911,7 +911,7 @@ func copyFileContents(src, dst string, info os.FileInfo) error {
 	}
 
 	// The deferred close is the error-path safety net; the happy path closes via
-	// CloseChecked so a close(2) failure propagates (closed guards a double close).
+	// closeChecked so a close(2) failure propagates (closed guards a double close).
 	closed := false
 	defer func() {
 		if !closed {
