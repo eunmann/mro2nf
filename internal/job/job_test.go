@@ -326,10 +326,40 @@ func TestOutcomes(t *testing.T) {
 	}
 }
 
-// TestAlarmsReachStderr: each alarm line a job writes reaches mre's stderr
-// under the job's name, which mrp prints when the run ends.
-func TestAlarmsReachStderr(t *testing.T) {
-	s, inv := stage(t, "file_min", "FP.WRITE", `printf 'low disk\n\n  slow\n' > "$meta/_alarm"; touch "$meta/_complete"`)
+// TestStageMessagesReachStderr: each alarm line a job writes reaches mre's
+// stderr under the job's name, which mrp prints when the run ends, and so do
+// a failed job's log and last progress message, but not a completed one's.
+func TestStageMessagesReachStderr(t *testing.T) {
+	const messages = `printf 'low disk\n\n  slow\n' > "$meta/_alarm"; printf 'reading\n' > "$meta/_log"; printf 'half' > "$meta/_progress"; `
+
+	alarms := "mre: ALARM: ID.mrp.FP.WRITE.fork0.chnk0: low disk\nmre: ALARM: ID.mrp.FP.WRITE.fork0.chnk0: slow\n"
+
+	got, err := stderrOf(t, messages+`touch "$meta/_complete"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if d := cmp.Diff(alarms, got); d != "" {
+		t.Errorf("stderr of a completed job (-want +got):\n%s", d)
+	}
+
+	got, err = stderrOf(t, messages+`printf 'Traceback' > "$meta/_errors"`)
+	if !errors.Is(err, errFailed) {
+		t.Fatalf("a failed job returned %v", err)
+	}
+
+	want := alarms + "mre: LOG: ID.mrp.FP.WRITE.fork0.chnk0: reading\nmre: PROGRESS: ID.mrp.FP.WRITE.fork0.chnk0: half\n"
+	if d := cmp.Diff(want, got); d != "" {
+		t.Errorf("stderr of a failed job (-want +got):\n%s", d)
+	}
+}
+
+// stderrOf runs a job whose stage script is body and returns what mre wrote
+// to stderr and the job's outcome.
+func stderrOf(t *testing.T, body string) (string, error) {
+	t.Helper()
+
+	s, inv := stage(t, "file_min", "FP.WRITE", body)
 	r := runtime(t, inv)
 
 	rd, w, err := os.Pipe()
@@ -340,23 +370,27 @@ func TestAlarmsReachStderr(t *testing.T) {
 	orig := os.Stderr
 	os.Stderr = w
 
-	_, err = r.Main(context.Background(), Instance{Stage: s, ForkID: "fork0"}, core.LazyArgumentMap{}, Unsplit())
+	_, runErr := r.Main(context.Background(), Instance{Stage: s, ForkID: "fork0"}, core.LazyArgumentMap{}, Unsplit())
 
 	os.Stderr = orig
 	_ = w.Close()
-
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	got, err := io.ReadAll(rd)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	want := "mre: ALARM: ID.mrp.FP.WRITE.fork0.chnk0: low disk\nmre: ALARM: ID.mrp.FP.WRITE.fork0.chnk0: slow\n"
-	if d := cmp.Diff(want, string(got)); d != "" {
-		t.Errorf("stderr (-want +got):\n%s", d)
+	return string(got), runErr
+}
+
+// TestSplitWithoutStageDefs: a split that completes without its stage defs
+// fails naming the file it did not write.
+func TestSplitWithoutStageDefs(t *testing.T) {
+	s, inv := stage(t, "file_min", "FP.WRITE", `touch "$meta/_complete"`)
+
+	_, err := runtime(t, inv).Split(context.Background(), Instance{Stage: s, ForkID: "fork0"}, core.LazyArgumentMap{})
+	if !errors.Is(err, errNoStageDefs) {
+		t.Errorf("Split = %v, want %v", err, errNoStageDefs)
 	}
 }
 

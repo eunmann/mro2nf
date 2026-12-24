@@ -744,9 +744,9 @@ On `awsbatch` the work directory is on S3, and Nextflow uploads a task's
 outputs only when it succeeds. A failed task keeps `.command.sh`,
 `.command.run`, `.command.out`, `.command.err`, `.command.log` (also the job's
 CloudWatch log stream), `.command.trace` and `.exitcode`. `mre` copies the
-job's stdout and stderr, and the text of `_errors` or `_assert`, into the
-task's. To read `_args`, `_jobinfo` or `_outs`, re-run the inputs on the
-`docker` profile.
+job's stdout and stderr, the text of `_errors` or `_assert`, and a failed
+job's last `martian.log_*` lines and progress message into the task's. To
+read `_args`, `_jobinfo` or `_outs`, re-run the inputs on the `docker` profile.
 
 ### Re-run one failed task by hand
 

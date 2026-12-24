@@ -31,9 +31,13 @@ func (r Runtime) Split(ctx context.Context, in Instance, args core.LazyArgumentM
 		return nil, err
 	}
 
-	raw, _, err := j.read(core.StageDefsFile)
+	raw, ok, err := j.read(core.StageDefsFile)
 	if err != nil {
 		return nil, err
+	}
+
+	if !ok {
+		return nil, fmt.Errorf("%s in %s: %w", j.name, j.dir, errNoStageDefs)
 	}
 
 	var defs core.StageDefs
