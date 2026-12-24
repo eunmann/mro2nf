@@ -3,6 +3,7 @@ package cg
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -598,6 +599,38 @@ pipeline P()
 }
 call P()
 `
+}
+
+// TestElementsHoldTheStringsReadAsFiles: a string a reader takes as a file
+// is a file of its element, as it is one to the reader.
+func TestElementsHoldTheStringsReadAsFiles(t *testing.T) {
+	for _, tc := range []struct{ out, in, value, index string }{
+		{"string[]", "txt", `["%s"]`, "0"},
+		{"string[]", "path", `["%s"]`, "0"},
+		{"map<string>", "file", `{"k":"%s"}`, IndexToken(MapKey("k"))},
+		{"string[][]", "txt[]", `[["%s"]]`, "0"},
+		{"Named[]", "Filed", `[{"s":"%s"}]`, "0"},
+	} {
+		g, err := Compile([]byte(stringFilesMRO(tc.out, tc.in)), "pipeline.mro", []string{t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		f := &fixture{t: t, g: g, dir: t.TempDir()}
+		file := filepath.Join(t.TempDir(), "f.txt")
+		writeFileOf(t, file, "f")
+
+		forks := f.post(f.outs("P.B", nil, `{"xs":`+fmt.Sprintf(tc.value, file)+`}`))
+
+		for reader, item := range map[string]string{
+			"P.USE":     partnerItems(t, forks, "P.USE", "P.B", "xs")[tc.index],
+			"P.SWAPPED": elementItems(t, forks, "P.SWAPPED")[0],
+		} {
+			if d := cmp.Diff([]string{"f.txt"}, itemFiles(t, item)); d != "" {
+				t.Errorf("%s of a %s as a %s: files its element holds (-want +got):\n%s", reader, tc.out, tc.in, d)
+			}
+		}
+	}
 }
 
 // TestUntypedReadFails: a reader of an element whose type mro2nf cannot

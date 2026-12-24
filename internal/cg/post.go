@@ -367,10 +367,10 @@ func (w forkWriter) elements(root *syntax.CallGraphStage, outerAt counted, names
 		return fmt.Errorf("forks of %s: %w", root.Fqid, err)
 	}
 
-	typ := elementType{reads: w.r.g.ownReads[root.Fqid]}
+	var typ elementType
 
 	if source != nil {
-		if typ.param, err = w.r.g.elementParam(source); err != nil {
+		if typ, err = w.r.g.elementType(source, w.r.g.ownReads[root.Fqid]); err != nil {
 			return err
 		}
 	}
@@ -438,7 +438,7 @@ func (w forkWriter) item(sub, name string, el json.Marshaler, typ elementType, r
 	}
 
 	dir := filepath.Join(w.dir, sub, name)
-	if err := w.bundle(dir, v, typ.param, reads); err != nil {
+	if err := w.bundle(dir, v, typ, reads); err != nil {
 		return err
 	}
 

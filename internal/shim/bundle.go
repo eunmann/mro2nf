@@ -313,6 +313,9 @@ type Opts struct {
 	// Reads, if set, is whether the bundle's readers read the file leaf at a
 	// path: WriteItem leaves any other as the path it is.
 	Reads func(path string) bool
+	// ReadAs are the params the bundle's readers take its values as, where
+	// they differ from the writer's: a leaf of any is one of the bundle.
+	ReadAs []*syntax.StructMember
 }
 
 // LinkLeaves links each file leaf of payload below dir, the files dir of
@@ -379,6 +382,13 @@ func markFiles(m leafMarker, payload map[string]any, params []*syntax.StructMemb
 		return nil, fmt.Errorf("collect bundle files: %w", err)
 	}
 
+	// A leaf marked already is no path to mark again.
+	for _, p := range m.readAs {
+		if marked, err = tbl.Apply([]*syntax.StructMember{p}, marked, m.mark); err != nil {
+			return nil, fmt.Errorf("collect bundle files: %w", err)
+		}
+	}
+
 	return marked, nil
 }
 
@@ -394,6 +404,7 @@ type leafMarker struct {
 	conf   *Confinement
 	roots  Roots
 	reads  func(string) bool
+	readAs []*syntax.StructMember
 	link   bool
 	staged Staged
 	refs   *[]Ref

@@ -17,13 +17,14 @@ import (
 // mro2nf cannot tell, nor so which of the element's files it needs.
 var errUntypedRead = errors.New("the type a split is read as is unknown")
 
-// elementType is how a post writes the elements of one stage output: param
-// walks an element for its file leaves by the type its stage declares, and
-// reads are the types its readers' inputs filter it to, which decide the
+// elementType is how a post writes the elements of one stage output: params
+// walk an element for its file leaves, by the type its stage declares and by
+// each its readers take it as, since a reader may take a string as a file;
+// reads are those readers' types, whose filter of the element holds the
 // leaves they stage.
 type elementType struct {
-	param *syntax.StructMember
-	reads []syntax.Type
+	params []*syntax.StructMember
+	reads  []syntax.Type
 }
 
 // leaves is whether each file leaf of raw, an element of type t, is in what
@@ -49,13 +50,15 @@ func (g *Graph) leaves(raw json.RawMessage, v any, t elementType) (func(string) 
 
 	found := false
 
-	_, err := g.Table().Apply([]*syntax.StructMember{t.param}, map[string]any{t.param.Id: v}, func(leaf string) (string, error) {
-		found = found || read[leaf]
+	for _, p := range t.params {
+		_, err := g.Table().Apply([]*syntax.StructMember{p}, map[string]any{p.Id: v}, func(leaf string) (string, error) {
+			found = found || read[leaf]
 
-		return leaf, nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("file leaves: %w", err)
+			return leaf, nil
+		})
+		if err != nil {
+			return nil, fmt.Errorf("file leaves: %w", err)
+		}
 	}
 
 	if !found {
@@ -287,36 +290,41 @@ func typeNames(ts []syntax.Type) []string {
 	return out
 }
 
-// elementParam is the param an element of ref's output is walked by for its
-// file leaves: the element type of the output as its stage declares it.
-func (g *Graph) elementParam(ref *syntax.RefExp) (*syntax.StructMember, error) {
+// elementType is the type of the elements of ref's output, whose readers
+// take them as reads.
+func (g *Graph) elementType(ref *syntax.RefExp, reads []syntax.Type) (elementType, error) {
 	up, err := g.Stage(ref.Id)
 	if err != nil {
-		return nil, err
+		return elementType{}, err
 	}
 
 	outs := syntax.ResolvedBinding{Exp: &syntax.NullExp{}, Type: g.types.Get(syntax.TypeId{Tname: up.Call().DecId})}
 
 	b, err := outs.BindingPath(ref.OutputId, nil, g.types)
 	if err != nil {
-		return nil, fmt.Errorf("type of %s.%s: %w", ref.Id, ref.OutputId, err)
+		return elementType{}, fmt.Errorf("type of %s.%s: %w", ref.Id, ref.OutputId, err)
 	}
 
 	t := g.elementOf(b.Type)
 	if t == nil {
-		return nil, fmt.Errorf("%w: %s.%s is no collection", errShape, ref.Id, ref.OutputId)
+		return elementType{}, fmt.Errorf("%w: %s.%s is no collection", errShape, ref.Id, ref.OutputId)
 	}
 
-	return &syntax.StructMember{Id: elementField, Tname: t.TypeId()}, nil
+	params := []*syntax.StructMember{{Id: elementField, Tname: t.TypeId()}}
+	for _, r := range reads {
+		params = append(params, &syntax.StructMember{Id: elementField, Tname: r.TypeId()})
+	}
+
+	return elementType{params: params, reads: reads}, nil
 }
 
-// bundle writes el, v decoded, as the element bundle dir, its leaves that
-// reads holds as the writer's opts say or named by reference.
-func (w forkWriter) bundle(dir string, v any, param *syntax.StructMember, reads func(string) bool) error {
+// bundle writes v, an element of type typ, as the element bundle dir, its
+// leaves that reads holds as the writer's opts say or named by reference.
+func (w forkWriter) bundle(dir string, v any, typ elementType, reads func(string) bool) error {
 	opts := w.opts
-	opts.Reads = reads
+	opts.Reads, opts.ReadAs = reads, typ.params[1:]
 
-	refs, err := shim.WriteItem(dir, map[string]any{param.Id: v}, []*syntax.StructMember{param}, w.tbl, opts, w.staged)
+	refs, err := shim.WriteItem(dir, map[string]any{elementField: v}, typ.params[:1], w.tbl, opts, w.staged)
 	if err != nil {
 		return fmt.Errorf("write element %s: %w", dir, err)
 	}

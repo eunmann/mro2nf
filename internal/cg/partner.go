@@ -372,7 +372,7 @@ func (w forkWriter) partner(p partner, fork Fork) error {
 		return err
 	}
 
-	param, err := w.r.g.elementParam(p.ref)
+	typ, err := w.r.g.elementType(p.ref, p.reads)
 	if err != nil {
 		return err
 	}
@@ -394,7 +394,7 @@ func (w forkWriter) partner(p partner, fork Fork) error {
 			at.Index = &n
 		}
 
-		if err := w.item(p.dir(), IndexToken(ix), el, elementType{param: param, reads: p.reads}, valueJSON{Partner: &at}); err != nil {
+		if err := w.item(p.dir(), IndexToken(ix), el, typ, valueJSON{Partner: &at}); err != nil {
 			return err
 		}
 	}
