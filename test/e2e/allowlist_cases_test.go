@@ -138,6 +138,25 @@ func TestHostFileLinkedFromTwoOutputsMapsEachLink(t *testing.T) {
 	}
 }
 
+// TestPublishedFileModesCompare: a published file of mrp's content but other
+// permissions fails the comparison.
+func TestPublishedFileModesCompare(t *testing.T) {
+	ps, results := publishedPair(t)
+
+	if err := os.Chmod(filepath.Join(results, "note.txt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	reports, err := diffPublished(mustAllowlist(t), pairFixture, ps, results)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(reports) != 1 || !strings.Contains(reports[0], "published file modes differ") || !strings.Contains(reports[0], "note.txt") {
+		t.Errorf("reports %q, want one naming note.txt's mode", reports)
+	}
+}
+
 // TestUnpublishedFilesCompareByNameAndContent: a file both runtimes leave
 // unpublished matches wherever each kept it, and differs where mro2nf names
 // another file, one of other content or one that is missing.

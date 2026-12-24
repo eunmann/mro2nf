@@ -62,6 +62,10 @@ func (pub published) diff() ([]string, error) {
 		reports = append(reports, "published tree differs (-mrp +nextflow):\n"+diff)
 	}
 
+	if diff := modeDiff(pub.mrpModes, pub.nfModes); diff != "" {
+		reports = append(reports, "published file modes differ (-mrp +nextflow):\n"+diff)
+	}
+
 	mrp, err := encodeOrderedJSON(pub.mrpOuts)
 	if err != nil {
 		return nil, err
@@ -83,8 +87,54 @@ func (pub published) diff() ([]string, error) {
 // published, less what the allowlist excuses: each file tree as publishedTree
 // gives it, and each outs JSON as decodeOrderedJSON gives it.
 type published struct {
-	mrpTree, nfTree map[string]string
-	mrpOuts, nfOuts any
+	mrpTree, nfTree   map[string]string
+	mrpModes, nfModes map[string]fs.FileMode
+	mrpOuts, nfOuts   any
+}
+
+// publishedModes maps the path of every file under dir, but rootMeta's at
+// its root, to its permissions. A directory's are left out: Nextflow makes a
+// published one with the run's umask.
+func publishedModes(dir string, rootMeta []string) (map[string]fs.FileMode, error) {
+	modes := map[string]fs.FileMode{}
+
+	err := walkPublished(dir, rootMeta, func(rel, path string, emptyDir, _ bool) error {
+		if emptyDir {
+			return nil
+		}
+
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+
+		modes[rel] = info.Mode().Perm()
+
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read modes under %s: %w", dir, err)
+	}
+
+	return modes, nil
+}
+
+// modeDiff is the difference of the modes of the files in both trees; a file
+// in one alone is the trees' difference.
+func modeDiff(mrp, nf map[string]fs.FileMode) string {
+	shared := func(m, other map[string]fs.FileMode) map[string]string {
+		out := map[string]string{}
+
+		for rel, mode := range m {
+			if _, ok := other[rel]; ok {
+				out[rel] = mode.String()
+			}
+		}
+
+		return out
+	}
+
+	return cmp.Diff(shared(mrp, nf), shared(nf, mrp))
 }
 
 // loadPublished reads what the mrp pipestance ps of fixture and mro2nf's
@@ -107,6 +157,14 @@ func loadPublished(allow divergence.Allowlist, fixture, ps, results string) (pub
 	}
 
 	if pub.nfTree, err = publishedTree(results, false, meta); err != nil {
+		return published{}, err
+	}
+
+	if pub.mrpModes, err = publishedModes(filepath.Join(ps, "outs"), nil); err != nil {
+		return published{}, err
+	}
+
+	if pub.nfModes, err = publishedModes(results, meta); err != nil {
 		return published{}, err
 	}
 
