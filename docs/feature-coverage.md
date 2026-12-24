@@ -45,7 +45,8 @@ transpile or the run's PLAN, before any stage starts.
 | map call within a map call over a literal of several stages' collections (`split [A.xs, B.xs]`) | Supported | each stage fixes the inner forks of its own elements; zipped with another such literal, a fork stages only its own element of each |
 | such a map call zipped with rows of a stage's nested output (`split [A.xs, B.xs]` with `split M.xss`) | Refused | each fork would stage its whole row; return each row from its own stage and zip a literal of them |
 | one fork's collection decided by several stages, such as a stage's output returned through a sub-pipeline another stage disables | Refused | map over a collection one stage returns |
-| a literal of stages' collections and of values, within a map call a stage's output forks | Refused | return the values from a stage |
+| a literal of stages' collections and of values | Supported | the values' forks run though the stages are disabled |
+| such a literal within a map call a stage's output forks, one of whose stages is called outside that map call | Refused | call the stage within the map call, or return the literal from one |
 | empty or null split collection | Supported | typed empty result, as Martian 50ad6c0 |
 | a split source gathered over one map call and split by another | Differs | both fail; mro2nf fails at another stage (`post-outer-fork`) |
 

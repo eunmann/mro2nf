@@ -183,11 +183,14 @@ func (g *Graph) entryForks(wt Topology, scratch string) (map[string][]PlanFork, 
 	for x, r := range roots {
 		if len(r.Producers) > 0 {
 			root, ok := g.roots[r.Fqid]
-
-			switch {
-			case !r.Entry || !ok || !g.planned(root):
+			if !r.Entry || !ok {
 				continue
-			case len(g.rootCountRefs(root)) > 0:
+			}
+
+			switch stages, plan := g.writers(root); {
+			case !plan:
+				continue
+			case len(stages) > 0:
 				partial = append(partial, r)
 			default:
 				roots[x].Producers = nil
@@ -207,12 +210,16 @@ func (g *Graph) entryForks(wt Topology, scratch string) (map[string][]PlanFork, 
 		return nil, nil, err
 	}
 
+	sort.SliceStable(partial, func(i, j int) bool { return len(partial[i].Outer) < len(partial[j].Outer) })
+
 	for _, r := range partial {
 		if forks[r.Fqid], err = planned.plan(r, own[r.Fqid]); err != nil {
 			return nil, nil, err
 		}
+	}
 
-		// PLAN fixes some of its forks only, so nothing enumerates it.
+	// PLAN fixes some of their forks only, so nothing else enumerates them.
+	for _, r := range partial {
 		delete(planned.by, r.Fqid)
 	}
 

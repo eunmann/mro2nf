@@ -166,7 +166,8 @@ func (w *bindingWalk) merge(x *syntax.MergeExp, ctx []splitCtx) {
 // countReads visits what counting the forks the merge x gathers reads
 // (Graph.mergeCounted, Graph.countAt), each at the indices of the outer
 // roots the merge's constraint fixes, where the merge resolves it
-// (mergeIndices).
+// (mergeIndices), and only at the reader's own elements of the literals its
+// roots split.
 func (w *bindingWalk) countReads(x *syntax.MergeExp, ctx []splitCtx) {
 	root, ok := w.g.mergeCounted(x, w.reader.forkRoots())
 	if !ok {
@@ -181,8 +182,13 @@ func (w *bindingWalk) countReads(x *syntax.MergeExp, ctx []splitCtx) {
 	}
 
 	for _, r := range w.g.countAt(root, fixed).reads {
-		at := *r
-		at.Forks = maps.Clone(r.Forks)
+		in, ok := w.within(r.within, ctx)
+		if !ok {
+			continue
+		}
+
+		at := *r.ref
+		at.Forks = maps.Clone(r.ref.Forks)
 
 		if at.Forks == nil {
 			at.Forks = map[*syntax.CallStm]syntax.CollectionIndex{}
@@ -198,8 +204,32 @@ func (w *bindingWalk) countReads(x *syntax.MergeExp, ctx []splitCtx) {
 			}
 		}
 
-		w.visit(&at, ctx)
+		w.visit(&at, in)
 	}
+}
+
+// within is ctx and the elements at that the reader's roots split, and
+// whether any fork of the reader is at all of them.
+func (w *bindingWalk) within(at []literalAt, ctx []splitCtx) ([]splitCtx, bool) {
+	out := slices.Clip(ctx)
+
+	for _, l := range at {
+		r := w.reader.root(l.call)
+		if r == nil {
+			continue
+		}
+
+		i := slices.IndexFunc(out, func(c splitCtx) bool { return c.root == r && c.merge == nil })
+
+		switch {
+		case i < 0:
+			out = append(out, splitCtx{root: r, idx: l.idx, keys: l.keys, ord: l.ord, n: l.n})
+		case out[i].ord != l.ord:
+			return nil, false
+		}
+	}
+
+	return out, true
 }
 
 // forked is a reader root a split forks, over a collection of type typ.

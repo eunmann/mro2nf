@@ -204,7 +204,7 @@ func (g *Graph) writeForks(spec PostSpec, s *stagedStore) error {
 // posted writes the forks of every root the posting instance's stage feeds,
 // and its partner elements.
 func (w forkWriter) posted(in Instance) error {
-	for _, root := range w.r.g.fedBy(in.Node) {
+	for _, root := range w.r.g.writtenBy(in.Node) {
 		if err := w.root(root, counted{fork: in.Fork, lens: in.Lens}); err != nil {
 			return err
 		}
@@ -221,7 +221,7 @@ func (g *Graph) PostEntry(forks string) error {
 	w := forkWriter{r: &resolver{g: g, st: emptyStore{}}, dir: forks}
 
 	for _, root := range g.sortedRoots() {
-		if !g.planned(root) {
+		if _, plan := g.writers(root); !plan {
 			continue
 		}
 
@@ -304,7 +304,9 @@ func (w forkWriter) root(root *syntax.CallGraphStage, fixed counted) error {
 
 // level enumerates root's outer parts one root at a time: a part the
 // posting instance's fork fixes, or every index of an outer root, from the
-// call graph and what the task staged.
+// call graph and what the task staged. Under a prefix where another stage
+// fixes the next outer root's forks, that stage or a later one writes
+// root's, but for those the writer's own outs fix, which it fails on.
 func (w forkWriter) level(root *syntax.CallGraphStage, fixed, prefix counted, rest syntax.ForkRootList, names []string) error {
 	if len(rest) == 0 {
 		return w.elements(root, prefix, names)
@@ -314,6 +316,11 @@ func (w forkWriter) level(root *syntax.CallGraphStage, fixed, prefix counted, re
 
 	if i, ok := fixed.fork.rootPos(o); ok {
 		return w.level(root, fixed, prefix.with(Part{Root: o, Index: fixed.fork[i].Index}, fixed.lens[i]), rest[1:], names)
+	}
+
+	at := prefix.fork.indexMap()
+	if fixing := w.r.g.countAt(o, at).stages; len(fixing) > 0 && !slices.Contains(fixing, w.node) && !slices.Contains(w.r.g.countAt(root, at).stages, w.node) {
+		return nil
 	}
 
 	idx, err := w.r.sourceIndices(o, prefix.fork)

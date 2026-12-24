@@ -189,8 +189,9 @@ pipeline PASS(
 `
 
 // TestTopologyRefusesSharedForks: a fork whose count two stages decide
-// between them, and an entry-fixed element within a map call a stage feeds,
-// which neither a post nor PLAN enumerates, are refused by name.
+// between them, one whose rows would each stage a collection, and one of a
+// stage not forked on the map call whose forks another fixes, which no post
+// enumerates, are refused by name.
 func TestTopologyRefusesSharedForks(t *testing.T) {
 	for want, src := range map[string]string{
 		"the count of one fork reads several of them": `
@@ -266,7 +267,7 @@ pipeline P()
 
 call P()
 `,
-		"some elements read none of them": `
+		"P.A is not forked on P.ROW": `
 pipeline ROW(
     in int[] xs,
     in int   n,
@@ -312,6 +313,61 @@ call P()
 		if _, err := g.Topology(); !errors.Is(err, ErrShapeUnsupported) || !strings.Contains(err.Error(), want) {
 			t.Errorf("Topology = %v, want ErrShapeUnsupported naming %q", err, want)
 		}
+	}
+}
+
+// TestTopologyGatedFeeders: the forks a literal's values fix have a writer
+// that runs wherever they do: PLAN, or the stage that fixes the map call
+// around them.
+func TestTopologyGatedFeeders(t *testing.T) {
+	topo := fixtureTopology(t, "gated_feeders")
+
+	type feeders struct {
+		Producers []string
+		Entry     bool
+	}
+
+	const top = "GATED_FEEDERS."
+
+	want := map[string]feeders{
+		top + "ROW.SAME.WORK":  {[]string{top + "ROW.OFF.LIST"}, false},
+		top + "ROW.MIXED.WORK": {[]string{top + "ROW.OFF.LIST", top + "ROW.LIST"}, true},
+		top + "FED.MIXED.WORK": {[]string{top + "FED.OFF.LIST", top + "FED.LIST", top + "LIST"}, false},
+		top + "DEEP.SUM":       {[]string{top + "NONE.LIST"}, true},
+		top + "DEEP.SUM.WORK":  {[]string{top + "NONE.LIST"}, true},
+	}
+
+	got := map[string]feeders{}
+
+	for _, r := range topo.Roots {
+		if _, ok := want[r.Fqid]; ok {
+			got[r.Fqid] = feeders{r.Producers, r.Entry}
+		}
+	}
+
+	if d := cmp.Diff(want, got); d != "" {
+		t.Errorf("feeders (-want +got):\n%s", d)
+	}
+}
+
+// TestPostWritesTheForksValuesFix: LIST, which fixes FED's rows, writes the
+// forks each row's values fix, which no other post writes.
+func TestPostWritesTheForksValuesFix(t *testing.T) {
+	f := loadFixture(t, "gated_feeders")
+
+	const root = "GATED_FEEDERS.FED.MIXED.WORK"
+
+	forks := f.post(f.outs("GATED_FEEDERS.LIST", nil, `{"xs":[0,1,2],"xss":[]}`))
+
+	items := elementItems(t, forks, root)
+	got := make([]string, len(items))
+
+	for i, it := range items {
+		got[i] = itemName(it)
+	}
+
+	if d := cmp.Diff([]string{"0000.0002.0000", "0000.0002.0001", "0001.0002.0000", "0001.0002.0001", "0002.0002.0000", "0002.0002.0001"}, got); d != "" {
+		t.Errorf("LIST's forks of %s (-want +got):\n%s", root, d)
 	}
 }
 

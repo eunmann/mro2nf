@@ -28,8 +28,8 @@ import (
 // its reader stages from the chunks' work dirs (#562), and
 // split_forward_file's split names its input by reference in each chunk's
 // def, which each chunk and the join stage from GEN's work dir; gate_mapped
-// joins each fork to its own flag's instance, and fork_feeders mixes the
-// forks several posts and PLAN write. Their calls are small, so each task writes the call into its
+// joins each fork to its own flag's instance, and fork_feeders and
+// gated_feeders mix the forks several posts and PLAN write. Their calls are small, so each task writes the call into its
 // script; staged_call's incompressible entry label pushes the call's
 // encoding past cg.MaxValueBytes, so each task stages the call.b64 the driver wrote once
 // (CALL), whose path every task's meta holds.
@@ -54,6 +54,7 @@ func TestResumeCachesEverything(t *testing.T) {
 		{"split_forward_file", "split_forward_file", nil},
 		{"gate_mapped", "gate_mapped", nil},
 		{"fork_feeders", "fork_feeders", nil},
+		{"gated_feeders", "gated_feeders", nil},
 		{"staged_call", "struct_input", map[string]any{"s": 10, "l": incompressible(2 * cg.MaxValueBytes), "x": 5}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

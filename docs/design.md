@@ -64,7 +64,9 @@ graph to what tasks exchange:
 - per fork root: what fixes its forks, the entry or a stage, found by walking
   Martian's compiled split source as `mrp`'s fork expansion does. Over a
   literal of several stages' collections, each stage fixes the forks of its
-  own elements and the entry those of the others.
+  own elements. Those of the others are written by whatever fixes the
+  innermost map call around them, a stage or the entry, so they run though
+  the literal's stages are disabled.
 
 Each read carries [`ReadPattern`](../internal/cg/align.go)s that say which
 upstream instances a reader instance reads. A split over another map call's

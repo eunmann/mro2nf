@@ -156,7 +156,7 @@ func (g *Graph) literalRefs(root *syntax.CallGraphStage) []*syntax.RefExp {
 		ref, gate, ok := partnerSource(&syntax.SplitExp{Value: v})
 
 		switch {
-		case splits == 0 && ok && (gate == nil || g.allGatedBy([]string{ref.Id}, gate)):
+		case splits == 0 && ok && (gate == nil || g.allGatedBy([]string{ref.Id}, gate, nil)):
 			out = append(out, ref)
 		case len(v.FindRefs()) > 0:
 			whole = false

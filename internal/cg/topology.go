@@ -95,12 +95,13 @@ type Read struct {
 }
 
 // TopoRoot is one fork root: the outer roots its fork set varies with, the
-// stages whose outs fix its forks, each under its own outer forks, none
-// when the invocation's entry values do, whether its forks are a map's
-// keys, not an array's positions, and whether the call fixes them at
-// exactly one under every outer fork, or at none whatever its gates hold.
+// stages whose posts write its forks, each those of some outer forks
+// (Graph.writers), none when the invocation's entry values fix all, whether
+// its forks are a map's keys, not an array's positions, and whether the call
+// fixes them at exactly one under every outer fork, or at none whatever its
+// gates hold.
 // Entry is whether PLAN writes forks of a root stages feed: those the entry
-// fixes under some outer fork (Graph.planned), or every one, in an
+// fixes under some outer fork (Graph.writers), or every one, in an
 // invocation where no stage fixes any (Source.Witness).
 type TopoRoot struct {
 	Fqid      string   `json:"fqid"`
@@ -181,8 +182,9 @@ func (g *Graph) topoRoot(root *syntax.CallGraphStage) (TopoRoot, error) {
 	}
 
 	sp := root.Split()
-	r := TopoRoot{Fqid: root.Fqid, Outer: fqids(g.outerRoots(root)), Producers: g.rootCountRefs(root), Keyed: sp != nil && sp.Source.CallMode() == syntax.ModeMapCall}
-	r.Entry = len(r.Producers) > 0 && g.planned(root)
+	stages, plan := g.writers(root)
+	r := TopoRoot{Fqid: root.Fqid, Outer: fqids(g.outerRoots(root)), Producers: stages, Keyed: sp != nil && sp.Source.CallMode() == syntax.ModeMapCall}
+	r.Entry = len(stages) > 0 && plan
 	r.Single = single(root)
 	r.Empty = sp != nil && emptySource(sp, sp.Source)
 
@@ -197,32 +199,54 @@ func single(root *syntax.CallGraphStage) bool {
 }
 
 // soleFeeders fails unless one writer, a stage's post or PLAN, enumerates
-// root's forks under each outer fork (Graph.writes) of a root whose forks
-// several stages fix. A stage enumerates the forks of the outer roots it is
-// not forked on, so the entry must fix those, and it posts each of its
-// elements once, so it is forked on no other root.
+// root's forks under each outer fork (Graph.writers) of a root whose forks
+// several stages fix, or whose forks the call graph fixes under some outer
+// fork and a stage under another. A stage enumerates the forks of the outer
+// roots it is not forked on, so the entry or its own outs must fix those,
+// and it posts each of its elements once, so it is forked on no other root.
 func (g *Graph) soleFeeders(root *syntax.CallGraphStage) error {
 	c := g.rootCount(root)
-	if len(c.stages) <= 1 {
+	if c.joint {
+		return sharedForks(root, c.stages, "the count of one fork reads several of them")
+	}
+
+	outer := g.outerRoots(root)
+
+	if len(c.stages) > 1 || c.static {
+		if err := g.enumerate(root, c.stages, outer); err != nil {
+			return err
+		}
+	}
+
+	if len(c.stages) > 0 && !c.static {
 		return nil
 	}
 
-	refuse := func(format string, args ...any) error {
-		return fmt.Errorf("%w: the forks of %s are fixed by the outs of %s: %s; map over a collection one stage returns", ErrShapeUnsupported,
-			root.Fqid, strings.Join(c.stages, " and "), fmt.Sprintf(format, args...))
+	for i, o := range slices.Backward(outer) {
+		oc := g.rootCount(o)
+		if err := g.enumerate(root, oc.stages, outer[:i]); err != nil {
+			return err
+		}
+
+		if len(oc.stages) > 0 && !oc.static {
+			break
+		}
 	}
 
-	if c.joint {
-		return refuse("the count of one fork reads several of them")
-	}
+	return nil
+}
 
-	if c.static && !g.planned(root) {
-		return refuse("some elements read none of them, within a map call whose forks a stage's outs fix")
-	}
+func sharedForks(root *syntax.CallGraphStage, stages []string, format string, args ...any) error {
+	return fmt.Errorf("%w: the forks of %s are fixed by the outs of %s: %s; map over a collection one stage returns", ErrShapeUnsupported,
+		root.Fqid, strings.Join(stages, " and "), fmt.Sprintf(format, args...))
+}
 
+// enumerate fails unless each of stages enumerates the forks of the outer
+// roots before of root, and posts each fork of root once.
+func (g *Graph) enumerate(root *syntax.CallGraphStage, stages []string, before syntax.ForkRootList) error {
 	outer := fqids(g.outerRoots(root))
 
-	for _, p := range c.stages {
+	for _, p := range stages {
 		st, err := g.Stage(p)
 		if err != nil {
 			return err
@@ -230,12 +254,12 @@ func (g *Graph) soleFeeders(root *syntax.CallGraphStage) error {
 
 		own := fqids(st.ForkRoots())
 		if i := slices.IndexFunc(own, func(r string) bool { return !slices.Contains(outer, r) }); i >= 0 {
-			return refuse("%s is forked on %s, which they do not vary with", p, own[i])
+			return sharedForks(root, stages, "%s is forked on %s, which they do not vary with", p, own[i])
 		}
 
-		for _, o := range g.outerRoots(root) {
-			if !slices.Contains(own, o.Fqid) && len(g.rootCountRefs(o)) > 0 {
-				return refuse("%s is not forked on %s, whose forks a stage's outs fix", p, o.Fqid)
+		for _, o := range before {
+			if !slices.Contains(own, o.Fqid) && slices.ContainsFunc(g.rootCountRefs(o), func(s string) bool { return s != p }) {
+				return sharedForks(root, stages, "%s is not forked on %s, whose forks a stage's outs fix", p, o.Fqid)
 			}
 		}
 	}

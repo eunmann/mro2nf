@@ -64,7 +64,7 @@ func (g *Graph) postReaders(st *syntax.CallGraphStage) (postReaders, error) {
 		out.Outs = append(out.Outs, p.Id)
 	}
 
-	for _, root := range g.fedBy(st.Fqid) {
+	for _, root := range g.writtenBy(st.Fqid) {
 		out.Roots = append(out.Roots, fedRoot{Root: g.rootKey(root), Outer: g.rootKeys(g.outerRoots(root))})
 	}
 
@@ -124,6 +124,16 @@ func (g *Graph) fedBy(node string) []*syntax.CallGraphStage {
 	}
 
 	return out
+}
+
+// writtenBy are the roots node's post writes forks of (writers), in fqid
+// order.
+func (g *Graph) writtenBy(node string) []*syntax.CallGraphStage {
+	return slices.DeleteFunc(g.sortedRoots(), func(root *syntax.CallGraphStage) bool {
+		stages, _ := g.writers(root)
+
+		return !slices.Contains(stages, node)
+	})
 }
 
 // gatedBy yields each disable binding, of the stages in fqid order, that

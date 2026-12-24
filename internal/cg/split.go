@@ -258,7 +258,7 @@ func (r *resolver) ownSource(root *syntax.CallGraphStage, outer Fork) (*syntax.R
 	}
 
 	v := s.Value
-	for d, ok := v.(*syntax.DisabledExp); ok && r.g.allGatedBy(refIDs(d.Value), d.Disabled); d, ok = v.(*syntax.DisabledExp) {
+	for d, ok := v.(*syntax.DisabledExp); ok && r.g.allGatedBy(refIDs(d.Value), d.Disabled, outer); d, ok = v.(*syntax.DisabledExp) {
 		v = d.Value
 	}
 
