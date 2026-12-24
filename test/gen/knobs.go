@@ -128,4 +128,7 @@ const (
 	maxShapeForks     = 4
 	pctLiteralElement = 30
 	pctReadGated      = 40
+	pctZipLiterals    = 40
+	pctGatedElement   = 40
+	pctRepeatElement  = 15
 )

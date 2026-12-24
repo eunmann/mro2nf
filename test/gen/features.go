@@ -161,6 +161,8 @@ func callShapeFeatures(p *Program, pl *Pipeline, c *Call, sub *Pipeline, f map[s
 		for name, is := range map[string]bool{
 			"shape:gate-by-literal":        gates && literal,
 			"shape:split-literal-of-calls": splits && literal,
+			"shape:gated-literal-element":  splits && gatedElement(pl, b),
+			"shape:zip-literals-of-calls":  splits && literal && zipsLiteral(c, b),
 			"shape:gate-by-map-call":       gates && from != nil && from.IsMap(),
 		} {
 			if is {
@@ -169,6 +171,21 @@ func callShapeFeatures(p *Program, pl *Pipeline, c *Call, sub *Pipeline, f map[s
 			}
 		}
 	}
+}
+
+// gatedElement reports whether an element of b's literal reads a call that
+// a flag disables.
+func gatedElement(pl *Pipeline, b *Binding) bool {
+	return slices.ContainsFunc(b.Value.Elems, func(e *Expr) bool {
+		from := callByID(pl, e.Ref)
+
+		return from != nil && from.Disabled != nil
+	})
+}
+
+// zipsLiteral reports whether c splits another literal beside b's.
+func zipsLiteral(c *Call, b *Binding) bool {
+	return slices.ContainsFunc(c.Bindings, func(o *Binding) bool { return o != b && o.Split && len(o.Value.Elems) > 0 })
 }
 
 // inputUses reports whether pl's input name gates a call of pl, and whether

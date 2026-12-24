@@ -228,44 +228,71 @@ func (pg *pipeGen) gateByLiteral() {
 
 // splitLiteralOfCalls maps a sub pipeline, which maps a stage over the
 // collection it is given, over a literal of calls' collections and
-// literals.
+// literals, some calls disabled when they run, and, for some, zipped with
+// another such literal.
 func (pg *pipeGen) splitLiteralOfCalls() {
 	g := pg.g
 	coll := Type{Base: g.randBase(), Arr: 1}
 	each := Type{Base: coll.Base}
 
 	pl := &Pipeline{Name: g.name("P"), In: []Param{{Name: g.name("p"), Type: coll}}}
-	st := g.shapeStage([]Param{{Name: g.name("i"), Type: each}}, Type{})
-	sub := &pipeGen{g: g, p: pl, modes: map[string]forkMode{}}
-	sub.addShapeCall(&Call{
-		Callee: st.Name, ID: st.Name,
-		Bindings: []*Binding{{Name: st.In[0].Name, Split: true, Value: ref(selfRef, pl.In[0].Name)}},
-	}, forkArray)
-	g.prog.Pipelines = append(g.prog.Pipelines, pl)
+	in := []Param{{Name: g.name("i"), Type: each}}
 
-	t, lit := coll.ArrayOf(), &Expr{Kind: ExprArray}
+	if g.chance(pctZipLiterals) {
+		pl.In = append(pl.In, Param{Name: g.name("p"), Type: coll})
+		in = append(in, Param{Name: g.name("i"), Type: each})
+	}
+
+	st := g.shapeStage(in, Type{})
+	stage := &Call{Callee: st.Name, ID: st.Name}
+
 	n := g.between(minShapeForks, maxShapeForks)
+	t, kind := coll.ArrayOf(), ExprArray
+
+	var keys []string
 
 	if g.chance(pctSplitMap) {
 		t, _ = coll.MapOf()
-		lit.Kind, lit.Keys = ExprMap, g.drawKeys(n, t)
+		kind, keys = ExprMap, g.drawKeys(n, t)
 	}
 
+	call := &Call{Callee: pl.Name, ID: pl.Name}
+
+	for i, p := range pl.In {
+		stage.Bindings = append(stage.Bindings, &Binding{Name: in[i].Name, Split: true, Value: ref(selfRef, p.Name)})
+		call.Bindings = append(call.Bindings, &Binding{Name: p.Name, Split: true, Value: &Expr{Kind: kind, Keys: keys, Elems: pg.collections(coll, n)}})
+	}
+
+	sub := &pipeGen{g: g, p: pl, modes: map[string]forkMode{}}
+	sub.addShapeCall(stage, forkArray)
+	g.prog.Pipelines = append(g.prog.Pipelines, pl)
+
+	pg.addShapeCall(call, modeOf(t))
+}
+
+// collections are n collections of type coll, the first a call's.
+func (pg *pipeGen) collections(coll Type, n int) []*Expr {
+	g := pg.g
 	fromCall := func(s source) bool { return s.typ == coll && s.kind == srcOut && pg.modes[s.expr.Ref] == forkNone }
+
+	out := make([]*Expr, 0, n)
 
 	for i := range n {
 		switch s, ok := pg.pickSource(fromCall); {
 		case i > 0 && g.chance(pctLiteralElement):
-			lit.Elems = append(lit.Elems, g.literal(coll))
+			out = append(out, g.literal(coll))
 		case ok && g.chance(pctFanInSource):
-			lit.Elems = append(lit.Elems, s.expr)
+			out = append(out, s.expr)
+		case i > 0 && g.chance(pctRepeatElement):
+			out = append(out, out[g.index(i)])
+		case g.chance(pctGatedElement):
+			off := pg.callFor(boolType())
+			out = append(out, pg.callFor(coll))
+			pg.p.Calls[len(pg.p.Calls)-1].Disabled = off
 		default:
-			lit.Elems = append(lit.Elems, pg.callFor(coll))
+			out = append(out, pg.callFor(coll))
 		}
 	}
 
-	pg.addShapeCall(&Call{
-		Callee: pl.Name, ID: pl.Name,
-		Bindings: []*Binding{{Name: pl.In[0].Name, Split: true, Value: lit}},
-	}, modeOf(t))
+	return out
 }
