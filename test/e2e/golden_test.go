@@ -207,6 +207,7 @@ var goldenCases = []goldenCase{
 	{"fork_indep_call", "fork_indep_call", "expected/outs.json"},
 	{"fork_disabled_sub", "fork_disabled_sub", "expected/outs.json"},
 	{"fork_disabled_skip", "fork_disabled_skip", "expected/outs.json"},
+	{"fork_feeders", "fork_feeders", "expected/outs.json"},
 	{"fork_fanout", "fork_fanout", "expected/outs.json"},
 	// #59: a declared but never-called pipeline containing a map call.
 	{"dead_map_pipe", "dead_map_pipe", "expected/outs.json"},

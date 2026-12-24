@@ -111,12 +111,13 @@ func splitType(sp *syntax.SplitExp) string {
 	return sp.Type.String()
 }
 
-// fedBy are the roots whose forks node's outs fix, in fqid order.
+// fedBy are the roots whose forks node's outs fix, all or those under some
+// outer forks, in fqid order.
 func (g *Graph) fedBy(node string) []*syntax.CallGraphStage {
 	var out []*syntax.CallGraphStage
 
 	for _, root := range g.sortedRoots() {
-		if p, ok := g.Producer(root); ok && p == node {
+		if slices.Contains(g.rootCountRefs(root), node) {
 			out = append(out, root)
 		}
 	}

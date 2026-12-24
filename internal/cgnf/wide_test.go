@@ -252,7 +252,7 @@ func entryFedRoots(t *testing.T, dir string) int {
 	n := 0
 
 	for _, r := range p.topo.Roots {
-		if r.Producer == "" {
+		if len(r.Producers) == 0 {
 			n++
 		}
 	}

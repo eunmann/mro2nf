@@ -85,27 +85,32 @@ type Read struct {
 }
 
 // TopoRoot is one fork root: the outer roots its fork set varies with, the
-// stage whose outs fix its forks, or "" when the invocation's entry values
-// do, whether its forks are a map's keys, not an array's positions, and
-// whether the call fixes them at exactly one under every outer fork, or at
-// none whatever its gates hold. Entry is whether an invocation's entry can
-// fix the forks of a root the witness's stage does (Source.Witness).
+// stages whose outs fix its forks, each under its own outer forks, none
+// when the invocation's entry values do, whether its forks are a map's
+// keys, not an array's positions, and whether the call fixes them at
+// exactly one under every outer fork, or at none whatever its gates hold.
+// Entry is whether PLAN writes forks of a root stages feed: those the entry
+// fixes under some outer fork (Graph.planned), or every one, in an
+// invocation where no stage fixes any (Source.Witness).
 type TopoRoot struct {
-	Fqid     string   `json:"fqid"`
-	Outer    []string `json:"outer"`
-	Producer string   `json:"producer"`
-	Keyed    bool     `json:"keyed"`
-	Single   bool     `json:"single,omitempty"`
-	Empty    bool     `json:"empty,omitempty"`
-	Entry    bool     `json:"entry,omitempty"`
+	Fqid      string   `json:"fqid"`
+	Outer     []string `json:"outer"`
+	Producers []string `json:"producers"`
+	Keyed     bool     `json:"keyed"`
+	Single    bool     `json:"single,omitempty"`
+	Empty     bool     `json:"empty,omitempty"`
+	Entry     bool     `json:"entry,omitempty"`
 }
 
+// planned reports whether PLAN writes forks of r.
+func (r TopoRoot) planned() bool { return len(r.Producers) == 0 || r.Entry }
+
 // Topology computes g's topology, failing on a shape whose data the
-// stage tasks cannot exchange: a fork root whose forks several stages fix,
-// a disable binding that reads several stages, or a stage forked on roots
-// the gated node is not, or is forked on a root whose forks that stage
-// cannot enumerate (gateRoots), or a fork root's outer root that a node
-// forked on it is not forked on first.
+// stage tasks cannot exchange: a fork whose forks of a root several stages
+// fix at once, or that no one stage enumerates (soleFeeders), a disable
+// binding a fork of which no one stage decides, or whose fork one cannot
+// tell (gateOf), or a fork root's outer root that a node forked on it is
+// not forked on first.
 func (g *Graph) Topology() (Topology, error) {
 	t := Topology{}
 
@@ -161,17 +166,71 @@ func (g *Graph) readsOf(node string) []Read {
 }
 
 func (g *Graph) topoRoot(root *syntax.CallGraphStage) (TopoRoot, error) {
-	if refs := g.rootCountRefs(root); len(refs) > 1 {
-		return TopoRoot{}, fmt.Errorf("%w: the forks of %s are fixed by the outs of %s", ErrShapeUnsupported, root.Fqid, strings.Join(refs, " and "))
+	if err := g.soleFeeders(root); err != nil {
+		return TopoRoot{}, err
 	}
 
 	sp := root.Split()
-	r := TopoRoot{Fqid: root.Fqid, Outer: fqids(g.outerRoots(root)), Keyed: sp != nil && sp.Source.CallMode() == syntax.ModeMapCall}
-	r.Producer, _ = g.Producer(root)
-	r.Single = sp != nil && sp.Source.KnownLength() && (sp.Source.ArrayLength() == 1 || len(sp.Source.Keys()) == 1)
+	r := TopoRoot{Fqid: root.Fqid, Outer: fqids(g.outerRoots(root)), Producers: g.rootCountRefs(root), Keyed: sp != nil && sp.Source.CallMode() == syntax.ModeMapCall}
+	r.Entry = len(r.Producers) > 0 && g.planned(root)
+	r.Single = single(root)
 	r.Empty = sp != nil && emptySource(sp, sp.Source)
 
 	return r, nil
+}
+
+// single reports whether the call graph fixes root's forks at one.
+func single(root *syntax.CallGraphStage) bool {
+	sp := root.Split()
+
+	return sp != nil && sp.Source.KnownLength() && (sp.Source.ArrayLength() == 1 || len(sp.Source.Keys()) == 1)
+}
+
+// soleFeeders fails unless one writer, a stage's post or PLAN, enumerates
+// root's forks under each outer fork (Graph.writes) of a root whose forks
+// several stages fix. A stage enumerates the forks of the outer roots it is
+// not forked on, so the entry must fix those, and it posts each of its
+// elements once, so it is forked on no other root.
+func (g *Graph) soleFeeders(root *syntax.CallGraphStage) error {
+	c := g.rootCount(root)
+	if len(c.stages) <= 1 {
+		return nil
+	}
+
+	refuse := func(format string, args ...any) error {
+		return fmt.Errorf("%w: the forks of %s are fixed by the outs of %s: %s; map over a collection one stage returns", ErrShapeUnsupported,
+			root.Fqid, strings.Join(c.stages, " and "), fmt.Sprintf(format, args...))
+	}
+
+	if c.joint {
+		return refuse("the count of one fork reads several of them")
+	}
+
+	if c.static && !g.planned(root) {
+		return refuse("some elements read none of them, within a map call whose forks a stage's outs fix")
+	}
+
+	outer := fqids(g.outerRoots(root))
+
+	for _, p := range c.stages {
+		st, err := g.Stage(p)
+		if err != nil {
+			return err
+		}
+
+		own := fqids(st.ForkRoots())
+		if i := slices.IndexFunc(own, func(r string) bool { return !slices.Contains(outer, r) }); i >= 0 {
+			return refuse("%s is forked on %s, which they do not vary with", p, own[i])
+		}
+
+		for _, o := range g.outerRoots(root) {
+			if !slices.Contains(own, o.Fqid) && len(g.rootCountRefs(o)) > 0 {
+				return refuse("%s is not forked on %s, whose forks a stage's outs fix", p, o.Fqid)
+			}
+		}
+	}
+
+	return nil
 }
 
 // emptySource reports whether src, the source of split sp, expands to no
@@ -482,15 +541,15 @@ var errUncovered = errors.New("the invocation's call graph is not within the tra
 // Covers checks that every node, fork root and read of r is one of t's: the
 // stage nodes of r with the same stage, forked on t's roots or, where t's
 // node is Collapsible, fewer, reading no stage outs and gated by no stage
-// t's does not, and every fork root fed by the same producer, varying with
-// the same outer roots. A node forked on fewer is one Martian found
-// constant across the others, which an entry value can make it (#621); the
-// driver runs it once per fork of those it keeps (PlanNode.Collapse), which
-// it is wired for only where a variant of the witness shows it can be. An
-// entry-fed root may vary with
-// fewer: nested entry collections all of one length are a source of known
-// length, which varies with none (syntax InnerMapSource), and the plan
-// repeats its forks under every outer fork (entryForks). Of a node r
+// t's does not, and every fork root fed by no stage t's is not, or by PLAN
+// where PLAN feeds t's (Entry), varying with the same outer roots. A node
+// forked on fewer is one Martian found constant across the others, which an
+// entry value can make it (#621); the driver runs it once per fork of those
+// it keeps (PlanNode.Collapse), which it is wired for only where a variant
+// of the witness shows it can be. An entry-fed root may vary with fewer:
+// nested entry collections all of one length are a source of known length,
+// which varies with none (syntax InnerMapSource), and the plan repeats its
+// forks under every outer fork (entryForks). Of a node r
 // disables outright, or forks on a root of no fork, only its presence
 // counts, and so do the roots only such nodes are forked on: it runs at no
 // fork, as the plan gives the root no fork either.
@@ -500,10 +559,10 @@ func (t Topology) Covers(r Topology) error {
 
 	for _, rr := range r.Roots {
 		if live[rr.Fqid] && !slices.ContainsFunc(t.Roots, func(x TopoRoot) bool {
-			return x.Fqid == rr.Fqid && (x.Producer == rr.Producer || (x.Entry && rr.Producer == "")) &&
-				(slices.Equal(x.Outer, rr.Outer) || (rr.Producer == "" && subset(x.Outer, rr.Outer)))
+			return x.Fqid == rr.Fqid && subset(x.Producers, rr.Producers) && (x.planned() || !rr.planned()) &&
+				(slices.Equal(x.Outer, rr.Outer) || (len(rr.Producers) == 0 && subset(x.Outer, rr.Outer)))
 		}) {
-			errs = append(errs, fmt.Errorf("%w: fork root %s fed by %q varying with %v", errUncovered, rr.Fqid, rr.Producer, rr.Outer))
+			errs = append(errs, fmt.Errorf("%w: fork root %s fed by %q varying with %v", errUncovered, rr.Fqid, rr.Producers, rr.Outer))
 		}
 	}
 
@@ -518,13 +577,13 @@ func (t Topology) Covers(r Topology) error {
 // lacks: the reads of each node v runs at some fork and t holds, and of the
 // pipeline outs, a read of a node t's reader reads too widened to v's fields
 // and instances; whether v forks a node on fewer of its roots
-// (Collapsible); and of each root a stage fixes the forks of in t, whether
-// v's entry does (Entry).
+// (Collapsible); and of each root stages fix the forks of in t, whether PLAN
+// writes any of v's (Entry).
 func (t Topology) withVariant(v Topology) Topology {
 	t.Nodes, t.Roots = slices.Clone(t.Nodes), slices.Clone(t.Roots)
 
 	for x, r := range t.Roots {
-		if r.Producer != "" && slices.ContainsFunc(v.Roots, func(vr TopoRoot) bool { return vr.Fqid == r.Fqid && vr.Producer == "" }) {
+		if len(r.Producers) > 0 && slices.ContainsFunc(v.Roots, func(vr TopoRoot) bool { return vr.Fqid == r.Fqid && vr.planned() }) {
 			t.Roots[x].Entry = true
 		}
 	}
@@ -769,9 +828,9 @@ func subset[T comparable](have, want []T) bool {
 // producers of its fork roots, its gates, the stages it zips and its
 // preflights, visiting in fqid order.
 func dependencyOrder(nodes map[string]TopoNode, roots []TopoRoot) []TopoNode {
-	producer := map[string]string{}
+	producers := map[string][]string{}
 	for _, r := range roots {
-		producer[r.Fqid] = r.Producer
+		producers[r.Fqid] = r.Producers
 	}
 
 	done := map[string]bool{}
@@ -792,7 +851,9 @@ func dependencyOrder(nodes map[string]TopoNode, roots []TopoRoot) []TopoNode {
 		}
 
 		for _, r := range n.Roots {
-			visit(producer[r])
+			for _, p := range producers[r] {
+				visit(p)
+			}
 		}
 
 		for _, gate := range n.Gates {

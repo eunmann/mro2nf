@@ -298,7 +298,7 @@ func (p *project) consumed(fqid string) (bool, bool, bool) {
 		gates = gates || slices.ContainsFunc(n.Gates, func(g cg.Gate) bool { return g.Node == fqid })
 	}
 
-	forks := slices.ContainsFunc(p.topo.Roots, func(r cg.TopoRoot) bool { return r.Producer == fqid })
+	forks := slices.ContainsFunc(p.topo.Roots, func(r cg.TopoRoot) bool { return slices.Contains(r.Producers, fqid) })
 
 	for _, n := range p.topo.Nodes {
 		forks = forks || slices.ContainsFunc(n.Zips, func(z cg.Zip) bool { return z.Node == fqid })

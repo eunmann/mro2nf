@@ -202,7 +202,7 @@ func (p *project) input(w *wiring, n cg.TopoNode, run, fields string) string {
 	var at []int
 
 	for x, r := range n.Roots {
-		if p.roots[r].Producer == "" {
+		if len(p.roots[r].Producers) == 0 {
 			at = append(at, x)
 		}
 	}
@@ -306,22 +306,25 @@ func positions(roots, xs []string) []int {
 
 // forkOn extends node n's instances, inst, by one of its roots. An
 // entry-fed root's forks are PLAN's records, passed as values; a stage-fed
-// root's are the element items its producer posted, and PLAN's records
-// where an invocation's entry can fix them (TopoRoot.Entry), which PLAN
-// writes only then and its producer posts none. A root in zr takes its
-// index token.
+// root's are the element items its producers posted, each those of its own
+// outer forks, and PLAN's records where an invocation's entry can fix some
+// (TopoRoot.Entry), which no producer posts. A root in zr takes its index
+// token.
 func (p *project) forkOn(w *wiring, inst string, n cg.TopoNode, root string, zr []string) string {
 	r := p.roots[root]
 
-	var src string
+	srcs := make([]string, 0, len(r.Producers)+1)
+	for _, prod := range r.Producers {
+		srcs = append(srcs, p.elements(w, r, prod))
+	}
 
-	switch {
-	case r.Producer == "":
-		src = entryRoot(w, root)
-	case r.Entry:
-		src = fmt.Sprintf("%s.mix(%s)", p.elements(w, r), entryRoot(w, root))
-	default:
-		src = p.elements(w, r)
+	if len(r.Producers) == 0 || r.Entry {
+		srcs = append(srcs, entryRoot(w, root))
+	}
+
+	src := srcs[0]
+	if len(srcs) > 1 {
+		src += ".mix(" + strings.Join(srcs[1:], ", ") + ")"
 	}
 
 	return fmt.Sprintf("FORK(%s, %s, %s, %t)", inst, src, ilist(positions(n.Roots, r.Outer)), slices.Contains(zr, root))
@@ -336,11 +339,11 @@ func (p *project) zip(w *wiring, inst string, z cg.Zip, n cg.TopoNode, zr []stri
 		gstr(cg.PartnerDir(z.Root, z.Node, z.Output)), slices.Index(zr, z.Root), gstr(cg.AbsentName))
 }
 
-// elements is the channel of root's fork element items its producer
+// elements is the channel of r's fork element items its producer fqid
 // posted: an outer root the producer is forked on takes the producer's
 // ordinal for it, any other the ordinal the item's name carries.
-func (p *project) elements(w *wiring, r cg.TopoRoot) string {
-	prod := p.index[r.Producer]
+func (p *project) elements(w *wiring, r cg.TopoRoot, fqid string) string {
+	prod := p.index[fqid]
 
 	return fmt.Sprintf("ELEMENTS(%s, %s, %s, %t)", w.use(forksOf(prod)), gstr(r.Fqid), ilist(positions(p.topo.Nodes[prod].Roots, r.Outer)), r.Keyed)
 }

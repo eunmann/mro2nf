@@ -117,6 +117,134 @@ func (g *Graph) ownSource(root *syntax.CallGraphStage, ref *syntax.RefExp) bool 
 	return ok && own.OutputId == ref.OutputId
 }
 
+// literalRefs are the stage outputs root's forks come from where its split
+// source is a literal of collections that map calls around it split: each
+// element's fork elements carry its output's elements, read through the
+// gate that disables its stage too, if any. It is none where any element is
+// neither such an output nor fixed by the call graph.
+func (g *Graph) literalRefs(root *syntax.CallGraphStage) []*syntax.RefExp {
+	sp := root.Split()
+	if sp == nil || len(g.rootCountRefs(root)) == 0 {
+		return nil
+	}
+
+	if _, ok := sp.Value.(*syntax.SplitExp); !ok {
+		return nil
+	}
+
+	var out []*syntax.RefExp
+
+	whole := true
+
+	literalLeaves(sp.Value, 0, func(v syntax.Exp, splits int) syntax.Exp {
+		ref, gate, ok := partnerSource(&syntax.SplitExp{Value: v})
+
+		switch {
+		case splits == 0 && ok && (gate == nil || g.allGatedBy([]string{ref.Id}, gate)):
+			out = append(out, ref)
+		case len(v.FindRefs()) > 0:
+			whole = false
+		}
+
+		return v
+	})
+
+	if !whole {
+		return nil
+	}
+
+	return out
+}
+
+// ownLiteral is what a split over root of v reads beside root's fork
+// element, the gates of v's elements, where v is the literal root's own
+// forks come from (literalRefs).
+func (g *Graph) ownLiteral(root *syntax.CallGraphStage, v syntax.Exp) (syntax.Exp, bool) {
+	if len(g.literalRefs(root)) == 0 || !sameSource(v, root.Split().Value) {
+		return nil, false
+	}
+
+	return literalLeaves(v, 0, func(v syntax.Exp, _ int) syntax.Exp {
+		if d, ok := v.(*syntax.DisabledExp); ok {
+			return &syntax.DisabledExp{Disabled: d.Disabled, Value: &syntax.NullExp{}}
+		}
+
+		return &syntax.NullExp{}
+	}), true
+}
+
+// literalLeaves is e with each element of the literal its enclosing splits,
+// splits of them and those e starts with, fork replaced by what leaf gives
+// it. Where they split anything but a literal, leaf gets that, and how many
+// of them are left.
+func literalLeaves(e syntax.Exp, splits int, leaf func(syntax.Exp, int) syntax.Exp) syntax.Exp {
+	switch x := e.(type) {
+	case *syntax.SplitExp:
+		out := *x
+		out.Value = literalLeaves(x.Value, splits+1, leaf)
+
+		return &out
+	case *syntax.ArrayExp:
+		if splits == 0 {
+			break
+		}
+
+		out := *x
+		out.Value = make([]syntax.Exp, len(x.Value))
+
+		for i, v := range x.Value {
+			out.Value[i] = literalLeaves(v, splits-1, leaf)
+		}
+
+		return &out
+	case *syntax.MapExp:
+		if splits == 0 {
+			break
+		}
+
+		out := *x
+		out.Value = make(map[string]syntax.Exp, len(x.Value))
+
+		for _, k := range slices.Sorted(maps.Keys(x.Value)) {
+			out.Value[k] = literalLeaves(x.Value[k], splits-1, leaf)
+		}
+
+		return &out
+	}
+
+	return leaf(e, splits)
+}
+
+// sameSource reports whether a and b, collections two splits over one call
+// read, are the same: the same stage outputs in the same places. What reads
+// none the call graph holds either way.
+func sameSource(a, b syntax.Exp) bool {
+	switch x := a.(type) {
+	case *syntax.RefExp:
+		y, ok := b.(*syntax.RefExp)
+
+		return ok && sameRef(x, y)
+	case *syntax.SplitExp:
+		y, ok := b.(*syntax.SplitExp)
+
+		return ok && x.Call == y.Call && sameSource(x.Value, y.Value)
+	case *syntax.DisabledExp:
+		y, ok := b.(*syntax.DisabledExp)
+
+		return ok && sameSource(x.Disabled, y.Disabled) && sameSource(x.Value, y.Value)
+	case *syntax.ArrayExp:
+		y, ok := b.(*syntax.ArrayExp)
+
+		return ok && slices.EqualFunc(x.Value, y.Value, sameSource)
+	case *syntax.MapExp:
+		y, ok := b.(*syntax.MapExp)
+
+		return ok && maps.EqualFunc(x.Value, y.Value, sameSource)
+	default:
+		return len(a.FindRefs()) == 0 && len(b.FindRefs()) == 0
+	}
+}
+
 // partners are the partners of node's outputs over every root, one per
 // root and output, in dir order.
 func (g *Graph) partners(node string) ([]partner, error) {

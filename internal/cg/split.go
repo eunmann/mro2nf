@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/eunmann/mro2nf/internal/mrcore"
 	"github.com/martian-lang/martian/martian/syntax"
@@ -21,22 +22,50 @@ func (r *resolver) stagedElement(e *syntax.SplitExp, t syntax.Type, fork Fork, p
 		return nil, false, nil
 	}
 
+	if v, ok, err := r.literalElement(ref, gate, t, fork, p); err != nil || ok {
+		return v, ok, err
+	}
+
 	if !r.g.ownSource(p.Root, ref) {
 		return r.partnerElement(ref, gate, t, fork, p)
 	}
 
+	if gate != nil {
+		return nil, false, nil
+	}
+
+	return r.ownElement(ref, t, fork, p)
+}
+
+// literalElement serves a split of the literal of collections p's root's
+// forks come from (literalRefs) at the element fork names, ref read through
+// gate, when set, from the root's fork element: where the gate disables
+// ref's stage, the split resolves as the gated value.
+func (r *resolver) literalElement(ref, gate *syntax.RefExp, t syntax.Type, fork Fork, p Part) (json.Marshaler, bool, error) {
+	if !slices.ContainsFunc(r.g.literalRefs(p.Root), func(x *syntax.RefExp) bool { return x.Id == ref.Id && x.OutputId == ref.OutputId }) {
+		return nil, false, nil
+	}
+
+	if gate != nil {
+		if off, err := r.disables(gate, fork); err != nil || off {
+			return nil, false, err
+		}
+	}
+
+	return r.ownElement(ref, t, fork, p)
+}
+
+// ownElement serves a split of ref from the fork element of p's root,
+// where ref is the root's own source at fork.
+func (r *resolver) ownElement(ref *syntax.RefExp, t syntax.Type, fork Fork, p Part) (json.Marshaler, bool, error) {
 	outer, ok := fork.restrict(r.g.outerRoots(p.Root))
-	if !ok || gate != nil {
+	if !ok {
 		return nil, false, nil
 	}
 
-	src, err := r.sourceExp(p.Root, outer)
-	if err != nil {
+	sref, ok, err := r.ownSource(p.Root, outer)
+	if err != nil || !ok || !sameRef(ref, sref) {
 		return nil, false, err
-	}
-
-	if sref, ok := src.Value.(*syntax.RefExp); !ok || !sameRef(ref, sref) {
-		return nil, false, nil
 	}
 
 	raw, ok, err := r.st.element(p.Root, outer.with(p))
@@ -212,14 +241,14 @@ func (r *resolver) sourceIndices(root *syntax.CallGraphStage, outer Fork) ([]syn
 	return idx, nil
 }
 
-// ownSource is the producer's output root's split source reads under
-// outer, as its post reads it: the specialized source, unwrapped of the
-// gates that disable the producer too, when that is a reference to the
+// ownSource is the output root's split source reads under outer, as the
+// post of its producer there reads it: the specialized source, unwrapped of
+// the gates that disable the producer too, when that is a reference to a
 // producer's outs; false for any other source, whose elements no one
 // stage's outs hold.
 func (r *resolver) ownSource(root *syntax.CallGraphStage, outer Fork) (*syntax.RefExp, bool, error) {
-	prod, fed := r.g.Producer(root)
-	if !fed {
+	prods := r.g.rootCountRefs(root)
+	if len(prods) == 0 {
 		return nil, false, nil
 	}
 
@@ -229,13 +258,13 @@ func (r *resolver) ownSource(root *syntax.CallGraphStage, outer Fork) (*syntax.R
 	}
 
 	v := s.Value
-	for d, ok := v.(*syntax.DisabledExp); ok && r.g.allGatedBy([]string{prod}, d.Disabled); d, ok = v.(*syntax.DisabledExp) {
+	for d, ok := v.(*syntax.DisabledExp); ok && r.g.allGatedBy(refIDs(d.Value), d.Disabled); d, ok = v.(*syntax.DisabledExp) {
 		v = d.Value
 	}
 
 	ref, ok := v.(*syntax.RefExp)
 
-	return ref, ok && ref.Id == prod, nil
+	return ref, ok && slices.Contains(prods, ref.Id), nil
 }
 
 // sourceExp specializes root's split for outer, as core Fork.expandForkPart

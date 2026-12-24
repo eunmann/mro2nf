@@ -32,10 +32,13 @@ type splitCtx struct {
 
 // readerSplits are the splits of one reader's bindings the walk tells
 // apart: those a staged element serves, and those over the reader's own
-// roots, own. A nil one is the pipeline outs', which have neither.
+// roots, own. Of a split of the literal of collections a root's own forks
+// come from, which the root's fork element serves too, literal is what else
+// it reads (ownLiteral). A nil one is the pipeline outs', which have none.
 type readerSplits struct {
-	served func(*syntax.SplitExp) bool
-	own    syntax.ForkRootList
+	served  func(*syntax.SplitExp) bool
+	literal func(*syntax.SplitExp) (syntax.Exp, bool)
+	own     syntax.ForkRootList
 }
 
 // readerSplitsOf are st's splits: a split of a stage output other than a
@@ -52,6 +55,13 @@ func (g *Graph) readerSplitsOf(st *syntax.CallGraphStage) *readerSplits {
 		r := in.root(x.Call)
 
 		return ok && r != nil && g.ownSource(r, ref)
+	}
+	in.literal = func(x *syntax.SplitExp) (syntax.Exp, bool) {
+		if r := in.root(x.Call); r != nil {
+			return g.ownLiteral(r, x.Value)
+		}
+
+		return nil, false
 	}
 
 	return in
@@ -114,7 +124,14 @@ func (w *bindingWalk) split(x *syntax.SplitExp, ctx []splitCtx) {
 			w.exp(d.Disabled, ctx)
 		}
 	case r != nil:
-		w.collection(r, x.Value, ctx)
+		v := x.Value
+		if w.reader.literal != nil {
+			if gates, ok := w.reader.literal(x); ok {
+				v = gates
+			}
+		}
+
+		w.collection(r, v, ctx)
 	default:
 		w.exp(x.Value, ctx)
 	}
@@ -123,7 +140,7 @@ func (w *bindingWalk) split(x *syntax.SplitExp, ctx []splitCtx) {
 // merge visits x where the reader resolves it. A merge over a root whose
 // forks a stage fixes takes them from the root's source, as mrp does: the
 // instances it gathers are no count of them, as a disabled one posts none.
-// It reads what counting them reads (Graph.countReads), not the source's
+// It reads what counting them reads (Graph.countAt), not the source's
 // every value. Its fork node only names the node whose forks it gathers and
 // constrains them (core/resolve.go:330-348 resolveMerge), so no value of it
 // is read.
@@ -137,7 +154,7 @@ func (w *bindingWalk) merge(x *syntax.MergeExp, ctx []splitCtx) {
 }
 
 // countReads visits what counting the forks the merge x gathers reads
-// (Graph.mergeCounted, Graph.countReads), each at the indices of the outer
+// (Graph.mergeCounted, Graph.countAt), each at the indices of the outer
 // roots the merge's constraint fixes, where the merge resolves it
 // (mergeIndices).
 func (w *bindingWalk) countReads(x *syntax.MergeExp, ctx []splitCtx) {
@@ -148,7 +165,12 @@ func (w *bindingWalk) countReads(x *syntax.MergeExp, ctx []splitCtx) {
 
 	constraint := mergeConstraint(x)
 
-	for _, r := range w.g.countReads(root) {
+	fixed := map[*syntax.CallStm]syntax.CollectionIndex{}
+	if constraint != nil {
+		maps.Copy(fixed, constraint.Forks)
+	}
+
+	for _, r := range w.g.countAt(root, fixed).reads {
 		at := *r
 		at.Forks = maps.Clone(r.Forks)
 

@@ -349,16 +349,27 @@ type rootFork struct {
 	item  string
 }
 
-// rootForks are r's forks its feeder posted, as ELEMENTS reads them: of
-// each outer root, the producer's ordinal where the producer is forked on
-// it, else the ordinal the item's name carries, then the item's own; the
-// entry's element dirs for an entry-fed root.
+// rootForks are r's forks its feeders posted, its producers and, where the
+// entry fixes any, PLAN.
 func (rp *cgReplay) rootForks(r cg.TopoRoot) []rootFork {
-	feeders, from := []postedInstance{{forks: rp.entry}}, slices.Repeat([]int{-1}, len(r.Outer))
-	if r.Producer != "" {
-		feeders, from = rp.posted[r.Producer], positions(rp.nodes[r.Producer].Roots, r.Outer)
+	var out []rootFork
+
+	if len(r.Producers) == 0 || r.Entry {
+		out = rp.postedForks(r, []postedInstance{{forks: rp.entry}}, slices.Repeat([]int{-1}, len(r.Outer)))
 	}
 
+	for _, p := range r.Producers {
+		out = append(out, rp.postedForks(r, rp.posted[p], positions(rp.nodes[p].Roots, r.Outer))...)
+	}
+
+	return out
+}
+
+// postedForks are r's forks feeders posted, as ELEMENTS reads them: of each
+// outer root, the feeder's ordinal at its position in from, or, at -1,
+// where the feeder is not forked on it, the ordinal the item's name
+// carries, then the item's own.
+func (rp *cgReplay) postedForks(r cg.TopoRoot, feeders []postedInstance, from []int) []rootFork {
 	var out []rootFork
 
 	for _, f := range feeders {

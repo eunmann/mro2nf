@@ -244,8 +244,9 @@ func (g *Graph) Stage(fqid string) (*syntax.CallGraphStage, error) {
 
 // Producer returns the stage whose outs decide root's fork set at run time,
 // the one stage rootCountRefs finds, and false for a root whose forks the
-// call graph already fixes: a source of known length, or one whose count
-// reads no stage. mrp expands such a root once that stage completes
+// call graph already fixes, a source of known length or one whose count
+// reads no stage, or whose forks several stages fix, each under its own
+// outer forks. mrp expands such a root once that stage completes
 // (core/fork.go:1582 expandForkFromRef).
 func (g *Graph) Producer(root *syntax.CallGraphStage) (string, bool) {
 	refs := g.rootCountRefs(root)
@@ -268,9 +269,31 @@ func (g *Graph) rootCountRefs(root *syntax.CallGraphStage) []string {
 // disable gates it evaluates on the way, and every reference it reads, the
 // gates' too.
 type rootCount struct {
-	stages []string
-	gates  []syntax.Exp
-	reads  []*syntax.RefExp
+	fixing
+
+	gates []syntax.Exp
+	reads []*syntax.RefExp
+}
+
+// fixing are the stages whose outs fix a root's fork count, over every fork
+// of the roots it varies with. Joint is whether one such fork's count can
+// read several of them, so no one stage's post can enumerate its forks;
+// static whether one's reads none and can fork, which the call graph fixes.
+type fixing struct {
+	stages        []string
+	joint, static bool
+}
+
+// or is the count of a fork that either f or o fixes.
+func (f fixing) or(o fixing) fixing {
+	return fixing{stages: union(slices.Clip(f.stages), o.stages), joint: f.joint || o.joint, static: f.static || o.static}
+}
+
+// under is f where the stages gate decide whether it holds at all.
+func (f fixing) under(gate []string) fixing {
+	stages := union(slices.Clip(gate), f.stages)
+
+	return fixing{stages: stages, joint: f.joint || len(stages) > 1}
 }
 
 // rootCount is root's, none for a source of known length. Every node's
@@ -290,9 +313,14 @@ func (g *Graph) rootCount(root *syntax.CallGraphStage) rootCount {
 }
 
 func (g *Graph) countSplit(sp *syntax.SplitExp) rootCount {
-	w := countWalk{g: g, sp: sp}
-	stages := w.source(sp.Source)
-	c := rootCount{stages: stages, gates: w.gates, reads: w.refs}
+	return g.countSplitAt(sp, nil)
+}
+
+// countSplitAt is countSplit at the forks at names, as mrp expands sp under
+// a fork of the calls it varies with.
+func (g *Graph) countSplitAt(sp *syntax.SplitExp, at map[*syntax.CallStm]syntax.CollectionIndex) rootCount {
+	w := countWalk{g: g, sp: sp, at: at}
+	c := rootCount{fixing: w.source(sp.Source), gates: w.gates, reads: w.refs}
 
 	for _, gate := range w.gates {
 		c.reads = append(c.reads, gate.FindRefs()...)
@@ -305,15 +333,18 @@ func (g *Graph) countSplit(sp *syntax.SplitExp) rootCount {
 // expands its forks from it (core/fork.go:1412 expandForkPartFromSource,
 // 1441 expandForkPartFromExp, 1491 expandForkPartFromSplit), returning the
 // stages whose outs fix the fork count and collecting in gates the disable
-// gates mrp evaluates on the way and in refs the references it reads.
+// gates mrp evaluates on the way and in refs the references it reads. Of a
+// literal another call splits it walks the element at that call's index in
+// at, or each where at has none.
 type countWalk struct {
 	g     *Graph
 	sp    *syntax.SplitExp
+	at    map[*syntax.CallStm]syntax.CollectionIndex
 	gates []syntax.Exp
 	refs  []*syntax.RefExp
 }
 
-func (w *countWalk) source(src syntax.MapCallSource) []string {
+func (w *countWalk) source(src syntax.MapCallSource) fixing {
 	switch s := src.(type) {
 	case *syntax.MergeExp:
 		if s.ForkNode != nil {
@@ -328,17 +359,14 @@ func (w *countWalk) source(src syntax.MapCallSource) []string {
 	case *syntax.BoundReference:
 		return w.ref(s.Exp)
 	default:
-		return nil
+		return fixing{static: true}
 	}
 }
 
 // exp counts from the value e: a literal's length reads no stage, whatever
 // its elements read, and a split over another call's forks counts the
-// elements it splits into. Of a disable-wrapped value mrp reads its gate
-// and its value; only its value's stages count when the gate disables each
-// of them too, since only an instance that runs posts, which holds the gate
-// false.
-func (w *countWalk) exp(e syntax.Exp) []string {
+// elements it splits into.
+func (w *countWalk) exp(e syntax.Exp) fixing {
 	switch x := e.(type) {
 	case *syntax.RefExp:
 		return w.ref(x)
@@ -349,43 +377,72 @@ func (w *countWalk) exp(e syntax.Exp) []string {
 			return w.exp(d.Value)
 		}
 
-		gate := refIDs(x.Disabled)
-		if len(gate) > 0 {
-			w.gates = append(w.gates, x.Disabled)
-		}
-
-		inner := w.exp(x.Value)
-		if len(inner) > 0 && w.g.allGatedBy(inner, x.Disabled) {
-			return inner
-		}
-
-		return union(gate, inner)
+		return w.gated(x, func() fixing { return w.exp(x.Value) })
 	case *syntax.SplitExp:
 		if x.Call == w.sp.Call {
 			return w.exp(x.Value)
 		}
 
-		return w.elements(x.Value)
+		return w.elements(x.Value, []*syntax.CallStm{x.Call})
 	default:
-		return nil
+		return fixing{static: !emptyExp(w.sp, e)}
 	}
 }
 
-// elements counts the collections a split over another call's forks splits
-// e into (core/fork.go:1532 expandForkSplitInnerPart): each element of a
-// literal, or else e's.
-func (w *countWalk) elements(e syntax.Exp) []string {
-	var out []string
+// gated counts a disable-wrapped value, of which mrp reads its gate and
+// inner, its value; only its value's stages count when the gate disables
+// each of them too, since only an instance that runs posts, which holds the
+// gate false.
+func (w *countWalk) gated(x *syntax.DisabledExp, inner func() fixing) fixing {
+	gate := refIDs(x.Disabled)
+	if len(gate) > 0 {
+		w.gates = append(w.gates, x.Disabled)
+	}
+
+	f := inner()
+	if len(gate) == 0 || (len(f.stages) > 0 && w.g.allGatedBy(f.stages, x.Disabled)) {
+		return f
+	}
+
+	return f.under(gate)
+}
+
+// elements counts the collections splits over calls, the outermost
+// collection's first, fork e into (core/fork.go:1532
+// expandForkSplitInnerPart): each element of a literal, or else e's.
+func (w *countWalk) elements(e syntax.Exp, calls []*syntax.CallStm) fixing {
+	if len(calls) == 0 {
+		return w.exp(e)
+	}
+
+	var out fixing
 
 	switch x := e.(type) {
 	case *syntax.ArrayExp:
-		for _, v := range x.Value {
-			out = union(out, w.exp(v))
+		vs := x.Value
+		if ix, ok := w.index(calls[0]); ok && ix.ArrayIndex() >= 0 && ix.ArrayIndex() < len(vs) {
+			vs = vs[ix.ArrayIndex() : ix.ArrayIndex()+1]
+		}
+
+		for _, v := range vs {
+			out = out.or(w.elements(v, calls[1:]))
 		}
 	case *syntax.MapExp:
-		for _, k := range slices.Sorted(maps.Keys(x.Value)) {
-			out = union(out, w.exp(x.Value[k]))
+		if ix, ok := w.index(calls[0]); ok && x.Value[ix.MapKey()] != nil {
+			return w.elements(x.Value[ix.MapKey()], calls[1:])
 		}
+
+		for _, k := range slices.Sorted(maps.Keys(x.Value)) {
+			out = out.or(w.elements(x.Value[k], calls[1:]))
+		}
+	case *syntax.DisabledExp:
+		out = w.gated(x, func() fixing { return w.elements(x.Value, calls) })
+	case *syntax.SplitExp:
+		if x.Call == w.sp.Call {
+			return w.exp(x)
+		}
+
+		out = w.elements(x.Value, append([]*syntax.CallStm{x.Call}, calls...))
 	default:
 		out = w.exp(e)
 	}
@@ -393,21 +450,57 @@ func (w *countWalk) elements(e syntax.Exp) []string {
 	return out
 }
 
+// index is the index at fixes call's fork at, if it does.
+func (w *countWalk) index(call *syntax.CallStm) (syntax.CollectionIndex, bool) {
+	ix := w.at[call]
+
+	return ix, ix != nil && ix.IndexSource() == nil
+}
+
 // ref is the stage a reference reads, none for an entry input, and records
 // the reference among those the count reads.
-func (w *countWalk) ref(ref *syntax.RefExp) []string {
+func (w *countWalk) ref(ref *syntax.RefExp) fixing {
 	if ref == nil || ref.Kind == syntax.KindSelf {
-		return nil
+		return fixing{static: true}
 	}
 
 	w.refs = append(w.refs, ref)
 
-	return []string{ref.Id}
+	return fixing{stages: []string{ref.Id}}
 }
 
-// countReads are the stage outs counting root's forks reads (rootCount).
-func (g *Graph) countReads(root *syntax.CallGraphStage) []*syntax.RefExp {
-	return g.rootCount(root).reads
+// countAt is rootCount at the forks at names, every fork of the others.
+func (g *Graph) countAt(root *syntax.CallGraphStage, at map[*syntax.CallStm]syntax.CollectionIndex) rootCount {
+	sp := root.Split()
+	if len(at) == 0 || sp == nil || sp.Source.KnownLength() {
+		return g.rootCount(root)
+	}
+
+	return g.countSplitAt(sp, at)
+}
+
+// planned reports whether PLAN writes forks of root: every one where no
+// stage fixes any, and else those under the outer forks whose count reads
+// no stage, where the entry fixes the outer forks. Such a fork runs though
+// the stages that fix the others are disabled, which then post none.
+func (g *Graph) planned(root *syntax.CallGraphStage) bool {
+	c := g.rootCount(root)
+
+	return len(c.stages) == 0 || (c.static && !slices.ContainsFunc(g.outerRoots(root), func(o *syntax.CallGraphStage) bool {
+		return len(g.rootCountRefs(o)) > 0
+	}))
+}
+
+// writes reports whether node's post, or PLAN where node is "", writes
+// root's forks under outer: those the outs of node fix, and PLAN's those no
+// stage's do, which a sole producer writes where PLAN cannot.
+func (g *Graph) writes(node string, root *syntax.CallGraphStage, outer Fork) bool {
+	switch at := g.countAt(root, outer.indexMap()).stages; {
+	case len(at) == 0:
+		return (node == "") == g.planned(root)
+	default:
+		return slices.Contains(at, node)
+	}
 }
 
 // allGatedBy reports whether every stage of fqids has gate among its

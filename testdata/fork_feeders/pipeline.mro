@@ -1,0 +1,227 @@
+# A map call over a sub-pipeline whose collection is a literal of several
+# stages' outs, split again within: each stage fixes the inner forks at the
+# elements that name it, and the call graph those at the others, which run
+# though the stages beside them are disabled. Over an array and a map, of
+# values and files, with an empty, a null and a disabled stage's collection,
+# within a mapped sub-pipeline, two map calls deep, and read by a map call
+# over a stage.
+filetype txt;
+
+stage FLAG(
+    in  int  x,
+    out bool off,
+    src py   "stages/flag",
+)
+
+stage LIST(
+    in  int   n,
+    out int[] xs,
+    src py    "stages/list",
+)
+
+stage FILES(
+    in  int   n,
+    out txt[] fs,
+    src py    "stages/files",
+)
+
+stage WORK(
+    in  int x,
+    out int y,
+    src py  "stages/work",
+)
+
+stage SIZE(
+    in  txt f,
+    out int n,
+    src py  "stages/size",
+)
+
+stage SUM(
+    in  int[] ys,
+    out int   s,
+    src py    "stages/sum",
+)
+
+pipeline EACH(
+    in  int[] xs,
+    out int[] ys,
+)
+{
+    map call WORK(
+        x = split self.xs,
+    )
+
+    return (
+        ys = WORK.y,
+    )
+}
+
+pipeline SIZES(
+    in  txt[] fs,
+    out int[] ns,
+)
+{
+    map call SIZE(
+        f = split self.fs,
+    )
+
+    return (
+        ns = SIZE.n,
+    )
+}
+
+pipeline MAYBE(
+    in  int   n,
+    in  int   flag,
+    out int[] xs,
+)
+{
+    call FLAG(
+        x = self.flag,
+    )
+
+    call LIST(
+        n = self.n,
+    ) using (
+        disabled = FLAG.off,
+    )
+
+    return (
+        xs = LIST.xs,
+    )
+}
+
+pipeline ROW(
+    in  int     n,
+    out int[][] ys,
+)
+{
+    call LIST as LA(
+        n = self.n,
+    )
+
+    call LIST as LB(
+        n = 2,
+    )
+
+    map call EACH(
+        xs = split [LA.xs, LB.xs],
+    )
+
+    return (
+        ys = EACH.ys,
+    )
+}
+
+pipeline DEEP(
+    in  int[][] xss,
+    out int[][] ys,
+)
+{
+    map call EACH(
+        xs = split self.xss,
+    )
+
+    return (
+        ys = EACH.ys,
+    )
+}
+
+pipeline FORK_FEEDERS(
+    in  int[]      ns,
+    out int[][]    ys,
+    out int[]      sums,
+    out map<int[]> keyed,
+    out int[][]    sizes,
+    out int[][]    one_off,
+    out int[][]    two_off,
+    out ROW[]      rows,
+    out DEEP[]     deep,
+)
+{
+    call LIST as LA(
+        n = 1,
+    )
+
+    call LIST as LB(
+        n = 2,
+    )
+
+    call LIST as LNONE(
+        n = 0,
+    )
+
+    call LIST as LNULL(
+        n = -1,
+    )
+
+    map call EACH(
+        xs = split [LA.xs, [7, 8], null, LB.xs, LNONE.xs, LNULL.xs, LA.xs],
+    )
+
+    map call SUM(
+        ys = split EACH.ys,
+    )
+
+    map call EACH as KEYED(
+        xs = split {
+            "b": LA.xs,
+            "a": LB.xs,
+            "c": [3],
+        },
+    )
+
+    call FILES as FA(
+        n = 2,
+    )
+
+    call FILES as FB(
+        n = 3,
+    )
+
+    map call SIZES(
+        fs = split [FA.fs, FB.fs],
+    )
+
+    call MAYBE as OFF(
+        n    = 2,
+        flag = 2,
+    )
+
+    call MAYBE as ON(
+        n    = 2,
+        flag = 1,
+    )
+
+    map call EACH as ONE_OFF(
+        xs = split [OFF.xs, [7, 8]],
+    )
+
+    map call EACH as TWO_OFF(
+        xs = split [OFF.xs, ON.xs, LB.xs],
+    )
+
+    map call ROW(
+        n = split self.ns,
+    )
+
+    map call DEEP(
+        xss = split [[LA.xs, [5]], [LB.xs, LA.xs]],
+    )
+
+    return (
+        ys      = EACH.ys,
+        sums    = SUM.s,
+        keyed   = KEYED.ys,
+        sizes   = SIZES.ns,
+        one_off = ONE_OFF.ys,
+        two_off = TWO_OFF.ys,
+        rows    = ROW,
+        deep    = DEEP,
+    )
+}
+
+call FORK_FEEDERS(
+    ns = [1, 0, 3],
+)

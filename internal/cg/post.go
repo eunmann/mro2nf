@@ -185,7 +185,7 @@ func (g *Graph) writeForks(spec PostSpec, s *stagedStore) error {
 
 	var recs, refs []string
 
-	w := forkWriter{r: &resolver{g: g, st: s}, dir: spec.Forks, tbl: g.Table(), opts: spec.Opts, staged: staged, values: true, recs: &recs, refs: &refs}
+	w := forkWriter{r: &resolver{g: g, st: s}, node: spec.Instance.Node, dir: spec.Forks, tbl: g.Table(), opts: spec.Opts, staged: staged, values: true, recs: &recs, refs: &refs}
 	if err := w.posted(spec.Instance); err != nil {
 		return err
 	}
@@ -213,7 +213,7 @@ func (w forkWriter) posted(in Instance) error {
 	return w.writePartners(in.Node, in.Fork)
 }
 
-// PostEntry writes the fork records of every root no stage feeds, as the
+// PostEntry writes the fork records no stage's outs fix (planned), as the
 // outs of the invocation's entry: the fork transport of a forked instance is
 // a fork element whichever node fixes its forks. The elements carry no
 // value, since such a split's collection is in the call graph.
@@ -221,7 +221,7 @@ func (g *Graph) PostEntry(forks string) error {
 	w := forkWriter{r: &resolver{g: g, st: emptyStore{}}, dir: forks}
 
 	for _, root := range g.sortedRoots() {
-		if len(g.rootCountRefs(root)) > 0 {
+		if !g.planned(root) {
 			continue
 		}
 
@@ -265,12 +265,14 @@ func (r *resolver) verifyOutput(st *syntax.CallGraphStage, fork Fork) error {
 // in mrp's order (core/fork.go:1657 expandForkFromObj). The name is the
 // fork's ordinal, zero-padded so names sort in that order, after the
 // ordinals of any outer parts the producer does not fix, joined by dots.
-// Without values, each is a dir of its fork record. With values, each
+// Of a root several write, it writes those of node (Graph.writes), "" for
+// PLAN. Without values, each is a dir of its fork record. With values, each
 // carries the fork's element of the source collection too, and is written
 // as its readers get it (item), a dir, whose files opts treats, those of
 // staged named by reference in refs (shim.RefRecords), or one of recs.
 type forkWriter struct {
 	r      *resolver
+	node   string
 	dir    string
 	tbl    *types.Table
 	opts   shim.Opts
@@ -331,6 +333,9 @@ func (w forkWriter) level(root *syntax.CallGraphStage, fixed, prefix counted, re
 
 func (w forkWriter) elements(root *syntax.CallGraphStage, outerAt counted, names []string) error {
 	outer := outerAt.fork
+	if !w.r.g.writes(w.node, root, outer) {
+		return nil
+	}
 
 	var (
 		c      indexed
