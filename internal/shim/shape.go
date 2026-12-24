@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 
 	"github.com/eunmann/mro2nf/internal/fileio"
 )
@@ -14,9 +16,10 @@ import (
 // shapeFile names the file beside a leaf in its ordinal dir that records
 // what of the leaf's tree its bundle cannot carry through an object store,
 // which mrp hands a reader as the stage wrote it: each empty dir, which an
-// upload of the bundle creates no object for, and each link the stage wrote
-// that reaches nothing, which an upload refuses (aws s3 cp exits 2 on it).
-// A reader recreates what it records (Staged.Restore).
+// upload of the bundle creates no object for, each link the stage wrote that
+// reaches nothing, which an upload refuses (aws s3 cp exits 2 on it), and
+// each that reaches a dir holding it, whose copy would have no end. A reader
+// recreates what it records (Staged.Restore).
 const shapeFile = ".mre-shape"
 
 var (
@@ -34,7 +37,7 @@ type leafShape struct {
 	Links []shapeLink `json:"links,omitempty"`
 }
 
-// shapeLink is a link that reaches nothing, by its path and the target
+// shapeLink is a link the bundle does not hold, by its path and the target
 // text the stage gave it.
 type shapeLink struct {
 	Path   string `json:"path"`
@@ -48,7 +51,8 @@ type shapeRecorder struct {
 	shape   leafShape
 }
 
-// link records the link src, which reaches nothing, as the copy's path dst.
+// link records the link src, which the copy leaves out, as the copy's path
+// dst.
 func (r *shapeRecorder) link(src, dst string) error {
 	target, err := os.Readlink(src)
 	if err != nil {
@@ -65,16 +69,22 @@ func (r *shapeRecorder) link(src, dst string) error {
 	return nil
 }
 
-// emptyDir records the copy's dir dst, which holds nothing.
-func (r *shapeRecorder) emptyDir(dst string) error {
+// ownerWrite is the mode bit a reader needs of a dir it restores links in.
+const ownerWrite = 0o200
+
+// leaveDir records the copy's dir dst when it is empty, and reports whether
+// the shape records a link directly in it.
+func (r *shapeRecorder) leaveDir(dst string, empty bool) (bool, error) {
 	rel, err := r.rel(dst)
 	if err != nil {
-		return err
+		return false, err
 	}
 
-	r.shape.Dirs = append(r.shape.Dirs, rel)
+	if empty {
+		r.shape.Dirs = append(r.shape.Dirs, rel)
+	}
 
-	return nil
+	return slices.ContainsFunc(r.shape.Links, func(l shapeLink) bool { return path.Dir(l.Path) == rel }), nil
 }
 
 func (r *shapeRecorder) rel(dst string) (string, error) {

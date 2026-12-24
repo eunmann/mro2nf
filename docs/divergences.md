@@ -35,7 +35,7 @@ on every fixture.
 | metadata files at the root of the published tree | ⚠️ published-tree, permanent | [`results-metadata-files`](#results-metadata-files) |
 | a file below an array of two or more dimensions in a pipeline output | ⚠️ published-tree, permanent | [`unpublished-file-paths`](#unpublished-file-paths) |
 | pipeline outs publishing a directory and a file inside it | ⚠️ outcome, permanent | [`dir-and-inner-file`](#dir-and-inner-file) |
-| pipeline outs publishing a directory holding a link its stage wrote that reaches nothing | ⚠️ outcome, permanent | [`dir-dangling-link`](#dir-dangling-link) |
+| pipeline outs publishing a directory holding a link that reaches nothing, or a directory that holds the link | ⚠️ outcome, permanent | [`dir-dangling-link`](#dir-dangling-link) |
 | failure messages and where a failure is recorded | ⚠️ outcome, permanent | [`failure-report-details`](#failure-report-details) |
 | a stage opening files beside a file input | ⚠️ outcome, permanent | [`input-file-siblings`](#input-file-siblings) |
 | an entry input named with a Groovy or Nextflow keyword | ⚠️ outcome, permanent | [`keyword-input`](#keyword-input) |
@@ -93,11 +93,11 @@ Tests: `TestMrpDiffFailureParity/dir_and_inner_file`, `TestWriteOutsHoldsOneTree
 
 ### `dir-dangling-link`
 
-When the outs publish a directory holding a link its stage wrote that reaches nothing, mrp publishes the link as the stage wrote it, and the run succeeds; mro2nf fails the run loudly, naming the link. A stage reading the directory sees the link under both, with the target the stage gave it.
+When the outs publish a directory holding a link that reaches nothing, or that reaches a directory holding it, written by its stage or given to the run, mrp publishes the link as it is, and the run succeeds; mro2nf fails the run loudly, naming the link. A stage reading the directory sees the link under both, with the target the stage gave it.
 
-The run publishes copies (Nextflow's `mode 'copy'`), and Nextflow 26.04 fails the copy of a link that reaches nothing with `NoSuchFileException`; an object store such as S3 holds no link (`aws s3 cp` skips it, exiting 2). Recreating the link only where `results/` is a filesystem would make the outcome depend on the profile, so every profile fails alike; publishing the directory without the link would change the published tree silently.
+The run publishes copies (Nextflow's `mode 'copy'`), and Nextflow 26.04 fails the copy of a link that reaches nothing with `NoSuchFileException`; a copy through a link to a directory that holds it has no end; an object store such as S3 holds no link (`aws s3 cp` skips it, exiting 2). Recreating the link only where `results/` is a filesystem would make the outcome depend on the profile, so every profile fails alike; publishing the directory without the link would change the published tree silently.
 
-Tests: `TestMrpDiffFailureParity/dir_dangling_link_out`, `TestWriteOutsRefusesAStageDanglingLink`, `TestMrpDiff/dir_dangling_link`, `TestRemovingAnOutcomeEntryFailsItsCase`.
+Tests: `TestMrpDiffFailureParity/dir_dangling_link_out`, `TestWriteOutsRefusesAStageDanglingLink`, `TestWriteOutsRefusesAGivenDanglingLink`, `TestMrpDiff/dir_dangling_link`, `TestMrpDiff/dir_odd_links`, `TestRemovingAnOutcomeEntryFailsItsCase`.
 
 ### `failure-report-details`
 

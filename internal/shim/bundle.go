@@ -408,7 +408,7 @@ func (m leafMarker) mark(leaf string) (string, error) {
 	// it is: mrp nulls it only when it publishes, and a join may read the
 	// string before.
 	abs, err := kernelPath(src)
-	if errors.Is(err, fs.ErrNotExist) {
+	if namesNothing(err) {
 		return leaf, nil
 	}
 
@@ -420,9 +420,9 @@ func (m leafMarker) mark(leaf string) (string, error) {
 		return leaf, err
 	}
 
-	// Any error but a missing file is left to the copy, which reports it.
+	// Any other error is left to the copy, which reports it.
 	info, err := os.Stat(src)
-	if errors.Is(err, fs.ErrNotExist) {
+	if namesNothing(err) {
 		return leaf, nil
 	}
 
@@ -778,6 +778,18 @@ func (c copyNode) dangling(src string) error {
 	return c.shape.link(src, c.dst)
 }
 
+func (c copyNode) cycle(src string, above treeNode) error {
+	if top, ok := above.(copyNode); ok && c.shape != nil {
+		if back, err := leadsBack(src, c.dst, top.dst); err != nil {
+			return err
+		} else if back {
+			return c.shape.link(src, c.dst)
+		}
+	}
+
+	return cycleError(src)
+}
+
 func (c copyNode) file(src string, info fs.FileInfo) error {
 	if !c.pol.copyOnly {
 		if err := os.Link(src, c.dst); err == nil {
@@ -814,9 +826,17 @@ func (c copyNode) child(name string) (treeNode, bool) {
 }
 
 func (c copyNode) leave(info fs.FileInfo, empty bool) error {
-	if empty && c.shape != nil {
-		if err := c.shape.emptyDir(c.dst); err != nil {
+	mode := info.Mode().Perm()
+
+	if c.shape != nil {
+		linked, err := c.shape.leaveDir(c.dst, empty)
+		if err != nil {
 			return err
+		}
+
+		// A reader restores the links in place.
+		if linked {
+			mode |= ownerWrite
 		}
 	}
 
@@ -824,7 +844,7 @@ func (c copyNode) leave(info fs.FileInfo, empty bool) error {
 	// a nicety, not a contract (publish names every leaf and reads by path), and a
 	// filesystem that rejects the chmod would otherwise fail a copy that the prior
 	// MkdirAll-with-source-mode tolerated. A more-permissive fileio.DirPerm is safe.
-	_ = os.Chmod(c.dst, info.Mode().Perm())
+	_ = os.Chmod(c.dst, mode)
 
 	return nil
 }

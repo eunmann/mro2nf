@@ -294,13 +294,9 @@ func (c *Confinement) stagedInputs() ([]string, error) {
 			return nil
 		}
 
-		target, err := filepath.EvalSymlinks(p)
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-
-		if err != nil {
-			return fmt.Errorf("resolve %s: %w", p, err)
+		target, err := resolveSymlink(p)
+		if err != nil || target == "" {
+			return err
 		}
 
 		if !withinAny(target, c.work) {

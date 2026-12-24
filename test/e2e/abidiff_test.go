@@ -289,8 +289,9 @@ var errTreeCycle = errors.New("a link inside the tree reaches its own ancestor")
 // included) and file contents in lexical walk order, as a reader sees the
 // tree through its links: through a symlinked root, and a link inside to a
 // directory as that directory, which mrp passes as its producer wrote it and
-// mro2nf as a copy (#665). A link inside that reaches nothing hashes as its
-// target text, which a reader under either runtime reads (#624).
+// mro2nf as a copy (#665). A link inside that reaches nothing, or a directory
+// that holds it, hashes as its target text, which a reader under either
+// runtime reads (#624).
 func hashDirTree(dir string) (string, error) {
 	h := sha256.New()
 
@@ -306,14 +307,13 @@ func hashDirTree(dir string) (string, error) {
 // hash.Hash.Write never returns an error.
 func hashTreeEntry(h hash.Hash, p, rel string, open map[string]bool) error {
 	info, err := os.Stat(p)
-	if errors.Is(err, fs.ErrNotExist) {
-		target, err := os.Readlink(p)
-		_, _ = fmt.Fprintf(h, "l %s %s\n", rel, target)
-
-		return err
-	}
-
 	if err != nil {
+		if target, linkErr := os.Readlink(p); linkErr == nil {
+			_, _ = fmt.Fprintf(h, "l %s %s\n", rel, target)
+
+			return nil
+		}
+
 		return fmt.Errorf("stat %s: %w", p, err)
 	}
 
@@ -334,6 +334,12 @@ func hashTreeEntry(h hash.Hash, p, rel string, open map[string]bool) error {
 	}
 
 	if open[resolved] {
+		if target, err := os.Readlink(p); err == nil {
+			_, _ = fmt.Fprintf(h, "l %s %s\n", rel, target)
+
+			return nil
+		}
+
 		return fmt.Errorf("%s: %w", p, errTreeCycle)
 	}
 

@@ -375,6 +375,9 @@ var mrpDiffCases = []mrpDiffCase{
 	// #624: a link that reaches nothing inside a directory output reaches its
 	// reader, from the producer's bundle and from a copy of it.
 	{name: "dir_dangling_link", cloud: true},
+	// So do links to themselves, through a file and to a directory that
+	// holds them.
+	{name: "dir_odd_links", cloud: true},
 	// #665: a link to a subdirectory inside a directory output reaches its
 	// reader, from the producer's bundle and from a copy of it.
 	{name: "dir_link_dir", cloud: true},

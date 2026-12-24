@@ -65,6 +65,8 @@ func (s skeletonNode) admit(string) (treeNode, error) { return s, nil }
 
 func (s skeletonNode) dangling(string) error { return nil }
 
+func (s skeletonNode) cycle(src string, _ treeNode) error { return cycleError(src) }
+
 // file adds the file at src with its content when it is a record: a file
 // at the bundle's top, or a leaf's origin or shape.
 func (s skeletonNode) file(src string, _ fs.FileInfo) error {
@@ -113,8 +115,8 @@ func ordinalRecord(rel string) bool {
 
 // CopyShape writes at dst the shape of the tree at src: each dir, an empty
 // file at each file, links followed as CopyTree copies the tree, and a link
-// that reaches nothing as itself, as a reader of the leaf restores it. It
-// reads no file's bytes.
+// that reaches nothing, or a dir that holds it, as itself, as a reader of
+// the leaf restores it. It reads no file's bytes.
 func CopyShape(src, dst string) error {
 	return walkTree(src, shapeNode{dst: dst})
 }
@@ -133,6 +135,18 @@ func (s shapeNode) dangling(src string) error {
 	}
 
 	return linkAt(target, s.dst)
+}
+
+func (s shapeNode) cycle(src string, above treeNode) error {
+	if top, ok := above.(shapeNode); ok {
+		if back, err := leadsBack(src, s.dst, top.dst); err != nil {
+			return err
+		} else if back {
+			return s.dangling(src)
+		}
+	}
+
+	return cycleError(src)
 }
 
 func (s shapeNode) file(string, fs.FileInfo) error { return writeRaw(s.dst, nil) }
