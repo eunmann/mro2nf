@@ -43,6 +43,7 @@ on every fixture.
 | an int beyond int64, or `-0.0`, in a JSON `-params-file` | ⚠️ outcome, permanent | [`params-json-int-wrap`](#params-json-int-wrap) |
 | a map call whose forks vary with an outer map call its source's producer is not forked on | ⚠️ outcome, permanent | [`post-outer-fork`](#post-outer-fork) |
 | a retried stage that deleted its file input | ⚠️ outcome, permanent | [`stage-deletes-input`](#stage-deletes-input) |
+| a stage output string that is not Unicode text | ⚠️ outcome, permanent | [`unpaired-surrogate`](#unpaired-surrogate) |
 | an adaptive (negative) `mem_gb` request on the local profiles | ⚠️ mechanism, permanent | [`adaptive-memory-pool`](#adaptive-memory-pool) |
 | `(local)` | ⚠️ mechanism, permanent | [`local-modifier-ignored`](#local-modifier-ignored) |
 | `outs/` move+symlink layout | ⚠️ mechanism, permanent | [`outs-files-copied`](#outs-files-copied) |
@@ -154,6 +155,14 @@ Martian's retry tests have a stage delete its file input, then fail transiently.
 Martian's docs say stages should never alter their inputs and must behave correctly if re-run (martian-docs `content/writing-stages/index.md`), and the tests' stage code says it breaks that rule. Giving each retry fresh copies of what it stages would copy every staged input on every retry.
 
 Tests: `TestMrpDiffFailureParity/retry_test`, `TestMrpDiffFailureParity/retry_map_call_map_test`, `TestNextflowOutcomeCountsLastAttempts`, `TestRemovingAnOutcomeEntryFailsItsCase`.
+
+### `unpaired-surrogate`
+
+A stage can write a string that is not Unicode text into its outs, such as a file name that is not UTF-8, which Python writes to JSON with an unpaired surrogate (`caf\udce9.txt`). mrp passes the string on as the stage wrote it, and the run succeeds; mro2nf fails the stage, naming the surrogate.
+
+mro2nf decodes a stage's outs to find the files they name, and Go's `encoding/json` replaces what it cannot hold with U+FFFD, so the next stage would get another string, and a path that names no file. The failure is loud where the replacement was silent.
+
+Tests: `TestMrpDiffFailureParity/unpaired_surrogate`, `TestDecodeJSONRefusesWhatIsNotText`, `TestRemovingAnOutcomeEntryFailsItsCase`.
 
 ### `adaptive-memory-pool`
 

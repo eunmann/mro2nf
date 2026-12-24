@@ -822,6 +822,9 @@ var mrpOutcomeCases = []mrpOutcomeCase{
 	// it; mro2nf stages only the files the producer's outs name, so the
 	// stage fails.
 	{name: "output_file_sibling", mrp: runOutcome{}, divergence: "input-file-siblings"},
+	// A stage output string that is not Unicode text. mrp hands it on as
+	// written; mro2nf fails the stage.
+	{name: "unpaired_surrogate", mrp: runOutcome{}, divergence: "unpaired-surrogate"},
 	// An int beyond int64 in a JSON params file. mrp refuses the literal
 	// before it makes a pipestance; Nextflow wraps the JSON int into int64,
 	// and the run succeeds.

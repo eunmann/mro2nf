@@ -91,6 +91,15 @@
       "outcome": {"failed": true, "failures": [{"kind": "error", "stage": "READ_WITH_INDEX"}]}
     },
     {
+      "id": "unpaired-surrogate",
+      "kind": "outcome",
+      "feature": "a stage output string that is not Unicode text",
+      "summary": "A stage can write a string that is not Unicode text into its outs, such as a file name that is not UTF-8, which Python writes to JSON with an unpaired surrogate (`caf\\udce9.txt`). mrp passes the string on as the stage wrote it, and the run succeeds; mro2nf fails the stage, naming the surrogate.",
+      "justification": "mro2nf decodes a stage's outs to find the files they name, and Go's `encoding/json` replaces what it cannot hold with U+FFFD, so the next stage would get another string, and a path that names no file. The failure is loud where the replacement was silent.",
+      "evidence": ["TestMrpDiffFailureParity/unpaired_surrogate", "TestDecodeJSONRefusesWhatIsNotText", "TestRemovingAnOutcomeEntryFailsItsCase"],
+      "outcome": {"failed": true, "failures": [{"kind": "error", "stage": "MAKE"}]}
+    },
+    {
       "id": "params-json-int-wrap",
       "kind": "outcome",
       "feature": "an int beyond int64, or `-0.0`, in a JSON `-params-file`",
