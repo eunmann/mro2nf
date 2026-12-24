@@ -77,7 +77,7 @@ import (
 // genSmokeSeeds are the seeds every PR runs: between them their programs
 // reach every construct and corpus value test/gen covers (gen.Features) at
 // least once, mrp runs each of them, and mro2nf matches mrp on every leg.
-var genSmokeSeeds = []uint64{1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13, 14, 15, 22, 43, 108, 154, 192, 193, 246}
+var genSmokeSeeds = []uint64{1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13, 14, 17, 22, 43, 154, 192, 193, 246}
 
 // genLegs are the transpiles every program runs under.
 var genLegs = []genLeg{{name: "default"}}
