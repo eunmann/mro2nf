@@ -63,6 +63,10 @@ func benchLanes() []benchLane {
 		// disable binding reads.
 		{key: "forkdisabled_w4", dir: "forkdisabled", mro: "pipeline_w4.mro", probe: "MRE_BENCH_FORKDISABLED_PROBE", producers: 2 * 4, mrpJobs: 1 + 2*(4+4/2)},
 		{key: "forkdisabled_w16", dir: "forkdisabled", mro: "pipeline_w16.mro", probe: "MRE_BENCH_FORKDISABLED_PROBE", producers: 2 * 16, mrpJobs: 1 + 2*(16+16/2)},
+		// MKFILE per fork and a USE at each GATED fork its flag holds enabled,
+		// half of them; then A and B and a USE per file of each.
+		{key: "refsplit_w4", dir: "refsplit", mro: "pipeline_w4.mro", probe: "MRE_BENCH_REFSPLIT_PROBE", producers: 3 * 4, mrpJobs: 2 + 3*4 + 4/2},
+		{key: "refsplit_w16", dir: "refsplit", mro: "pipeline_w16.mro", probe: "MRE_BENCH_REFSPLIT_PROBE", producers: 3 * 16, mrpJobs: 2 + 3*16 + 16/2},
 		// W samples x W lanes leaves, one CELL job each.
 		{key: "mapnested_w2", dir: "mapnested", mro: "pipeline_w2.mro", probe: "MRE_BENCH_MAPNESTED_PROBE", producers: 2 * 2, mrpJobs: 2 * 2},
 		{key: "mapnested_w4", dir: "mapnested", mro: "pipeline_w4.mro", probe: "MRE_BENCH_MAPNESTED_PROBE", producers: 4 * 4, mrpJobs: 4 * 4},

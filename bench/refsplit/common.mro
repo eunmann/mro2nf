@@ -1,0 +1,93 @@
+filetype txt;
+
+# Benchmark: map calls each of whose forks takes its gate, or its forks, from
+# one of several stage instances. GATED's USE is disabled per fork by the bool
+# MKFILE returns at the same index, half of them, so mrp runs no USE job there
+# and each USE task stages its own MKFILE's file. FED maps over a literal of
+# two stages' files and splits each again, so each stage's post writes its own
+# elements' forks. Run at two widths (pipeline_w4.mro, pipeline_w16.mro):
+# plumbing tasks must be identical at both.
+
+stage MKFILE(
+    in  int  x,
+    out txt  f,
+    out bool odd,
+    src py   "stages/mkfile",
+)
+
+stage MKFILES(
+    in  int   n,
+    out txt[] fs,
+    src py    "stages/mkfiles",
+)
+
+stage USE(
+    in  txt f,
+    out int n,
+    src py  "stages/use",
+)
+
+pipeline INNER(
+    in  txt  f,
+    in  bool skip,
+    out int  n,
+)
+{
+    call USE(
+        f = self.f,
+    ) using (
+        disabled = self.skip,
+    )
+
+    return (
+        n = USE.n,
+    )
+}
+
+pipeline EACH(
+    in  txt[] fs,
+    out int[] ns,
+)
+{
+    map call USE(
+        f = split self.fs,
+    )
+
+    return (
+        ns = USE.n,
+    )
+}
+
+pipeline REFSPLIT(
+    in  int[]   xs,
+    in  int     n,
+    out int[]   gated,
+    out int[][] fed,
+)
+{
+    map call MKFILE(
+        x = split self.xs,
+    )
+
+    map call INNER as GATED(
+        f    = split MKFILE.f,
+        skip = split MKFILE.odd,
+    )
+
+    call MKFILES as A(
+        n = self.n,
+    )
+
+    call MKFILES as B(
+        n = self.n,
+    )
+
+    map call EACH as FED(
+        fs = split [A.fs, B.fs],
+    )
+
+    return (
+        gated = GATED.n,
+        fed   = FED.ns,
+    )
+}
