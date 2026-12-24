@@ -23,8 +23,8 @@ type postReaders struct {
 }
 
 // rootKey is a fork root: its split, in Martian's JSON form of a call
-// graph, the collection type that form omits and an element is written
-// with, and the roots its forks vary with.
+// graph, the collection type its readers read, which that form omits, and
+// the roots its forks vary with.
 type rootKey struct {
 	Fqid  string           `json:"fqid"`
 	Split *syntax.SplitExp `json:"split"`

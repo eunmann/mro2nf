@@ -391,3 +391,41 @@ func (f *fixture) entryForkArgs(node, root string, i int, items ...string) strin
 
 	return compactArgs(f.t, args)
 }
+
+// TestElementsHoldEveryReadersFiles: an output two inputs of a map call
+// split, one as a struct without its file, is written element by element
+// with the file, which each fork then stages, whichever input comes last.
+func TestElementsHoldEveryReadersFiles(t *testing.T) {
+	for _, narrow := range []string{"a_narrow", "x_narrow"} {
+		g, err := Compile([]byte(`filetype txt;
+struct Made(int a, txt f,)
+struct Narrow(int a,)
+stage SRC(out Made[] ms, src py "stages/src",)
+stage USE(in Made own, in Made other, in Narrow `+narrow+`, src py "stages/use",)
+pipeline P()
+{
+    call SRC as A()
+    call SRC as B()
+    map call USE(own = split A.ms, other = split B.ms, `+narrow+` = split B.ms,)
+    map call USE as SWAPPED(own = split B.ms, other = split A.ms, `+narrow+` = split B.ms,)
+    return ()
+}
+call P()
+`), "pipeline.mro", []string{t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		f := &fixture{t: t, g: g, dir: t.TempDir()}
+		forks := f.post(f.outs("P.B", nil, `{"ms":[{"a":1,"f":"/w/f.txt"}]}`))
+
+		for reader, item := range map[string]string{
+			"P.USE":     partnerItems(t, forks, "P.USE", "P.B", "ms")["0"],
+			"P.SWAPPED": elementItems(t, forks, "P.SWAPPED")[0],
+		} {
+			if !filepath.IsAbs(item) {
+				t.Errorf("%s with %s: element item %q, want a dir that stages its file", reader, narrow, item)
+			}
+		}
+	}
+}

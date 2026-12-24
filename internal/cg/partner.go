@@ -361,7 +361,7 @@ func (w forkWriter) partner(p partner, fork Fork) error {
 		return err
 	}
 
-	param, err := w.r.g.collectionParam(elementField, p.split, p.root)
+	param, err := w.r.g.elementParam(p.ref)
 	if err != nil {
 		return err
 	}

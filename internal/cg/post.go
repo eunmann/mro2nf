@@ -347,17 +347,17 @@ func (w forkWriter) elements(root *syntax.CallGraphStage, outerAt counted, names
 	var (
 		c      indexed
 		idx    []syntax.CollectionIndex
-		values bool
+		source *syntax.RefExp
 		err    error
 	)
 
 	if w.values {
-		c, values, err = w.source(root, outer)
+		c, source, err = w.source(root, outer)
 	}
 
 	switch {
 	case err != nil:
-	case values:
+	case source != nil:
 		idx = c.indices
 	default:
 		idx, err = w.r.sourceIndices(root, outer)
@@ -369,8 +369,8 @@ func (w forkWriter) elements(root *syntax.CallGraphStage, outerAt counted, names
 
 	var param *syntax.StructMember
 
-	if values && len(idx) > 0 {
-		if param, err = w.r.g.collectionParam(elementField, root.Split(), root); err != nil {
+	if source != nil {
+		if param, err = w.r.g.elementParam(source); err != nil {
 			return err
 		}
 	}
@@ -380,7 +380,7 @@ func (w forkWriter) elements(root *syntax.CallGraphStage, outerAt counted, names
 		at := outerAt.with(Part{Root: root, Index: ix}, len(idx))
 		rec := Element{Fork: at.fork, Lens: at.lens, Position: i}.encode()
 
-		if !values {
+		if source == nil {
 			if err := fileio.WriteJSON(filepath.Join(w.dir, root.Fqid, name, elementFile), rec); err != nil {
 				return fmt.Errorf("fork %d of %s: %w", i, root.Fqid, err)
 			}
@@ -459,22 +459,23 @@ func (w forkWriter) record(name string, rec valueJSON) error {
 
 // source is root's collection under outer, as core expands a fork from a
 // stage's outs (core/fork.go:1582-1657), when it is the posting producer's
-// own output (ownSource): its elements are what the post writes. It is
-// false for any other source, whose forks the post writes as records only.
-func (w forkWriter) source(root *syntax.CallGraphStage, outer Fork) (indexed, bool, error) {
+// own output (ownSource), and that output: its elements are what the post
+// writes. It is nil for any other source, whose forks the post writes as
+// records only.
+func (w forkWriter) source(root *syntax.CallGraphStage, outer Fork) (indexed, *syntax.RefExp, error) {
 	ref, own, err := w.r.ownSource(root, outer)
 	if err != nil || !own {
-		return indexed{}, false, err
+		return indexed{}, nil, err
 	}
 
 	v, err := w.r.resolveRef(ref, nil, outer)
 	if err != nil {
-		return indexed{}, false, err
+		return indexed{}, nil, err
 	}
 
 	c, err := indexedOf(v, root.Split().Source.CallMode())
 
-	return c, true, err
+	return c, ref, err
 }
 
 // elementName names fork i of n at ix under the outer ordinals names. A map
@@ -493,14 +494,27 @@ func ordinal(i, n int) string {
 	return fmt.Sprintf("%0*d", max(minOrdinalWidth, len(strconv.Itoa(n-1))), i)
 }
 
-// collectionParam is the param named name a fork element member of root is
-// walked by for its file leaves: the element type of split's collection.
-// Martian's ArrayType.ElementType is the innermost type whatever the
-// dimension, so an element of a T[][] is a T[] only one dimension down.
-func (g *Graph) collectionParam(name string, split *syntax.SplitExp, root *syntax.CallGraphStage) (*syntax.StructMember, error) {
+// elementParam is the param an element of ref's output is walked by for its
+// file leaves: the element type of the output as its stage declares it,
+// which holds every file any reader's narrower type of it does. Martian's
+// ArrayType.ElementType is the innermost type whatever the dimension, so an
+// element of a T[][] is a T[] only one dimension down.
+func (g *Graph) elementParam(ref *syntax.RefExp) (*syntax.StructMember, error) {
+	up, err := g.Stage(ref.Id)
+	if err != nil {
+		return nil, err
+	}
+
+	outs := syntax.ResolvedBinding{Exp: &syntax.NullExp{}, Type: g.types.Get(syntax.TypeId{Tname: up.Call().DecId})}
+
+	b, err := outs.BindingPath(ref.OutputId, nil, g.types)
+	if err != nil {
+		return nil, fmt.Errorf("type of %s.%s: %w", ref.Id, ref.OutputId, err)
+	}
+
 	var t syntax.Type
 
-	switch ct := split.Type.(type) {
+	switch ct := b.Type.(type) {
 	case *syntax.ArrayType:
 		t = g.types.GetArray(ct.Elem, ct.Dim-1)
 	case *syntax.TypedMapType:
@@ -508,8 +522,8 @@ func (g *Graph) collectionParam(name string, split *syntax.SplitExp, root *synta
 	}
 
 	if t == nil {
-		return nil, fmt.Errorf("%w: split of %s has no collection type", errShape, root.Fqid)
+		return nil, fmt.Errorf("%w: %s.%s is no collection", errShape, ref.Id, ref.OutputId)
 	}
 
-	return &syntax.StructMember{Id: name, Tname: t.TypeId()}, nil
+	return &syntax.StructMember{Id: elementField, Tname: t.TypeId()}, nil
 }
