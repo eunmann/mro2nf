@@ -89,9 +89,10 @@ Outputs: `Region`, `WorkBucketName`, `EcrRepoUri`, `BatchJobQueue`,
 the work bucket is always mounted, so `-c mountBuckets=...` can be left out when
 the inputs live there. A run reads the inputs of a mounted bucket in place,
 sparing their downloads, and a stage that records an input's path for
-another task to open needs it. The instance and job roles may read only the
-mounted buckets, so every bucket holding an input belongs in `mountBuckets`: a run
-would stage an input of any other bucket and fail to download it. Each Batch instance installs
+another task to open needs it. The instance, job and HealthOmics roles may read
+only the work bucket and these, so every bucket holding an input belongs in
+`mountBuckets`, HealthOmics runs' too: a run would stage an input of any other
+bucket and fail to download it. Each Batch instance installs
 [Mountpoint for S3](https://github.com/awslabs/mountpoint-s3) at boot, the
 release `MOUNTPOINT_VERSION` in `lib/stack.ts` names, checked against the
 rpm's SHA-256 pinned beside it, and

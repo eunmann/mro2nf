@@ -17,9 +17,9 @@ export interface Mro2nfStackProps extends cdk.StackProps {
   /**
    * Input buckets every Batch instance mounts besides the work bucket, which
    * it always mounts: a run reads an s3:// entry input of a mounted bucket in
-   * place. The instance and job roles may read only these and the work
-   * bucket, so a run staging an input of any other bucket fails to download
-   * it.
+   * place. The instance, job and HealthOmics roles may read only these and
+   * the work bucket, so a run staging an input of any other bucket fails to
+   * download it.
    */
   readonly mountBuckets?: string[];
   /** The local read cache each mounted bucket may fill on an instance, in MiB. */
@@ -170,8 +170,8 @@ export class Mro2nfStack extends cdk.Stack {
     bucket.grantRead(jobRole);
     bucket.grantPut(jobRole, 'work/*');
 
-    for (const b of inputBuckets) {
-      const input = s3.Bucket.fromBucketName(this, `MountBucket-${b}`, b);
+    const inputs = inputBuckets.map((b) => s3.Bucket.fromBucketName(this, `MountBucket-${b}`, b));
+    for (const input of inputs) {
       input.grantRead(instanceRole);
       input.grantRead(jobRole);
     }
@@ -264,6 +264,9 @@ export class Mro2nfStack extends cdk.Stack {
       }),
     });
     bucket.grantReadWrite(omicsRole);
+    for (const input of inputs) {
+      input.grantRead(omicsRole);
+    }
     repo.grantPull(omicsRole);
     // HealthOmics writes every run's engine and task logs to this one group.
     omicsRole.addToPolicy(new iam.PolicyStatement({
