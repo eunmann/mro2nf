@@ -75,7 +75,7 @@ mro2nf [-o <dir>] [-mropath <path>] <pipeline.mro>
 | Argument | Meaning |
 |---|---|
 | `<pipeline.mro>` | the entry file: the pipeline and the `call` `mrp` would run. The call's arguments are the run's default inputs. |
-| `-o <dir>` | the project directory (default `out`) |
+| `-o <dir>` | the project directory (default `out`): a new or empty one, or one holding a project mro2nf v0.6.0 or later emitted ([below](#the-generated-project)) |
 | `-mropath <path>` | the `@include` search path, `:`-separated. Default: `$MROPATH`, else the entry's directory, as under `mrp`. |
 | `-version` | print the version |
 
@@ -109,6 +109,11 @@ It also refuses:
 | `nextflow_schema.json` | every parameter's type, default and description, in the nf-schema format |
 | `package.sh`, `parameter-template.json` | the HealthOmics package |
 | `_assets/` | a copy of the `.mro` files, which PLAN and OUTS compile |
+
+Transpiling again into the same directory rewrites these files, edits included,
+and removes the earlier project's modules in `subworkflows/` and
+`_assets/mro/`. It leaves every other file, such as your `-c` configs, `work/`
+and `results/`. mro2nf refuses any other directory that is not empty.
 
 Each stage call is a process named `N<i>_<CALL>`. A split stage has three:
 `N<i>_<CALL>_SP`, `_MN` and `_JN`, for its split, chunk (main) and join
@@ -700,7 +705,8 @@ Then run the pipeline with `-resume`, which runs the failed task again itself.
 
 1. Install the new release, or `make install` from the new checkout.
 2. Transpile the pipeline again. PLAN runs a project only under the `mre` of
-   the build that transpiled it.
+   the build that transpiled it. Use a new directory for a project of v0.5.0 or
+   earlier, which mro2nf does not recognize as its own.
 3. On a container profile, rebuild the pipeline's image `FROM` the new
    runtime image tag. On HealthOmics, run `package.sh` again and register a
    new workflow version.

@@ -51,7 +51,7 @@ func (p *project) paramsSchema() (string, error) {
 	call := p.src.Invocation.Call
 	doc := schemaDoc{
 		Schema:      "https://json-schema.org/draft/2020-12/schema",
-		ID:          "urn:mro2nf:" + call,
+		ID:          schemaURN + call,
 		Title:       call,
 		Description: fmt.Sprintf("The launch parameters of the transpiled pipeline %s: its inputs, each unset keeping the value of the .mro's call, and the project's own.", call),
 		Type:        types.JSONObject,
