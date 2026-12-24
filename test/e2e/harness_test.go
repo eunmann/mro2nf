@@ -582,35 +582,74 @@ func readTrace(t *testing.T, path string) []traceRow {
 
 // parseTrace is readTrace returning its error.
 func parseTrace(path string) ([]traceRow, error) {
+	cols, err := traceColumns(path, "hash", "name", "status", "exit")
+	if err != nil {
+		return nil, err
+	}
+
+	rows := make([]traceRow, len(cols))
+
+	for i, c := range cols {
+		rows[i] = traceRow{Hash: c[0], Name: c[1], Status: c[2], Exit: -1}
+		if n, err := strconv.Atoi(c[3]); err == nil {
+			rows[i].Exit = n
+		}
+	}
+
+	return rows, nil
+}
+
+// errTraceColumn reports a trace without a column a test reads.
+var errTraceColumn = errors.New("trace has no such column")
+
+// traceColumns returns the named columns of every row of a Nextflow trace,
+// none for an empty one.
+func traceColumns(path string, names ...string) ([][]string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read trace %s: %w", path, err)
 	}
 
-	lines := bytes.Split(bytes.TrimSpace(data), []byte("\n"))
-	if len(lines) == 0 {
+	if len(bytes.TrimSpace(data)) == 0 {
 		return nil, nil
 	}
 
-	cols := map[string]int{}
-	for i, h := range strings.Split(string(lines[0]), "\t") {
-		cols[h] = i
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	header := strings.Split(lines[0], "\t")
+	at := make([]int, len(names))
+
+	for i, n := range names {
+		if at[i] = slices.Index(header, n); at[i] < 0 {
+			return nil, fmt.Errorf("%w: %s in %s", errTraceColumn, n, path)
+		}
 	}
 
-	rows := make([]traceRow, 0, len(lines)-1)
+	rows := make([][]string, 0, len(lines)-1)
 
 	for _, line := range lines[1:] {
-		f := strings.Split(string(line), "\t")
+		f := strings.Split(line, "\t")
+		row := make([]string, len(names))
 
-		row := traceRow{Hash: f[cols["hash"]], Name: f[cols["name"]], Status: f[cols["status"]], Exit: -1}
-		if n, err := strconv.Atoi(f[cols["exit"]]); err == nil {
-			row.Exit = n
+		for i, c := range at {
+			row[i] = f[c]
 		}
 
 		rows = append(rows, row)
 	}
 
 	return rows, nil
+}
+
+// readTraceColumns is traceColumns failing the test on an error.
+func readTraceColumns(t *testing.T, path string, names ...string) [][]string {
+	t.Helper()
+
+	rows, err := traceColumns(path, names...)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return rows
 }
 
 // attempts counts trace rows whose task name contains name.

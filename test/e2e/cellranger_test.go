@@ -358,40 +358,18 @@ var plumbingProc = regexp.MustCompile(`^(PLAN|OUTS)$`)
 func reportTaskShape(t *testing.T, trace string) {
 	t.Helper()
 
-	data, err := os.ReadFile(trace)
-	if err != nil {
-		t.Logf("task-shape: no trace at %s: %v", trace, err)
-
-		return
-	}
-
 	seen := map[string]bool{}
 	total, plumbing := 0, 0
 
-	lines := strings.Split(string(data), "\n")
-	for i, line := range lines {
-		if i == 0 || strings.TrimSpace(line) == "" {
-			continue // header / blank
-		}
-
-		cols := strings.Split(line, "\t")
-		if len(cols) < 4 {
-			continue
-		}
-
-		name := cols[3]
-		if seen[name] {
+	for _, r := range readTrace(t, trace) {
+		if seen[r.Name] {
 			continue // dedupe retries by fully-qualified name
 		}
 
-		seen[name] = true
+		seen[r.Name] = true
 		total++
 
-		base := name[strings.LastIndex(name, ":")+1:]
-		if idx := strings.Index(base, " ("); idx >= 0 {
-			base = base[:idx]
-		}
-
+		base, _, _ := strings.Cut(r.Name[strings.LastIndex(r.Name, ":")+1:], " (")
 		if plumbingProc.MatchString(base) {
 			plumbing++
 		}
