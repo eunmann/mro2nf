@@ -138,6 +138,47 @@ func TestHostFileLinkedFromTwoOutputsMapsEachLink(t *testing.T) {
 	}
 }
 
+// TestUnpublishedFilesCompareByNameAndContent: a file both runtimes leave
+// unpublished matches wherever each kept it, and differs where mro2nf names
+// another file, one of other content or one that is missing.
+func TestUnpublishedFilesCompareByNameAndContent(t *testing.T) {
+	allow := mustAllowlist(t)
+
+	for _, tc := range []struct {
+		name, mrpFile, nfFile, nfBody string
+		match                         bool
+	}{
+		{name: "same", mrpFile: "cell.txt", nfFile: "cell.txt", nfBody: "n=1", match: true},
+		{name: "never_written", mrpFile: "never.txt", nfFile: "never.txt", match: true},
+		{name: "other_name", mrpFile: "cell.txt", nfFile: "edge.txt", nfBody: "n=1"},
+		{name: "other_content", mrpFile: "cell.txt", nfFile: "cell.txt", nfBody: "n=2"},
+		{name: "missing", mrpFile: "cell.txt", nfFile: "cell.txt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ps, results := t.TempDir(), t.TempDir()
+			files := filepath.Join(ps, "P", "GRID", "fork0", "chnk0-u1a2b3c4d5", "files")
+			kept := filepath.Join(t.TempDir(), "work", "3f", "0123456789abcdef0123456789abcd", "outs", "grid", "f", "L0000", tc.nfFile)
+
+			writeTestFile(t, filepath.Join(files, "cell.txt"), "n=1")
+			writeTestFile(t, filepath.Join(ps, "P", "fork0", "_outs"), `{"grid": [["`+filepath.Join(files, tc.mrpFile)+`"]]}`)
+			writeTestFile(t, filepath.Join(results, "pipeline_outs.json"), `{"grid": [["`+kept+`"]]}`)
+
+			if tc.nfBody != "" {
+				writeTestFile(t, kept, tc.nfBody)
+			}
+
+			reports, err := diffPublished(allow, pairFixture, ps, results)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if match := len(reports) == 0; match != tc.match {
+				t.Errorf("match = %v, want %v: %q", match, tc.match, reports)
+			}
+		})
+	}
+}
+
 // pairFixture is the fixture publishedPair stands in for.
 const pairFixture = "kitchen_sink"
 
