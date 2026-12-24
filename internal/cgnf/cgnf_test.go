@@ -255,8 +255,9 @@ func TestEmitAliases(t *testing.T) {
 }
 
 // TestEmitGPURequest: every task's GPU request follows the special it is
-// scheduled with, as its clusterOptions do, in one config rule and no
-// per-alias one (TestGPURequestFollowsSpecial runs it).
+// scheduled with, as its clusterOptions do (TestGridSubmitsWhatTheConfigAsks),
+// in one config rule and no per-alias one (TestGPURequestFollowsSpecial runs
+// it).
 func TestEmitGPURequest(t *testing.T) {
 	tree := readTree(t, emitFixture(t, "gpu_stage"))
 
@@ -268,10 +269,6 @@ func TestEmitGPURequest(t *testing.T) {
 		if strings.Contains(tree[f], "withName:") {
 			t.Errorf("%s names a process:\n%s", f, tree[f])
 		}
-	}
-
-	if n := strings.Count(stageModule, "clusterOptions { params.job_resources[meta.special] ?: '' }"); n != 4 {
-		t.Errorf("%d of the 4 stage processes look their special up in job_resources", n)
 	}
 }
 

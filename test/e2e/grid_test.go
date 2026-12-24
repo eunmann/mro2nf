@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -65,6 +66,103 @@ func runGrid(t *testing.T, proj, profile, config, lose string) [][]string {
 	}
 
 	return readTraceColumns(t, trace, "name", "status", "workdir")
+}
+
+// directives are the scheduler directives, the lines token starts, that
+// start with one of prefixes in the job submitted from workdir.
+func directives(t *testing.T, workdir, token string, prefixes ...string) []string {
+	t.Helper()
+
+	raw, err := os.ReadFile(filepath.Join(workdir, ".command.run"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := []string{}
+
+	for l := range strings.Lines(string(raw)) {
+		d, ok := strings.CutPrefix(strings.TrimSpace(l), token+" ")
+		if ok && slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(d, p) }) {
+			got = append(got, strings.TrimSpace(d))
+		}
+	}
+
+	return got
+}
+
+// TestGridSubmitsWhatTheConfigAsks: every job a grid profile submits
+// carries the scheduler options of a -c config's process.clusterOptions,
+// whatever its form, with those params.job_resources maps its special value
+// to after them, and the threads and memory of its request as that
+// scheduler takes them. PLAN and OUTS have no special value.
+func TestGridSubmitsWhatTheConfigAsks(t *testing.T) {
+	t.Parallel()
+
+	requireTools(t, "nextflow", "java", "python3")
+
+	const special = "params.job_resources = [highmem: '--partition=highmem']\n"
+
+	for name, tc := range map[string]struct {
+		profile, config, token string
+		prefixes               []string
+		// plain, stage and chunk are the directives of PLAN and OUTS, of the
+		// split and join, and of a chunk, whose split asks for less.
+		plain, stage, chunk []string
+	}{
+		"slurm": {
+			"slurm", special + "process.clusterOptions = '--account=lab'\n", "#SBATCH", []string{"--account", "--partition", "-c", "--mem"},
+			[]string{"--account=lab"},
+			[]string{"-c 2", "--mem 2048M", "--account=lab --partition=highmem"},
+			[]string{"--mem 1024M", "--account=lab --partition=highmem"},
+		},
+		"slurm closure": {
+			"slurm", special + `process.clusterOptions = { "--comment=${task.process}-${task.cpus}" }` + "\n", "#SBATCH", []string{"--comment", "--partition"},
+			[]string{"--comment=PROCESS-1"},
+			[]string{"--comment=PROCESS-2 --partition=highmem"},
+			[]string{"--comment=PROCESS-1 --partition=highmem"},
+		},
+		"sge": {
+			"sge", special + "process.penv = 'threads'\nprocess.clusterOptions = ['-P lab', '-R y']\n", "#$", []string{"-pe", "-l", "-P", "-R", "--partition"},
+			[]string{"-pe threads 1", "-P lab", "-R y"},
+			[]string{"-pe threads 2", "-l h_rss=2048M,mem_free=2048M", "-P lab", "-R y", "--partition=highmem"},
+			[]string{"-pe threads 1", "-l h_rss=1024M,mem_free=1024M", "-P lab", "-R y", "--partition=highmem"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			proj := transpile(t, "special_resource")
+			rows := runGrid(t, proj, tc.profile, tc.config, "")
+
+			if len(rows) != 7 {
+				t.Errorf("the run submitted %d jobs, want 7: PLAN, a split, 3 chunks, a join and OUTS", len(rows))
+			}
+
+			for _, row := range rows {
+				process, _, _ := strings.Cut(row[0], " ")
+
+				if row[1] != "COMPLETED" {
+					t.Errorf("%s %s", row[0], row[1])
+				}
+
+				kind := tc.stage
+				if process == "PLAN" || process == "OUTS" {
+					kind = tc.plain
+				} else if strings.HasSuffix(process, "_MN") {
+					kind = tc.chunk
+				}
+
+				want := make([]string, len(kind))
+				for i, w := range kind {
+					want[i] = strings.ReplaceAll(w, "PROCESS", process)
+				}
+
+				if d := cmp.Diff(want, directives(t, row[2], tc.token, tc.prefixes...)); d != "" {
+					t.Errorf("%s directives (-want +got):\n%s", row[0], d)
+				}
+			}
+		})
+	}
 }
 
 // TestGridRetriesALostJob: a job that begins and leaves no exit code, as on

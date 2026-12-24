@@ -214,8 +214,21 @@ resources both AWS profiles need, and walks through a run on each.
 These profiles run the host's `mre` and the pipeline's code in place, and read
 absolute file inputs where they are. A grid profile sets only
 `process.executor`; put the queue and other scheduler settings in a `-c`
-config. `params.job_resources` maps a stage's `special` value to the task's
-`clusterOptions` ([Parameters](#job_resources)).
+config:
+
+```groovy
+// site.config
+process.queue = 'long'
+process.clusterOptions = '--account=lab'
+params.job_resources = [highmem: '--partition=highmem']
+```
+
+Every job gets `process.clusterOptions`, and a stage's job the options
+[`job_resources`](#job_resources) maps its `special` value to after them. A
+`clusterOptions` in a `withName:` selector replaces both.
+
+No live scheduler has run a project: the tests submit to a stand-in and check
+the directives of each job.
 
 ### Docker
 
@@ -367,7 +380,8 @@ fails the task where `mrp` keeps it. Unconfined, such a file is copied in.
 ### job_resources
 
 `params.job_resources`, set in a `-c` config, maps a stage's `special` value to
-its tasks' `clusterOptions` on a grid, like `mrp`'s `MRO_JOBRESOURCES`:
+its tasks' `clusterOptions` on a grid, like `mrp`'s `MRO_JOBRESOURCES`. They
+follow the config's own `process.clusterOptions`:
 
 ```groovy
 params.job_resources = [highmem: '--partition=highmem']
