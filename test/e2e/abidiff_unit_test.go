@@ -394,14 +394,29 @@ func TestCollectMrpInvocations(t *testing.T) {
 		t.Errorf("invocation groups (-want +got):\n%s", diff)
 	}
 
-	allocs := map[string][]string{}
+	allocs, files := map[string][]string{}, map[string]map[string]string{}
 	for _, inv := range invs {
-		allocs[inv.group()] = append(allocs[inv.group()], inv.JobInfo)
+		allocs[inv.group()] = append(allocs[inv.group()], inv.Files[jobInfoFile])
+		files[inv.group()] = inv.Files
+	}
 
-		if inv.Stage == "SUM_SQUARES" && inv.Phase == phaseSplit {
-			if inv.Args != `{"values":[1,2,3]}` || inv.Outs != absentMeta {
-				t.Errorf("split invocation = args %s outs %s, want {\"values\":[1,2,3]} and absent outs", inv.Args, inv.Outs)
-			}
+	for _, want := range []struct{ group, file, value string }{
+		{"SUM_SQUARES split", argsFile, `{"values":[1,2,3]}`},
+		{"SUM_SQUARES split", outsFile, absentMeta},
+		{"SUM_SQUARES split", chunkDefsFile, absentMeta},
+		{"SUM_SQUARES join", chunkDefsFile, `[{"value":1},{"value":2},{"value":3}]`},
+		{"SUM_SQUARES join", stageDefsFile, absentMeta},
+	} {
+		if got := files[want.group][want.file]; got != want.value {
+			t.Errorf("%s %s = %s, want %s", want.group, want.file, got, want.value)
+		}
+	}
+
+	for _, want := range []struct{ group, file string }{
+		{"SUM_SQUARES split", stageDefsFile}, {"SUM_SQUARES join", chunkOutsFile},
+	} {
+		if got := files[want.group][want.file]; got == "" || got == absentMeta {
+			t.Errorf("%s has no %s: %q", want.group, want.file, got)
 		}
 	}
 
@@ -532,8 +547,8 @@ func TestCollectNextflowInvocations(t *testing.T) {
 	}
 
 	for _, inv := range invs {
-		if inv.JobInfo != `{"threads":1,"memGB":1,"vmemGB":4}` {
-			t.Errorf("%s _jobinfo = %s, want the allocation in threads, memGB, vmemGB order", inv.Origin, inv.JobInfo)
+		if got := inv.Files[jobInfoFile]; got != `{"threads":1,"memGB":1,"vmemGB":4}` {
+			t.Errorf("%s _jobinfo = %s, want the allocation in threads, memGB, vmemGB order", inv.Origin, got)
 		}
 	}
 
@@ -546,7 +561,14 @@ func TestCollectNextflowInvocations(t *testing.T) {
 
 func TestDiffABI(t *testing.T) {
 	inv := func(stage, phase, args, origin string) abiInvocation {
-		return abiInvocation{Stage: stage, Phase: phase, Args: args, Outs: absentMeta, JobInfo: `{"memGB":1}`, Origin: origin}
+		return abiInvocation{Stage: stage, Phase: phase, Origin: origin, Files: map[string]string{
+			argsFile: args, outsFile: absentMeta, jobInfoFile: `{"memGB":1}`,
+		}}
+	}
+	with := func(i abiInvocation, file, value string) abiInvocation {
+		i.Files[file] = value
+
+		return i
 	}
 
 	mrp := []abiInvocation{
@@ -584,7 +606,7 @@ func TestDiffABI(t *testing.T) {
 			name: "allocation_differs",
 			nf: []abiInvocation{
 				inv("S", phaseMain, `{"i":0}`, "nf/a"), inv("S", phaseMain, `{"i":1}`, "nf/b"),
-				{Stage: "S", Phase: phaseMain, Args: `{"i":1}`, Outs: absentMeta, JobInfo: `{"memGB":2}`, Origin: "nf/c"},
+				with(inv("S", phaseMain, `{"i":1}`, "nf/c"), jobInfoFile, `{"memGB":2}`),
 			},
 			reports: []string{"mrp      mrp/chnk", "nextflow nf/c", "_jobinfo (-mrp +nextflow)", `\"memGB\": 2`},
 		},
@@ -664,6 +686,62 @@ func (p abiPair) diff(t *testing.T, allow divergence.Allowlist, fixture string) 
 	}
 
 	return strings.Join(reports, "\n")
+}
+
+// TestABIComparesChunkFiles: the chunk defs a split returns, and the defs and
+// outs of the chunks its join reads, fail the comparison where they differ or
+// only one side has them.
+func TestABIComparesChunkFiles(t *testing.T) {
+	allow := mustAllowlist(t)
+
+	for _, file := range []string{stageDefsFile, chunkDefsFile, chunkOutsFile} {
+		for _, tc := range []struct {
+			name, nf string
+			want     string
+		}{
+			{name: "agree", nf: `[{"n":1},{"n":2}]`},
+			{name: "chunk_order", nf: `[{"n":2},{"n":1}]`, want: file + " (-mrp +nextflow)"},
+			{name: "missing", want: absentMeta},
+		} {
+			t.Run(file+"/"+tc.name, func(t *testing.T) {
+				p := writeABIPair(t, `{"n": 1}`, `{"n": 1}`)
+				writeTestFile(t, filepath.Join(p.ps, "P", "CONS", "fork0", "chnk0-u1c28cb18e6", file), `[{"n": 1}, {"n": 2}]`)
+
+				if tc.nf != "" {
+					writeTestFile(t, filepath.Join(p.proj, "work", "ab", "cdef1234", phaseMain, file), tc.nf)
+				}
+
+				if got := p.diff(t, allow, "fx"); (got == "") != (tc.want == "") || !strings.Contains(got, tc.want) {
+					t.Errorf("reports %q, want %q", got, tc.want)
+				}
+			})
+		}
+	}
+}
+
+// TestABIChunkOutsNeverWritten: a file a chunk declares but never writes is
+// the same to the join in either runtime's chunk dir, and differs under
+// another chunk or name.
+func TestABIChunkOutsNeverWritten(t *testing.T) {
+	n := newABINormalizer(nil, chunkOutsFile, abiRules{})
+
+	for in, want := range map[string]string{
+		"/ps/P/S/fork0/chnk1-u1f342d3ca8/files/report.txt":     "<chnk1>/files/report.txt",
+		"/work/da/7e2066f2534efdf7cffb/chnk1/files/report.txt": "<chnk1>/files/report.txt",
+		"/work/da/7e2066f2534efdf7cffb/chnk2/files/report.txt": "<chnk2>/files/report.txt",
+		"/work/da/7e2066f2534efdf7cffb/chnk1/files/other.txt":  "<chnk1>/files/other.txt",
+		"/work/da/7e2066f2534efdf7cffb/other/report.txt":       "/work/da/7e2066f2534efdf7cffb/other/report.txt",
+	} {
+		if got, err := n.path(in); err != nil || got != want {
+			t.Errorf("path(%s) = %s, %v, want %s", in, got, err, want)
+		}
+	}
+
+	const chunk = "/ps/P/S/fork0/chnk1-u1f342d3ca8/files/report.txt"
+
+	if got, err := newABINormalizer(nil, argsFile, abiRules{}).path(chunk); err != nil || got != chunk {
+		t.Errorf("in _args path(%s) = %s, %v, want it verbatim", chunk, got, err)
+	}
 }
 
 // TestABIComparesKeyOrder compares the consumer _args a real mrp 4a558e7 run
