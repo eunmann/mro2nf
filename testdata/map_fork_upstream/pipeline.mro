@@ -1,7 +1,6 @@
-# A map call over an UPSTREAM typed-map output with REAL keys (split GEN.m):
-# exercises the O(1) element path (#99) slicing a producer's value-channel
-# bundle for a MAP fork — the driver's UTF-8 key sort must agree with the Go
-# fork key order when the collection comes from callOuts rather than pipeargs.
+# A map call over an upstream typed-map output (split GEN.m), whose keys are
+# known only once GEN ran (#99): the task that posts GEN's outs writes each
+# fork's key and element, in mrp's key order.
 stage GEN(
     in  int      n,
     out map<int> m,

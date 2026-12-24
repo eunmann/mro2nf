@@ -1,6 +1,5 @@
-# A stage that declares using(vmem_gb): the transpiler passes -vmemgb to the shim
-# so --monitor caps virtual memory (and _jobinfo reports it) at the declared
-# value instead of the memory-derived default.
+# A stage that declares using(vmem_gb): each job's _jobinfo carries the declared
+# value in place of the memory-derived default, as the ABI comparison checks.
 
 stage VSTAGE(
     in  float[] values,

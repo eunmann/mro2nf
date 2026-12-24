@@ -1,7 +1,8 @@
 # Fractional thread requests (#370): each stage reports the threads it was
 # given through martian.get_threads_allocation() (_jobinfo) and args.__threads
-# (_args). mrp passes 0.5 as 0.5 and rounds 0.333 up to whole centicores (0.34);
-# a split's per-chunk __threads of 0.25 and join __threads of 1.5 reach main and
+# (_args). mrp passes 0.5 as 0.5 and rounds 0.333 up to whole centicores twice:
+# to 0.34, whose float product by 100 is just over 34, and so to 0.35. A
+# split's per-chunk __threads of 0.25 and join __threads of 1.5 reach main and
 # join unrounded.
 stage HALF(
     in  int   x,
