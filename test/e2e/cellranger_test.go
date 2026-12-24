@@ -42,17 +42,17 @@ import (
 )
 
 // cellrangerHome resolves an extracted CellRanger bundle from CELLRANGER_HOME and
-// skips when it is absent — the differential is a LOCAL baseline, never a CI or
-// normal-local gate (same opt-in shape as martianBin). It checks for the pieces
-// the run needs: the launcher, the env script, the mro tree, the bundled
-// Martian runtime (mrp + mrjob + the python adapter), and the samtools the
-// BAM comparison reads with.
-func cellrangerHome(t *testing.T) string {
-	t.Helper()
+// skips when it is unset — the differential is a LOCAL baseline, never a CI or
+// normal-local gate (same opt-in shape as martianBin). A bundle that lacks a
+// piece the run needs fails: the launcher, the env script, the mro tree, the
+// bundled Martian runtime (mrp + mrjob + the python adapter), or the samtools
+// the BAM comparison reads with.
+func cellrangerHome(tb testing.TB) string {
+	tb.Helper()
 
 	home := os.Getenv("CELLRANGER_HOME")
 	if home == "" {
-		t.Skip("CELLRANGER_HOME not set; skipping the CellRanger differential " +
+		tb.Skipf("CELLRANGER_HOME not set; skipping the CellRanger differential " +
 			"(opt-in local baseline — point it at an extracted cellranger-x.y.z bundle)")
 	}
 
@@ -66,11 +66,24 @@ func cellrangerHome(t *testing.T) string {
 		crSamtools,
 	} {
 		if !fileExists(filepath.Join(home, rel)) {
-			t.Skipf("CELLRANGER_HOME=%s is missing %s; not a complete CellRanger bundle", home, rel)
+			tb.Fatalf("CELLRANGER_HOME=%s is missing %s; not a complete CellRanger bundle", home, rel)
 		}
 	}
 
 	return home
+}
+
+// TestCellrangerHome: the differential skips only where no bundle is named; a
+// path that is none fails it.
+func TestCellrangerHome(t *testing.T) {
+	t.Setenv("CELLRANGER_HOME", t.TempDir())
+
+	incomplete := &fakeTB{}
+	cellrangerHome(incomplete)
+
+	if incomplete.skip != "" || !strings.Contains(incomplete.fatal, "not a complete CellRanger bundle") {
+		t.Errorf("an incomplete bundle: skip %q, fatal %q, want a failure", incomplete.skip, incomplete.fatal)
+	}
 }
 
 // crBash runs a command line with the CellRanger environment sourced from dir.
