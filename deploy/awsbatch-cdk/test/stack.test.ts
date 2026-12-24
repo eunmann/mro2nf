@@ -151,6 +151,28 @@ test('the instance, job and HealthOmics roles read the input buckets and write n
   assert.deepEqual(reading.sort(), ['BatchInstanceRole', 'BatchJobRole', 'OmicsServiceRole']);
 });
 
+const mounts = (props: Mro2nfStackProps): { flags: string; cacheMiB: number; bucket: string }[] => {
+  const [lt] = Object.values(synth(props).findResources('AWS::EC2::LaunchTemplate'));
+  const script = JSON.stringify(lt.Properties.LaunchTemplateData.UserData);
+  return [...script.matchAll(/mount-s3 (--read-only --allow-other) .*?--max-cache-size (\d+) (.*?) \/mnt\/s3\//g)]
+    .map(([, flags, cacheMiB, bucket]) => ({ flags, cacheMiB: Number(cacheMiB), bucket }));
+};
+
+test('every instance mounts the work and input buckets read-only', () => {
+  const got = mounts({ mountBuckets: ['in-a', 'in-b'] });
+  assert.equal(got.length, 3);
+  assert.match(got[0].bucket, /"Ref\\?":\\?"WorkBucket/);
+  assert.deepEqual(got.slice(1).map((m) => m.bucket), ['in-a', 'in-b']);
+});
+
+test('the mount caches together fill at most half the root volume', () => {
+  assert.equal(mounts({})[0].cacheMiB, 102400);
+  const caches = mounts({ mountBuckets: ['in-a', 'in-b', 'in-c', 'in-d', 'in-e'] }).map((m) => m.cacheMiB);
+  assert.equal(caches.length, 6);
+  assert.ok(caches.reduce((a, b) => a + b) <= 250 * 1024, `caches ${caches}`);
+  assert.deepEqual(mounts({ mountBuckets: ['in-a'], mountCacheMiB: 2048 }).map((m) => m.cacheMiB), [2048, 2048]);
+});
+
 test('the queue cancels a job no instance can fit', () => {
   const queues = Object.values(template.findResources('AWS::Batch::JobQueue'));
   assert.equal(queues.length, 1);

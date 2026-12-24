@@ -12,7 +12,7 @@ a transpiled Martian→Nextflow pipeline live, for **both** cloud targets:
 | HealthOmics service role + ECR pull policy | `healthomics` |
 
 It's an **example**, not a hardened deployment (public subnets, spot instances,
-`DESTROY` removal policies for easy teardown). `cdk destroy` removes everything.
+`DESTROY` removal policies for [easy teardown](#teardown)).
 
 It does not leave security defaults to the account: the instances' root
 volumes are encrypted with the account's default EBS key and the bucket with
@@ -49,7 +49,7 @@ Designed to cost **≈ $0 while idle** and only a few cents per test run:
 The only knobs that could raise the bill are user-driven: launching very large
 pipelines (capped here at `maxvCpus: 256`, so a wide parallel run is not vCPU
 starved; still $0 idle on spot + `minvCpus: 0`), or leaving data in S3/ECR. Run
-`cdk destroy` when done to remove everything.
+`cdk destroy` when done.
 
 Each instance's 500 GiB gp3 root volume is provisioned at 1,000 MiB/s and
 6,000 IOPS: Nextflow copies every task input onto it before the task runs, and
@@ -71,7 +71,8 @@ spot capacity keeps waiting.
 
 - Node 24+ and the AWS CDK: `npm i -g aws-cdk` (or use the local `npx cdk`).
 - AWS credentials in your environment (the live test credentials).
-- Docker (to build the images) and Nextflow (for the Batch run).
+- Go 1.27 and `make` (to build mro2nf), Docker (to build the images) and
+  Nextflow (for the Batch run).
 
 ## Deploy
 
@@ -97,11 +98,19 @@ bucket and fail to download it. Each Batch instance installs
 release `MOUNTPOINT_VERSION` in `lib/stack.ts` names, checked against the
 rpm's SHA-256 pinned beside it, and
 mounts every one of them read-only at `/mnt/s3/<bucket>` (`S3_MOUNT_ROOT` in
-`lib/stack.ts`), caching up to `mountCacheMiB` (100 GiB) of each bucket's reads
-on the instance's root volume; the instance role may read them. The compute
+`lib/stack.ts`), caching up to `-c mountCacheMiB=<MiB>` of each bucket's reads
+on the instance's root volume: by default 100 GiB, or less when the caches
+together would pass half the volume. The compute
 environment runs Amazon Linux 2023, whose `dnf` installs Mountpoint. Deploy
 again with a new list to change it: the compute environment then launches its
 new instances from the new launch template version.
+
+Two limits:
+
+- The roles get no KMS permissions. For a bucket encrypted with your own KMS
+  key, grant them `kms:Decrypt` on it.
+- The compute environment has no GPU instances, so a pipeline with a GPU stage
+  needs a GPU compute environment added to the queue.
 
 ## Run on AWS Batch + S3
 
@@ -112,7 +121,10 @@ One transpiled project runs on every target; `-profile` chooses it
 transpiled from ([Container images](../../docs/usage.md#container-images)).
 
 ```bash
-# 1. transpile (the same project serves Batch and HealthOmics)
+# 1. from the repository's root, build mro2nf and transpile (the same project
+#    serves Batch and HealthOmics)
+cd ../..
+make build
 ./mro2nf -o out testdata/split_test/pipeline.mro
 
 # 2. build + push the runtime image, its mre stamped with the build of the
@@ -149,7 +161,10 @@ which may read the work bucket and the mounted buckets and write only below
 `work/`, never delete. Keep `-work-dir` at `s3://<WorkBucketName>/work`: a
 task fails to upload its files to any other work dir. A run whose config names
 no job role gives its containers the instance role's credentials, which may
-also write and delete anywhere in the work bucket, `results/` included. Pass entry files as
+also write and delete anywhere in the work bucket, `results/` included. The job
+role is no barrier to hostile stage code: Batch runs these containers on the
+host's network, where the instance's metadata service may hand them the instance
+role. Pass entry files as
 `s3://` URIs (a `-params-file` or `--<input>`); the `awsbatch` profile refuses
 a head-node path. The profile reads an input of a mounted bucket in place
 through the mount: a stage receives `s3://<bucket>/<key>` as
@@ -164,7 +179,8 @@ belongs in `mountBuckets`. The mount is read-only.
 
 ```bash
 # 1-2. transpile and push the pipeline's image, as for Batch
-# 3. package with the image pinned by digest, then register + run
+# 3. from the project directory, package with the image pinned by digest, then
+#    register, wait until the workflow is active, and run
 cd out
 IMAGE=$(docker inspect --format '{{index .RepoDigests 0}}' <EcrRepoUri>:split_test)
 ./package.sh "$IMAGE"   # builds workflow.zip
@@ -172,7 +188,10 @@ WF=$(aws omics create-workflow --engine NEXTFLOW --main main.nf \
     --definition-zip fileb://workflow.zip \
     --parameter-template file://parameter-template.json \
     --query 'id' --output text)
+aws omics wait workflow-active --id "$WF"
+echo '{"values": [5, 6, 7]}' > inputs.json
 aws omics start-run --workflow-id "$WF" --role-arn <OmicsRoleArn> \
+    --parameters file://inputs.json \
     --output-uri s3://<WorkBucketName>/omics-out
 ```
 
@@ -184,6 +203,13 @@ and `mro2nf_overrides`, so a run cannot name another image. See
 
 ## Teardown
 
+From `deploy/awsbatch-cdk`:
+
 ```bash
 npx cdk destroy
 ```
+
+This deletes the work bucket with every output in it, and the image repository.
+It leaves what the stack did not create: the `cdk bootstrap` stack
+(`CDKToolkit`) and the CloudWatch log groups of the runs, such as
+`/aws/batch/job` and `/aws/omics/WorkflowLog`.
