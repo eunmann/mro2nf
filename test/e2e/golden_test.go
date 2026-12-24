@@ -81,6 +81,8 @@ var goldenCases = []goldenCase{
 	{"code_path_out", "code_path_out", "expected/outs.json"},
 	// #432: files below an N-D array stay unpublished, as under mrp.
 	{"nested_path_unpublished", "nested_path_unpublished", "expected/outs.json"},
+	// A string or untyped map output bound to a file names the file itself.
+	{"string_outs", "string_outs", "expected/outs.json"},
 	{"api_smoke", "api_smoke", "expected/outs.json"},
 	{"float_to_int", "float_to_int", "expected/outs.json"},
 	{"disabled_map", "disabled_map", "expected/outs.json"},

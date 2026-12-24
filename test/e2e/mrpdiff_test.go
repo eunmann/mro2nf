@@ -611,6 +611,9 @@ var mrpDiffCases = []mrpDiffCase{
 	// a whole sub-pipeline ref, stay unpublished, as mrp leaves them. #457:
 	// each is named in its producer's work dir, from a scratch dir too.
 	{name: "nested_path_unpublished", cloud: true},
+	// A file bound to a string or an untyped map output is named where its
+	// producer keeps it, as mrp names it, from a scratch dir too.
+	{name: "string_outs", cloud: true},
 	// #341: a fork key holding a newline publishes its file, from a scratch
 	// dir too, which Nextflow unstages a line at a time.
 	{name: "map_key_newline", cloud: true},

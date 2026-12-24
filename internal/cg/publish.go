@@ -36,7 +36,10 @@ var (
 // reaches it, which PostProcess links into outs/ there.
 type pipestance struct {
 	dir, outs, linked string
-	shape             forkShape
+	// task is the dir this task runs in, which no reader of the run's
+	// outputs sees.
+	task  string
+	shape forkShape
 	// locations maps each staged outs bundle, and each bundle holding a
 	// leaf staged by reference, to where its producing task's work dir
 	// keeps it, and tasks the dir each task posting an outs bundle ran in
@@ -147,10 +150,15 @@ func newPipestance(spec OutsSpec, items []string, shape forkShape) (*pipestance,
 		return nil, fmt.Errorf("pipeline outs: %w", err)
 	}
 
+	task, err := os.Getwd()
+	if err != nil {
+		return nil, fmt.Errorf("pipeline outs: %w", err)
+	}
+
 	// Martian tells a path outside the pipestance by a substring test
 	// (post_process.go moveOutFile), which no sibling of it under work meets.
 	p := &pipestance{
-		dir: filepath.Join(work, "pipestance"), linked: filepath.Join(work, "linked"), shape: shape,
+		dir: filepath.Join(work, "pipestance"), linked: filepath.Join(work, "linked"), task: task, shape: shape,
 		locations: spec.Locations, tasks: map[string]string{},
 		origins: map[string]string{}, placed: map[string]string{}, names: map[string]string{}, links: map[string]string{},
 		entry: spec.EntryFiles, sources: map[fileKey]placedSource{}, stageLinks: map[fileKey]struct{}{},
@@ -468,7 +476,8 @@ func (p *pipestance) identify(leaf string) (leafOrigin, error) {
 // published reads the post-processed outs at path and names each file as
 // the published outs JSON does: a published file by its path in the
 // published tree, a Linked one by the path of its link there, and one left
-// unpublished where its producer keeps it.
+// unpublished, or bound to a string or an untyped map, where its producer
+// keeps it.
 func (p *pipestance) published(path string) (any, error) {
 	if err := p.indexLinks(); err != nil {
 		return nil, err
@@ -484,12 +493,69 @@ func (p *pipestance) published(path string) (any, error) {
 		return nil, fmt.Errorf("decode outs: %w", err)
 	}
 
+	if payload, err = p.nameBound(payload); err != nil {
+		return nil, fmt.Errorf("post-processed outs: %w", err)
+	}
+
 	outs, err := p.shape.each(payload, p.name)
 	if err != nil {
 		return nil, fmt.Errorf("post-processed outs: %w", err)
 	}
 
 	return outs, nil
+}
+
+// nameBound is the post-processed outs v with each file leaf still at the
+// path this task staged it at named where its producer keeps it, as the
+// staged one may be a skeleton's empty file. Such a leaf is bound to a
+// string or an untyped map, which mrp's post-processing leaves as it is.
+func (p *pipestance) nameBound(v any) (any, error) {
+	var err error
+
+	switch v := v.(type) {
+	case types.Object:
+		out := make(types.Object, len(v))
+		for i, m := range v {
+			out[i].Key = m.Key
+			if out[i].Value, err = p.nameBound(m.Value); err != nil {
+				return nil, err
+			}
+		}
+
+		return out, nil
+	case []any:
+		out := make([]any, len(v))
+		for i, e := range v {
+			if out[i], err = p.nameBound(e); err != nil {
+				return nil, err
+			}
+		}
+
+		return out, nil
+	case string:
+		return p.nameStaged(v)
+	default:
+		return v, nil
+	}
+}
+
+// nameStaged is s, or where its producer keeps the file leaf this task
+// staged at s.
+func (p *pipestance) nameStaged(s string) (string, error) {
+	item, rel, ok := shim.LeafBundle(s)
+	if !ok {
+		return s, nil
+	}
+
+	if loc, ok := p.locations[item]; ok {
+		return loc + "/" + filepath.ToSlash(rel), nil
+	}
+
+	if within(s, p.task) {
+		return "", fmt.Errorf("%w: %s", errNoLocation, item)
+	}
+
+	return s, nil
 }
 
 func (p *pipestance) name(path string) (string, error) {
