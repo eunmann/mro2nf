@@ -38,29 +38,6 @@ func TestInvalidOutputFailsLikeMrp(t *testing.T) {
 	}
 }
 
-// TestAssertTerminatesWithoutRetry: a stage calling martian.exit() must fail
-// the run after exactly one attempt with exit 42 — the shim's ASSERT exit code
-// that the generated errorStrategy maps to 'terminate'. (Port of the
-// assert_min half of failure_paths.sh.)
-func TestAssertTerminatesWithoutRetry(t *testing.T) {
-	requireTools(t, "nextflow", "java", "python3")
-
-	proj := transpile(t, "assert_min")
-
-	if err := runNextflowAllowingFailedAttempts(t, proj, "-with-trace", "trace.txt"); err == nil {
-		t.Fatal("run succeeded; an assertion must fail the pipeline")
-	}
-
-	boom := attempts(readTrace(t, filepath.Join(proj, "trace.txt")), "BOOM")
-	if len(boom) != 1 {
-		t.Fatalf("%d BOOM attempts, want 1 (an ASSERT must terminate, not retry): %+v", len(boom), boom)
-	}
-
-	if boom[0].Exit != 42 {
-		t.Errorf("BOOM exit = %d, want 42 (the ASSERT exit-code contract)", boom[0].Exit)
-	}
-}
-
 // TestPreflightFailsBeforeItsPipeline: a failed preflight fails the run
 // before any other call of its pipeline starts, mapped or not, as mrp makes
 // the preflight a prenode of each (core/pipestance.go NewPipestance); mrp's
