@@ -144,8 +144,16 @@ func mrpPoolArgs(t *testing.T, proj string) []string {
 	return []string{"-c", path}
 }
 
+// mrpJobsGrace is how long the jobs mrp leaves running as it ends get to end
+// too. Martian signals each when mrp ends (martian/core/jobmanager_local.go
+// executeLocal), on which its mrjob gives the stage 5 s and records the
+// signal in the pipestance (cmd/mrjob HandleSignal).
+const mrpJobsGrace = 15 * time.Second
+
 // execMrpVDR is execMrp under the given --vdrmode, with env added to mrp's
-// environment, which its jobs inherit.
+// environment, which its jobs inherit. It returns once mrp's jobs have
+// ended, so none writes to the pipestance after it: Martian starts them in
+// mrp's process group.
 func execMrpVDR(ctx context.Context, bin, dir, mro, tmp, vdrMode string, env []string, extra ...string) ([]byte, error) {
 	// Preflight stages run (no --nopreflight) because mro2nf runs them, so their
 	// invocations pair up.
@@ -159,17 +167,17 @@ func execMrpVDR(ctx context.Context, bin, dir, mro, tmp, vdrMode string, env []s
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = 30 * time.Second
 
-	out, err := cmd.CombinedOutput()
+	run, err := runGroup(ctx, cmd, mrpJobsGrace)
 
-	_ = os.WriteFile(filepath.Join(tmp, "mrp.log"), out, 0o644)
+	_ = os.WriteFile(filepath.Join(tmp, "mrp.log"), run.out, 0o644)
 
 	switch {
-	case ctx.Err() != nil:
-		return out, fmt.Errorf("run mrp: %w: %w", errMrpUnfinished, ctx.Err())
+	case run.stopped != nil:
+		return run.out, fmt.Errorf("run mrp: %w: %w", errMrpUnfinished, run.stopped)
 	case err != nil:
-		return out, fmt.Errorf("run mrp: %w", err)
+		return run.out, fmt.Errorf("run mrp: %w", err)
 	default:
-		return out, nil
+		return run.out, nil
 	}
 }
 
