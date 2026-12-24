@@ -303,12 +303,14 @@ func walkPublishedRel(path, rel string, linked bool, rootMeta []string, visit fu
 // cloud adds a leg run under cloudConfig, each task in its own scratch dir
 // with its inputs copied in, as on an object-store work dir. overrides names
 // an mrp --overrides file in the fixture's dir, which both runs are launched
-// with.
+// with. overwrites marks a stage that writes over its input, so mrp's
+// finished pipestance holds that file as no producer wrote it.
 type mrpDiffCase struct {
-	name      string
-	mro       string
-	cloud     bool
-	overrides string
+	name       string
+	mro        string
+	cloud      bool
+	overrides  string
+	overwrites bool
 }
 
 // benchCase reports whether the case is a bench/ fixture's.
@@ -394,7 +396,7 @@ var mrpDiffCases = []mrpDiffCase{
 	// An index a stage writes beside its input, and an input it sorts in
 	// place, are the files the stage wrote, from the producer's bundle and
 	// from a copy of it.
-	{name: "written_beside_input", cloud: true},
+	{name: "written_beside_input", cloud: true, overwrites: true},
 	// mrp expands the environment variables of the file it is invoked with.
 	{name: "entry_env_vars"},
 	{name: "map_file"},

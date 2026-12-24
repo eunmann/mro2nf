@@ -61,6 +61,11 @@ func TestMrpCallGraph(t *testing.T) {
 	buildBinaries(t)
 
 	for _, tc := range mrpDiffCases {
+		// The replay checks each job against the finished pipestance.
+		if tc.overwrites {
+			continue
+		}
+
 		t.Run(tc.label(), func(t *testing.T) {
 			t.Parallel()
 			shardSkip(t)
