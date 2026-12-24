@@ -144,8 +144,16 @@ func mrpPoolArgs(t *testing.T, proj string) []string {
 	return []string{"-c", path}
 }
 
+// mrpJobsGrace is how long the jobs mrp leaves running as it ends get to end
+// too. Martian signals each when mrp ends (martian/core/jobmanager_local.go
+// executeLocal), on which its mrjob gives the stage 5 s and records the
+// signal in the pipestance (cmd/mrjob HandleSignal).
+const mrpJobsGrace = 15 * time.Second
+
 // execMrpVDR is execMrp under the given --vdrmode, with env added to mrp's
-// environment, which its jobs inherit.
+// environment, which its jobs inherit. It returns once mrp's jobs have
+// ended, so none writes to the pipestance after it: Martian starts them in
+// mrp's process group.
 func execMrpVDR(ctx context.Context, bin, dir, mro, tmp, vdrMode string, env []string, extra ...string) ([]byte, error) {
 	// Preflight stages run (no --nopreflight) because mro2nf runs them, so their
 	// invocations pair up.
@@ -159,17 +167,17 @@ func execMrpVDR(ctx context.Context, bin, dir, mro, tmp, vdrMode string, env []s
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = 30 * time.Second
 
-	out, err := cmd.CombinedOutput()
+	run, err := runGroup(ctx, cmd, mrpJobsGrace)
 
-	_ = os.WriteFile(filepath.Join(tmp, "mrp.log"), out, 0o644)
+	_ = os.WriteFile(filepath.Join(tmp, "mrp.log"), run.out, 0o644)
 
 	switch {
-	case ctx.Err() != nil:
-		return out, fmt.Errorf("run mrp: %w: %w", errMrpUnfinished, ctx.Err())
+	case run.stopped != nil:
+		return run.out, fmt.Errorf("run mrp: %w: %w", errMrpUnfinished, run.stopped)
 	case err != nil:
-		return out, fmt.Errorf("run mrp: %w", err)
+		return run.out, fmt.Errorf("run mrp: %w", err)
 	default:
-		return out, nil
+		return run.out, nil
 	}
 }
 
@@ -418,8 +426,10 @@ var mrpDiffCases = []mrpDiffCase{
 	// #245: split-returned chunk args reach main as written (5.0 stays a
 	// float for an int chunk input).
 	{name: "chunk_float_int"},
-	{name: "chunk_out_filearr"},
-	{name: "chunk_out_dir"},
+	// A chunk's file[] and directory outputs, which the join reads by staging
+	// alone where no filesystem is shared.
+	{name: "chunk_out_filearr", cloud: true},
+	{name: "chunk_out_dir", cloud: true},
 	// Matrix completeness: the builtin `file` type (corpus only used custom
 	// filetypes), and a file forwarded from a stage input into a split
 	// chunk-arg (position 4).
@@ -449,7 +459,7 @@ var mrpDiffCases = []mrpDiffCase{
 	{name: "kitchen_sink"},
 	{name: "file_tree"},
 	{name: "map_null_map"},
-	// #99: map-fork key ordering (mixed case/digit + astral + CJK-compat
+	// #99: map-fork key ordering (mixed case/digit + astral + private-use
 	// keys) must agree with mrp's key order.
 	{name: "map_key_sort"},
 	// #99: an upstream map fork with real keys.
@@ -609,6 +619,9 @@ var mrpDiffCases = []mrpDiffCase{
 	// a whole sub-pipeline ref, stay unpublished, as mrp leaves them. #457:
 	// each is named in its producer's work dir, from a scratch dir too.
 	{name: "nested_path_unpublished", cloud: true},
+	// A file bound to a string or an untyped map output is named where its
+	// producer keeps it, as mrp names it, from a scratch dir too.
+	{name: "string_outs", cloud: true},
 	// #341: a fork key holding a newline publishes its file, from a scratch
 	// dir too, which Nextflow unstages a line at a time.
 	{name: "map_key_newline", cloud: true},
@@ -1164,7 +1177,7 @@ func mrpRunOutcome(t *testing.T, bin, fixture, mro, tmp string, extra ...string)
 func nfRunOutcome(t *testing.T, fixture string, extra ...string) (runOutcome, []string, string) {
 	t.Helper()
 
-	reason, refused := transpileRefused[fixture]
+	refusal, refused := transpileRefused[fixture]
 	if !refused {
 		proj := transpile(t, fixture)
 		o, attempts := nextflowRunOutcome(t, proj, extra...)
@@ -1175,8 +1188,8 @@ func nfRunOutcome(t *testing.T, fixture string, extra ...string) (runOutcome, []
 	buildBinaries(t)
 
 	err := transpileInto(repoTools(), filepath.Join(root, "testdata", fixture), "pipeline.mro", t.TempDir())
-	if err == nil {
-		t.Fatalf("mro2nf transpiles %s; it must refuse it: %s", fixture, reason)
+	if err == nil || !strings.Contains(err.Error(), refusal) {
+		t.Fatalf("transpile %s: error %v, want the refusal %q", fixture, err, refusal)
 	}
 
 	return failedWith(nil), nil, err.Error()

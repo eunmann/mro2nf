@@ -32,20 +32,17 @@ type benchLane struct {
 	// the lane's stage tasks must equal (TestMrpDiffBenchJobs checks the
 	// number against mrp itself).
 	mrpJobs int
-	// knownScaling is the open issue whose plumbing makes this lane's
-	// plumbing grow with width; 0 when the lane must be width-flat.
-	knownScaling int
-	// flatStaging holds the most bytes one stage task stages to the same
-	// at every width (bench_report.py check_staging): each fork stages its
-	// own share, never one that grows with the fork width.
-	flatStaging bool
+	// gathers are the stage calls whose mrp jobs each read one input per unit
+	// of width, so their tasks stage more at a wider one. A task of any
+	// other call stages the same at every width (bench_report.py
+	// check_staging).
+	gathers []string
 }
 
 // benchLanes returns each fixture invocation once. Every fixture but chain
 // runs at two widths so bench_report.py can assert the plumbing task count is
 // IDENTICAL at both — the CLAUDE.md overhead rule that orchestration cost
-// must not scale with fork width or chunk count — or, for a lane marked
-// knownScaling, that it has not got worse.
+// must not scale with fork width or chunk count.
 func benchLanes() []benchLane {
 	return []benchLane{
 		{key: "chain", dir: "chain", mro: "pipeline.mro", probe: "MRE_BENCH_CHAIN_PROBE", producers: 1, mrpJobs: 5},
@@ -64,33 +61,33 @@ func benchLanes() []benchLane {
 		// at each fork its skip holds enabled, half of them. Each of GATED's
 		// USE tasks stages only its own element of FLAGS.skips, which its
 		// disable binding reads.
-		{key: "forkdisabled_w4", dir: "forkdisabled", mro: "pipeline_w4.mro", probe: "MRE_BENCH_FORKDISABLED_PROBE", producers: 2 * 4, mrpJobs: 1 + 2*(4+4/2), flatStaging: true},
-		{key: "forkdisabled_w16", dir: "forkdisabled", mro: "pipeline_w16.mro", probe: "MRE_BENCH_FORKDISABLED_PROBE", producers: 2 * 16, mrpJobs: 1 + 2*(16+16/2), flatStaging: true},
+		{key: "forkdisabled_w4", dir: "forkdisabled", mro: "pipeline_w4.mro", probe: "MRE_BENCH_FORKDISABLED_PROBE", producers: 2 * 4, mrpJobs: 1 + 2*(4+4/2)},
+		{key: "forkdisabled_w16", dir: "forkdisabled", mro: "pipeline_w16.mro", probe: "MRE_BENCH_FORKDISABLED_PROBE", producers: 2 * 16, mrpJobs: 1 + 2*(16+16/2)},
 		// W samples x W lanes leaves, one CELL job each.
 		{key: "mapnested_w2", dir: "mapnested", mro: "pipeline_w2.mro", probe: "MRE_BENCH_MAPNESTED_PROBE", producers: 2 * 2, mrpJobs: 2 * 2},
 		{key: "mapnested_w4", dir: "mapnested", mro: "pipeline_w4.mro", probe: "MRE_BENCH_MAPNESTED_PROBE", producers: 4 * 4, mrpJobs: 4 * 4},
 		// MKVALS and MKFILES, then one USE per fork zipping their outputs.
-		{key: "zip_w4", dir: "zip", mro: "pipeline_w4.mro", probe: "MRE_BENCH_ZIP_PROBE", producers: 4, mrpJobs: 2 + 4, flatStaging: true},
-		{key: "zip_w16", dir: "zip", mro: "pipeline_w16.mro", probe: "MRE_BENCH_ZIP_PROBE", producers: 16, mrpJobs: 2 + 16, flatStaging: true},
+		{key: "zip_w4", dir: "zip", mro: "pipeline_w4.mro", probe: "MRE_BENCH_ZIP_PROBE", producers: 4, mrpJobs: 2 + 4},
+		{key: "zip_w16", dir: "zip", mro: "pipeline_w16.mro", probe: "MRE_BENCH_ZIP_PROBE", producers: 16, mrpJobs: 2 + 16},
 		// MKVALS, GATE and the MKFILES it gates, then one USE per fork zipping
 		// MKVALS's values with MKFILES's files through the gate (#494).
-		{key: "zipgated_w4", dir: "zipgated", mro: "pipeline_w4.mro", probe: "MRE_BENCH_ZIPGATED_PROBE", producers: 4, mrpJobs: 3 + 4, flatStaging: true},
-		{key: "zipgated_w16", dir: "zipgated", mro: "pipeline_w16.mro", probe: "MRE_BENCH_ZIPGATED_PROBE", producers: 16, mrpJobs: 3 + 16, flatStaging: true},
+		{key: "zipgated_w4", dir: "zipgated", mro: "pipeline_w4.mro", probe: "MRE_BENCH_ZIPGATED_PROBE", producers: 4, mrpJobs: 3 + 4},
+		{key: "zipgated_w16", dir: "zipgated", mro: "pipeline_w16.mro", probe: "MRE_BENCH_ZIPGATED_PROBE", producers: 16, mrpJobs: 3 + 16},
 		// MKXS and GATE, then in each of 4 lanes an A per fork writing one
 		// file and a B per fork reading the A file at its own index (#601):
 		// each B task stages that one file.
-		{key: "mapchain_w4", dir: "mapchain", mro: "pipeline_w4.mro", probe: "MRE_BENCH_MAPCHAIN_PROBE", producers: 4 * 4, mrpJobs: 2 + 8*4, flatStaging: true},
-		{key: "mapchain_w16", dir: "mapchain", mro: "pipeline_w16.mro", probe: "MRE_BENCH_MAPCHAIN_PROBE", producers: 4 * 16, mrpJobs: 2 + 8*16, flatStaging: true},
+		{key: "mapchain_w4", dir: "mapchain", mro: "pipeline_w4.mro", probe: "MRE_BENCH_MAPCHAIN_PROBE", producers: 4 * 4, mrpJobs: 2 + 8*4},
+		{key: "mapchain_w16", dir: "mapchain", mro: "pipeline_w16.mro", probe: "MRE_BENCH_MAPCHAIN_PROBE", producers: 4 * 16, mrpJobs: 2 + 8*16},
 		// MKXS, then in each of 2 lanes an A per fork writing one file and
 		// a B per fork reading the A file at its own index and every A
 		// file (#622): each B task stages all N A files, as each mrp job
 		// reads them, so its staging grows with the width.
-		{key: "mapgather_w4", dir: "mapgather", mro: "pipeline_w4.mro", probe: "MRE_BENCH_MAPGATHER_PROBE", producers: 2 * 4, mrpJobs: 1 + 4*4},
-		{key: "mapgather_w16", dir: "mapgather", mro: "pipeline_w16.mro", probe: "MRE_BENCH_MAPGATHER_PROBE", producers: 2 * 16, mrpJobs: 1 + 4*16},
+		{key: "mapgather_w4", dir: "mapgather", mro: "pipeline_w4.mro", probe: "MRE_BENCH_MAPGATHER_PROBE", producers: 2 * 4, mrpJobs: 1 + 4*4, gathers: []string{"B_LIT", "B_RUN"}},
+		{key: "mapgather_w16", dir: "mapgather", mro: "pipeline_w16.mro", probe: "MRE_BENCH_MAPGATHER_PROBE", producers: 2 * 16, mrpJobs: 1 + 4*16, gathers: []string{"B_LIT", "B_RUN"}},
 		// MKREF, then per sample ALIGN's split, 2 chunks and join, whose
 		// chunks and join read MKREF's ref.
-		{key: "splitbroadcast_w4", dir: "splitbroadcast", mro: "pipeline_w4.mro", probe: "MRE_BENCH_SPLITBROADCAST_PROBE", producers: 1, mrpJobs: 1 + 4*4, flatStaging: true},
-		{key: "splitbroadcast_w8", dir: "splitbroadcast", mro: "pipeline_w8.mro", probe: "MRE_BENCH_SPLITBROADCAST_PROBE", producers: 1, mrpJobs: 1 + 8*4, flatStaging: true},
+		{key: "splitbroadcast_w4", dir: "splitbroadcast", mro: "pipeline_w4.mro", probe: "MRE_BENCH_SPLITBROADCAST_PROBE", producers: 1, mrpJobs: 1 + 4*4},
+		{key: "splitbroadcast_w8", dir: "splitbroadcast", mro: "pipeline_w8.mro", probe: "MRE_BENCH_SPLITBROADCAST_PROBE", producers: 1, mrpJobs: 1 + 8*4},
 	}
 }
 
@@ -219,11 +216,8 @@ func runLane(t *testing.T, l benchLane, r laneRun) ([]byte, string) {
 		"--name", l.key, "--trace", filepath.Join(proj, "trace.txt"), "--workdir", scanRoot,
 		"--probe", l.probe, "--producers", strconv.Itoa(l.producers),
 		"--stages", stages, "--dag", filepath.Join(proj, "dag.mmd"),
-		"--mrp-jobs", strconv.Itoa(l.mrpJobs), "--known-scaling", strconv.Itoa(l.knownScaling),
+		"--mrp-jobs", strconv.Itoa(l.mrpJobs), "--gathers", strings.Join(l.gathers, ","),
 		"--gc-logs", r.gcLogs, "--wall-seconds", strconv.FormatFloat(wall.Seconds(), 'f', 1, 64),
-	}
-	if l.flatStaging {
-		metricArgs = append(metricArgs, "--flat-staging")
 	}
 
 	cmd := exec.Command("python3", metricArgs...)

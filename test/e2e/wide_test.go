@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,14 +15,53 @@ import (
 	"github.com/google/go-cmp/cmp"
 )
 
-// TestWidePipelineRuns (#503): the project emitted for a pipeline of over
-// 500 stage calls of every shape the emitter wires compiles under
+// TestWidePipelineCompiles (#503): the project emitted for a pipeline of
+// over 500 stage calls of every shape the emitter wires compiles under
 // Nextflow, where one workflow of them all passed the JVM's 64 KiB limit
-// on a method, and runs to the outputs its stages compute.
-func TestWidePipelineRuns(t *testing.T) {
+// on a method. Nextflow refuses an undeclared param once every module has
+// compiled and before it builds the DAG, whose edges take it minutes at
+// this width; TestSubworkflowsRun runs the wiring, and the nightly's
+// TestScaleWideFanin this pipeline.
+func TestWidePipelineCompiles(t *testing.T) {
 	t.Parallel()
 
-	runWide(t, wide.New(32, 150, 0))
+	requireTools(t, "nextflow", "java")
+
+	p := wide.New(32, 150, 0)
+	if p.Stages < 500 {
+		t.Fatalf("the wide pipeline has %d stage calls, want at least 500", p.Stages)
+	}
+
+	dir := t.TempDir()
+	if err := p.Write(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	assertLaunchRefuses(t, transpileDir(t, dir), []string{"--undeclared", "1"}, "Parameter `undeclared` was specified")
+}
+
+// crossing matches each kind of channel one sub-workflow hands another: a
+// node's outs, its gates, and the node records held for a preflight.
+var crossing = []*regexp.Regexp{
+	regexp.MustCompile(`\bo\d+_outs\b`), regexp.MustCompile(`\bo\d+_gates\b`), regexp.MustCompile(`\bnodes_after_\d+\b`),
+}
+
+// TestSubworkflowsRun runs a pipeline of every shape the emitter wires, just
+// too large for one workflow, to the outputs its stages compute: the
+// workflows hand each other every kind of channel they do in a wider one.
+func TestSubworkflowsRun(t *testing.T) {
+	t.Parallel()
+
+	main := runWide(t, wide.New(6, 3, 0))
+
+	_, last, _ := strings.Cut(main, "\n    W1(")
+	takes, _, _ := strings.Cut(last, ")")
+
+	for _, c := range crossing {
+		if !c.MatchString(takes) {
+			t.Errorf("sub-workflow W1 takes (%s), no channel matching %s: grow the pipeline until one crosses", takes, c)
+		}
+	}
 }
 
 // TestLaunchEdges (#559): Nextflow adds each edge of its DAG in time
@@ -29,8 +69,8 @@ func TestWidePipelineRuns(t *testing.T) {
 // in them, and a few edges per data dependency of a pipeline (a read, a
 // gate, a fork root, a split's phases, an output) cost CellRanger's
 // -preview seconds per hundred. The bounds are the edges -preview builds,
-// operators included (dag.verbose), of the wide pipeline and of cellranger_shaped, which were 1,221 and 346
-// before #559: an edge more per dependency fails them. Publishing OUTS's
+// operators included (dag.verbose), of the wide pipeline and of
+// cellranger_shaped, which were 1,221 and 346 before #559: an edge more per dependency fails them. Publishing OUTS's
 // tree through the workflow outputs adds one, its flatMap (#580), and
 // pairing the pipelines' version PLAN finds with the meta every task
 // shares adds three, its combine and first, at any width (#625).
@@ -54,8 +94,9 @@ func TestLaunchEdges(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 
-			if got := launchEdges(t, transpileDir(t, c.dir)); got > c.bound {
-				t.Errorf("-preview builds %d edges, want at most %d", got, c.bound)
+			// Under half the bound, launchEdges no longer reads the DAG.
+			if got := launchEdges(t, transpileDir(t, c.dir)); got > c.bound || got < c.bound/2 {
+				t.Errorf("-preview builds %d edges, want %d to %d", got, c.bound/2, c.bound)
 			}
 		})
 	}
@@ -121,16 +162,12 @@ func TestEntryRootsMatchMrp(t *testing.T) {
 	compareStageABI(t, "entry_roots", tmp, proj)
 }
 
-// runWide writes p, transpiles and runs it under Nextflow, and checks the
-// pipeline outs its stages compute.
-func runWide(t *testing.T, p wide.Pipeline) {
+// runWide writes p, transpiles and runs it under Nextflow, checks the
+// pipeline outs its stages compute, and returns the project's main.nf.
+func runWide(t *testing.T, p wide.Pipeline) string {
 	t.Helper()
 
 	requireTools(t, "nextflow", "java", "python3")
-
-	if p.Stages < 500 {
-		t.Fatalf("the wide pipeline has %d stage calls, want at least 500", p.Stages)
-	}
 
 	dir := t.TempDir()
 	if err := p.Write(dir); err != nil {
@@ -159,4 +196,11 @@ func runWide(t *testing.T, p wide.Pipeline) {
 	if d := cmp.Diff(want, outs); d != "" {
 		t.Errorf("pipeline outs (-want +got):\n%s", d)
 	}
+
+	main, err := os.ReadFile(filepath.Join(proj, "main.nf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return string(main)
 }

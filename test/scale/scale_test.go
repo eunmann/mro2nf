@@ -1,7 +1,6 @@
 package scale
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
@@ -93,63 +92,19 @@ func TestEvaluateProbeWritesPerProducer(t *testing.T) {
 	}
 }
 
-func TestJudge(t *testing.T) {
-	results := []Result{
+func TestFailures(t *testing.T) {
+	got := Failures([]Result{
 		{Shape: "forks", Gate: GatePlumbingTasks},
 		{Shape: "forks", Gate: GateProbeWrites, Failure: "copies grow"},
 		{Shape: "forks", Gate: GateStagedBytes, Process: "FUSE", Failure: "bytes grow"},
 		{Shape: "forks", Gate: GateStagedBytes, Process: "MKPAY"},
+	})
+	want := []string{
+		"forks probe-writes-per-producer: copies grow",
+		"forks staged-bytes-per-stage-task FUSE: bytes grow",
 	}
 
-	// recorded are the known failures of the two failing results, and noted
-	// what Judge reports for them.
-	recorded := []Known{
-		{Shape: "forks", Gate: GateProbeWrites, Issue: 325},
-		{Shape: "forks", Gate: GateStagedBytes, Process: "FUSE", Issue: 326},
-	}
-	noted := []string{
-		"forks probe-writes-per-producer: known failure #325: copies grow",
-		"forks staged-bytes-per-stage-task FUSE: known failure #326: bytes grow",
-	}
-
-	cases := []struct {
-		name  string
-		known []Known
-		want  Verdict
-	}{
-		{
-			name: "unrecorded failures fail",
-			want: Verdict{Failures: []string{
-				"forks probe-writes-per-producer: copies grow",
-				"forks staged-bytes-per-stage-task FUSE: bytes grow",
-			}},
-		},
-		{name: "known failures that still fail pass", known: recorded, want: Verdict{Notes: noted}},
-		{
-			name:  "a known failure whose gate passes is stale",
-			known: append(slices.Clone(recorded), Known{Shape: "forks", Gate: GateStagedBytes, Process: "MKPAY", Issue: 285}),
-			want: Verdict{
-				Failures: []string{"forks staged-bytes-per-stage-task MKPAY: stale known failure, remove it: the gate passes, so #285 no longer fails it"},
-				Notes:    noted,
-			},
-		},
-		{
-			name: "a known failure matching no result fails; another shape's is ignored",
-			known: append(slices.Clone(recorded),
-				Known{Shape: "forks", Gate: GateStagedBytes, Process: "GONE", Issue: 285},
-				Known{Shape: "split", Gate: GatePlumbingTasks, Issue: 255}),
-			want: Verdict{
-				Failures: []string{"forks staged-bytes-per-stage-task GONE: known failure #285 matches no result of the tier"},
-				Notes:    noted,
-			},
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if diff := cmp.Diff(tc.want, Judge("forks", results, tc.known)); diff != "" {
-				t.Errorf("Judge (-want +got):\n%s", diff)
-			}
-		})
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("Failures (-want +got):\n%s", diff)
 	}
 }

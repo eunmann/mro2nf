@@ -28,6 +28,22 @@ output {
 }
 `
 
+// indexOuts is what the index writes for float_lexemes' golden outs.
+const indexOuts = `{
+    "arr": [
+        1E-7,
+        2.5E+300,
+        0.0
+    ],
+    "big": 1E+21,
+    "negz": 0.0,
+    "pbig": 1E+21,
+    "pz": 0,
+    "third": 0.3333333333333333,
+    "tiny": 5E-324,
+    "whole": 30.0
+}`
+
 // TestWorkflowIndexRespellsNumbers (#612) pins why OUTS, not Nextflow's
 // workflow-output index, writes pipeline_outs.json: the index writes mrp's
 // float_lexemes outs back with other numbers, 1E+21 for 1e+21 and 0.0 for
@@ -48,19 +64,12 @@ func TestWorkflowIndexRespellsNumbers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want, err := decodeOutsFile(golden, nil)
+	got, err := os.ReadFile(filepath.Join(dir, "out", "outs.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	index := filepath.Join(dir, "out", "outs.json")
-
-	got, err := decodeOutsFile(index, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if cmp.Equal(want, got) {
-		t.Errorf("the workflow-output index %s now writes mrp's outs as mrp does: revisit #612", index)
+	if diff := cmp.Diff(indexOuts, string(got)); diff != "" {
+		t.Errorf("the workflow-output index writes other numbers than when #612 was decided; revisit it (-then +now):\n%s", diff)
 	}
 }

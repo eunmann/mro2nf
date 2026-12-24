@@ -58,6 +58,7 @@ func TestShardSkipSubtestsFollowClaim(t *testing.T) {
 	}
 
 	shardSkip(&fakeTB{name: parent})
+	t.Cleanup(func() { shardClaims.Delete(parent) }) // for a second -count run
 
 	claimed := &fakeTB{name: leg}
 	shardSkip(claimed)

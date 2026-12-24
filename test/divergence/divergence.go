@@ -59,8 +59,8 @@ const (
 	// content, and the target path mrp's outs JSON names for it as the link's
 	// path.
 	RuleMrpPublishedSymlinks = "follow-mrp-published-symlinks"
-	// RuleUnpublishedPaths reads the path of a file left unpublished as one
-	// placeholder on both sides: in mrp's outs JSON a path inside the
+	// RuleUnpublishedPaths reads the path of a file left unpublished as the
+	// file's name and content on both sides: in mrp's outs JSON a path inside the
 	// pipestance but outside its outs dir, in pipeline_outs.json a path inside
 	// a Nextflow task work dir.
 	RuleUnpublishedPaths = "placeholder-unpublished-paths"

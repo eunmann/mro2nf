@@ -1,8 +1,10 @@
 # Golden fixtures
 
-Each directory is one pipeline fixture: `pipeline.mro`, its `stages/<stage>/`
-code, and an `expected/` tree holding the **goldens** the transpiled Nextflow
-run must reproduce. The fixtures copied from Martian's own tests are listed,
+Each directory but `corpus/` (real-world pipelines, see `test/corpus`) is one
+pipeline fixture: `pipeline.mro` and its `stages/<stage>/` code. One that a
+`goldenCases` entry in `test/e2e/golden_test.go` runs also has an `expected/`
+tree holding the **goldens** the transpiled Nextflow run must reproduce; the
+others are only compared with a live `mrp`. The fixtures copied from Martian's own tests are listed,
 with Martian's license, in `NOTICE.martian`. A golden has two parts:
 
 - **The outputs JSON** (`expected/outs.json`, or the file the `goldenCases`
@@ -16,7 +18,8 @@ with Martian's license, in `NOTICE.martian`. A golden has two parts:
   `outs/`. Git cannot hold an empty directory, so the empty
   directories mrp published are listed instead in `expected/outs.emptydirs`,
   one path relative to `outs/` per line. Only `make record-goldens` writes
-  either (see below). A fixture with neither published nothing under mrp.
+  either (see below). A golden fixture with neither published nothing under
+  mrp.
 
 ## What the suites check
 

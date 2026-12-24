@@ -101,21 +101,23 @@ func TestResumeRepublishesEmptyDirs(t *testing.T) {
 }
 
 // publishedRun is what a run publishes: the results/ tree by content, and
-// the decoded pipeline_outs.json.
+// the bytes of pipeline_outs.json.
 type publishedRun struct {
 	Tree map[string]string
-	Outs any
+	Outs string
 }
 
 func publishedOutputs(t *testing.T, proj string) publishedRun {
 	t.Helper()
 
 	results := filepath.Join(proj, "results")
-	run := publishedRun{Tree: hashTree(t, results, nfResultsMeta...)}
 
-	readJSON(t, filepath.Join(results, "pipeline_outs.json"), &run.Outs)
+	outs, err := os.ReadFile(filepath.Join(results, "pipeline_outs.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	return run
+	return publishedRun{Tree: hashTree(t, results, nfResultsMeta...), Outs: string(outs)}
 }
 
 // assertAllCached fails on an empty -resume trace or any row that is not

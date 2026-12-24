@@ -108,7 +108,29 @@ func checkoutImage(name string) string {
 var (
 	runtimeImgOnce sync.Once
 	errRuntimeImg  error
+	// testImages holds the tag of each image this process built.
+	testImages sync.Map
 )
+
+// removeTestImages removes the images this process built, once no run uses
+// them; the build cache keeps their layers.
+func removeTestImages() {
+	args := []string{"image", "rm"}
+
+	testImages.Range(func(tag, _ any) bool {
+		args = append(args, fmt.Sprint(tag))
+
+		return true
+	})
+
+	if len(args) == 2 {
+		return
+	}
+
+	if out, err := exec.Command("docker", args...).CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "remove the test images: %v\n%s", err, out)
+	}
+}
 
 // runtimeImage builds, once per test process, the runtime image from
 // deploy/runtime/Dockerfile, the image a release publishes, and returns its
@@ -128,7 +150,11 @@ func runtimeImage(t *testing.T) string {
 
 		if out, err := cmd.CombinedOutput(); err != nil {
 			errRuntimeImg = fmt.Errorf("docker build %s: %w\n%s", tag, err, out)
+
+			return
 		}
+
+		testImages.Store(tag, nil)
 	})
 
 	if errRuntimeImg != nil {
@@ -177,6 +203,8 @@ func pipelineImage(t *testing.T, dir, name string) string {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("docker build %s: %v\n%s", tag, err, out)
 	}
+
+	testImages.Store(tag, nil)
 
 	return tag
 }
@@ -336,23 +364,26 @@ var errNoOwner = errors.New("no owner in the file info")
 // dockerCases are the golden cases TestDockerIsolation runs isolated: every
 // process kind (split, map call, keyed fork, disabled call, a split's join
 // resources, the special scheduler key), each adapter (py, exec, comp), the
-// null-bundle and zero-fork shapes, file values of every shape an entry
-// input stages, and files a task names by reference: a join's chunk files
-// (file_tree), a stage's input it passes through (shared_out_file) and a
-// split's input it forwards into its chunk defs (split_forward_file); and a
-// path into the code the image holds, which a stage returns and the
-// confinement keeps (code_path_out).
+// null-bundle and zero-fork shapes, an empty and a split entry file
+// (TestDockerEntryOverrides runs the other shapes), and files a task names by
+// reference: a join's chunk files (file_tree), a stage's input it passes
+// through (shared_out_file) and a split's input it forwards into its chunk
+// defs (split_forward_file); and a path into the code the image holds, which
+// a stage returns and the confinement keeps (code_path_out).
 var dockerCases = []string{
 	"split_test", "map_pipe", "map_file_keyed", "disabled_map", "join_resources", "special_resource",
 	"kitchen_sink", "file_chain", "map_split_file", "map_file_split", "struct_file_array", "exec_min",
 	"mixed_adapters", "comp_split", "empty_fork_min", "map_null_map", "disabled_callref",
-	"entry_file_override", "entry_filearr_override", "entry_struct_file_override", "entry_mapfile_override",
-	"entry_dir_override", "entry_file_empty_override", "split_from_file_override",
+	"entry_file_empty_override", "split_from_file_override",
 	"file_tree", "shared_out_file", "split_forward_file", "code_path_out",
 }
 
+// dockerResumed is the case TestDockerIsolation also re-runs with -resume.
+const dockerResumed = "file_tree"
+
 // TestDockerIsolation runs each dockerCases golden under full container
-// isolation and requires the outs and the published tree mrp's run gave.
+// isolation and requires the outs and the published tree mrp's run gave, and
+// a -resume of dockerResumed to run nothing again.
 func TestDockerIsolation(t *testing.T) {
 	t.Parallel()
 
@@ -385,6 +416,10 @@ func TestDockerIsolation(t *testing.T) {
 
 			goldenJSON(t, tc.fixture, filepath.Join(proj, "results", "pipeline_outs.json"), filepath.Join(fixtureDir, tc.golden))
 			assertGoldenTree(t, tc.name, tc.fixture, proj)
+
+			if tc.name == dockerResumed {
+				assertResumeCachesAll(t, proj, "-profile", "docker", "-c", "iso.config", "--mro2nf_image", checkoutImage("mro2nf-pipeline-"+tc.name))
+			}
 		})
 	}
 }

@@ -680,6 +680,12 @@ the same path. Give the file a file type instead.
 | `awsbatch` | opens under the S3 mount, fails otherwise | fails |
 | `healthomics` | opens | opens |
 
+A pipeline output of type `string` or untyped `map` that the `.mro` binds to a
+file is not published, as under `mrp`. `pipeline_outs.json` names the file in the
+Nextflow work directory, a path or an object-store URI, so it opens only until
+that directory is cleaned or expires, and on `healthomics` only while the run
+executes. Give the output a file type to publish the file.
+
 Cell Ranger `count` writes its FASTQ path into JSON; `multi` and `aggr` take a
 CSV of paths. They run on `standard`, grid, `healthomics`, and on `awsbatch`
 with their inputs under the S3 mount.

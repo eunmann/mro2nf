@@ -1,10 +1,7 @@
 // Package scale judges the nightly scale tier (make test-scale). Each bench
 // shape runs at a narrow and a wide width, and its
 // orchestration overhead must not grow with the width (the CLAUDE.md overhead
-// rule). A gate that an open issue still fails is a known failure keyed to
-// that issue. Once the gate passes, the known failure fails the tier until it
-// is removed: the staleness rule test/e2e/divergences.json applies to its
-// issue-tracked entries.
+// rule).
 package scale
 
 import (
@@ -242,51 +239,15 @@ func heap(got, budget int64) string {
 	}
 }
 
-// Known is a gate an open issue makes fail for one shape, and for one stage
-// process of GateStagedBytes.
-type Known struct {
-	Shape   string
-	Gate    Gate
-	Process string
-	Issue   int
-}
-
-func (k Known) matches(r Result) bool {
-	return k.Shape == r.Shape && k.Gate == r.Gate && k.Process == r.Process
-}
-
-// Verdict is the tier's judgment of a shape's results: Failures fail it,
-// Notes are known failures that still fail as recorded.
-type Verdict struct {
-	Failures []string
-	Notes    []string
-}
-
-// Judge holds the results of one shape to the known failures recorded for
-// it. An unrecorded failure fails the tier, as does a known failure whose
-// gate passes or that matches no result.
-func Judge(shape string, results []Result, known []Known) Verdict {
-	var v Verdict
+// Failures describes each result that fails.
+func Failures(results []Result) []string {
+	var out []string
 
 	for _, r := range results {
-		i := slices.IndexFunc(known, func(k Known) bool { return k.matches(r) })
-
-		switch {
-		case i < 0 && r.Failure != "":
-			v.Failures = append(v.Failures, fmt.Sprintf("%s: %s", r.id(), r.Failure))
-		case i >= 0 && r.Failure == "":
-			v.Failures = append(v.Failures, fmt.Sprintf("%s: stale known failure, remove it: the gate passes, so #%d no longer fails it", r.id(), known[i].Issue))
-		case i >= 0:
-			v.Notes = append(v.Notes, fmt.Sprintf("%s: known failure #%d: %s", r.id(), known[i].Issue, r.Failure))
+		if r.Failure != "" {
+			out = append(out, fmt.Sprintf("%s: %s", r.id(), r.Failure))
 		}
 	}
 
-	for _, k := range known {
-		if k.Shape == shape && !slices.ContainsFunc(results, k.matches) {
-			r := Result{Shape: k.Shape, Gate: k.Gate, Process: k.Process}
-			v.Failures = append(v.Failures, fmt.Sprintf("%s: known failure #%d matches no result of the tier", r.id(), k.Issue))
-		}
-	}
-
-	return v
+	return out
 }

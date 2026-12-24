@@ -15,8 +15,9 @@ entry for its comparator rule, as in the Go differential (published_test.go):
   outs-dir prefix is stripped from mrp's strings.
 - placeholder-unpublished-paths: a file left unpublished is named where its
   task wrote it, by mrp in the pipestance outside outs/, by mro2nf in a
-  Nextflow task work dir, so that path on either side becomes one
-  placeholder.
+  Nextflow task work dir, so that path on either side becomes the file's
+  name. The Go differential compares its content too, which this script
+  cannot reach on an object store.
 
 An issue-tracked entry applies its rule only on the fixtures it names; the Go
 differential, not this script, fails it once it excuses nothing there.
@@ -32,7 +33,10 @@ PUBLISHED_SYMLINKS = "follow-mrp-published-symlinks"
 STRIP_OUTS_PREFIX = "outs-json-strip-outs-prefix"
 UNPUBLISHED_PATHS = "placeholder-unpublished-paths"
 
-UNPUBLISHED = "<unpublished>"
+
+def unpublished(path):
+    return "<unpublished> " + os.path.basename(path)
+
 
 # An absolute path inside a Nextflow task work dir: one below the task's
 # <2 hex>/<30 hex> hash dirs. Mirrors nfTaskPath in published_test.go.
@@ -137,7 +141,7 @@ def mrp_rewrite(rules, mrp_dir):
 
     def path(s):
         if in_ps and s.startswith(in_ps) and not s.startswith(in_outs):
-            return UNPUBLISHED
+            return unpublished(s)
         if prefix and s.startswith(prefix):
             return s[len(prefix):]
         return s
@@ -158,7 +162,7 @@ def mrp_rewrite(rules, mrp_dir):
 def nf_rewrite(rules):
     if UNPUBLISHED_PATHS not in rules:
         return lambda s, _: s
-    return lambda s, _: UNPUBLISHED if NF_TASK_PATH.match(s) else s
+    return lambda s, _: unpublished(s) if NF_TASK_PATH.match(s) else s
 
 
 def render(v):

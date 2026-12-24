@@ -1,12 +1,12 @@
 package e2e
 
 // The per-stage ABI differential (#348): every stage phase that ran under mrp
-// must have a twin under mro2nf whose _args, _outs and _jobinfo allocation are
-// identical after normalization, and vice versa. Invocations are matched as a
-// multiset per (stage, phase) rather than through the task graph, because
-// orchestration between stages is not a contract. This file carries no build
-// tag so its unit tests run under `make test`; mrpdiff_test.go drives it
-// against live runs.
+// must have a twin under mro2nf whose _args, _outs, chunk files and _jobinfo
+// allocation (abiFiles) are identical after normalization, and vice versa.
+// Invocations are matched as a multiset per (stage, phase) rather than
+// through the task graph, because orchestration between stages is not a
+// contract. This file carries no build tag so its unit tests run under
+// `make test`; mrpdiff_test.go drives it against live runs.
 
 import (
 	"bytes"
@@ -41,12 +41,18 @@ const (
 	outsFile    = "_outs"
 	jobInfoFile = "_jobinfo"
 
+	// stageDefsFile is the chunk defs a split returns; chunkDefsFile and
+	// chunkOutsFile are what its join reads of the chunks.
+	stageDefsFile = "_stage_defs"
+	chunkDefsFile = "_chunk_defs"
+	chunkOutsFile = "_chunk_outs"
+
 	// mreStageFile is the stage name mre records beside the adapter metadata
 	// (internal/shim stageNameFile).
 	mreStageFile = "_mre_stage"
 
-	// absentMeta stands in for a metadata file a phase did not write (a split
-	// phase has no _outs on either runtime).
+	// absentMeta stands in for a metadata file a phase does not have (a split
+	// phase has no _outs on either runtime, and only a join has _chunk_defs).
 	absentMeta = "<absent>"
 )
 
@@ -57,21 +63,29 @@ var errABIMeta = errors.New("stage metadata")
 // never invoked a stage there.
 var errNoStageInvocation = errors.New("no stage invocation")
 
-// abiInvocation is one stage phase as the stage saw it: its normalized _args,
-// _outs and _jobinfo allocation in canonical JSON. Origin locates it for
-// reports only.
+// abiFiles are the metadata files compared of each phase, in report order.
+var abiFiles = []string{argsFile, outsFile, stageDefsFile, chunkDefsFile, chunkOutsFile, jobInfoFile}
+
+// abiInvocation is one stage phase as the stage saw it: each of its abiFiles
+// normalized to canonical JSON, _jobinfo to its allocation, or absentMeta.
+// Origin locates it for reports only.
 type abiInvocation struct {
-	Stage   string
-	Phase   string
-	Args    string
-	Outs    string
-	JobInfo string
-	Origin  string
+	Stage  string
+	Phase  string
+	Files  map[string]string
+	Origin string
 }
 
 func (inv abiInvocation) group() string { return inv.Stage + " " + inv.Phase }
 
-func (inv abiInvocation) value() string { return inv.Args + "\x00" + inv.Outs + "\x00" + inv.JobInfo }
+func (inv abiInvocation) value() string {
+	values := make([]string, len(abiFiles))
+	for i, name := range abiFiles {
+		values[i] = inv.Files[name]
+	}
+
+	return strings.Join(values, "\x00")
+}
 
 // jobInfoAllocation are the _jobinfo keys a stage reads its allocation from:
 // martian.py's get_threads_allocation and get_memory_allocation read threads
@@ -101,13 +115,20 @@ type abiNormalizer struct {
 	// ownFiles are the spellings of the invocation's own files dir. Each runtime
 	// assigns that dir itself, so a path under it is host-specific by
 	// construction; the rest of the path is what the stage chose.
-	ownFiles   []string
+	ownFiles []string
+	// chunkOuts is set for a join's _chunk_outs, whose paths lie in the files
+	// dirs of its chunks, just as host-specific.
+	chunkOuts  bool
 	ignoreKeys []string
 	ceilKeys   []string
 }
 
+// chunkFilesPath matches a path in a chunk's files dir, which mrp suffixes
+// with the job's own id.
+var chunkFilesPath = regexp.MustCompile(`/(chnk\d+)(?:-u[0-9a-f]+)?(/files(?:/.*)?)$`)
+
 func newABINormalizer(ownFiles []string, file string, rules abiRules) abiNormalizer {
-	n := abiNormalizer{ownFiles: ownFiles}
+	n := abiNormalizer{ownFiles: ownFiles, chunkOuts: file == chunkOutsFile}
 
 	for _, m := range rules.keys {
 		if m.File != file {
@@ -212,7 +233,8 @@ func (n abiNormalizer) normalizeAllocation(raw []byte) (string, error) {
 
 // path replaces an absolute path that exists with its content identity plus the
 // basename the stage sees, and an absent one under the invocation's own files
-// dir with its files-relative remainder. Every other string is kept verbatim.
+// dir, or a chunk's in _chunk_outs, with its files-relative remainder. Every
+// other string is kept verbatim.
 func (n abiNormalizer) path(s string) (string, error) {
 	if !filepath.IsAbs(s) {
 		return s, nil
@@ -244,6 +266,10 @@ func (n abiNormalizer) path(s string) (string, error) {
 
 func (n abiNormalizer) ownFilesRel(s string) string {
 	rest, own := n.ownFilesRest(s)
+
+	if m := chunkFilesPath.FindStringSubmatch(s); m != nil && n.chunkOuts && !own {
+		return "<" + m[1] + ">" + m[2]
+	}
 
 	switch {
 	case !own:
@@ -363,40 +389,37 @@ func hashTreeEntry(h hash.Hash, p, rel string, open map[string]bool) error {
 }
 
 // readABIInvocation reads and normalizes one phase metadata dir. _args and
-// _jobinfo are required (both runtimes write them before the stage runs); a
-// missing _outs is recorded as absent so a phase that writes one on only one
+// _jobinfo are required (both runtimes write them before the stage runs); any
+// other missing file is recorded as absent so a phase that has one on only one
 // side still differs.
 func readABIInvocation(stage, phase, meta string, ownFiles []string, rules abiRules) (abiInvocation, error) {
-	inv := abiInvocation{Stage: stage, Phase: phase, Origin: meta}
+	inv := abiInvocation{Stage: stage, Phase: phase, Files: map[string]string{}, Origin: meta}
 
-	for _, f := range []struct {
-		name string
-		dst  *string
-	}{{argsFile, &inv.Args}, {outsFile, &inv.Outs}, {jobInfoFile, &inv.JobInfo}} {
-		raw, err := os.ReadFile(filepath.Join(meta, f.name))
-		if f.name == outsFile && errors.Is(err, fs.ErrNotExist) {
-			*f.dst = absentMeta
+	for _, name := range abiFiles {
+		raw, err := os.ReadFile(filepath.Join(meta, name))
+		if name != argsFile && name != jobInfoFile && errors.Is(err, fs.ErrNotExist) {
+			inv.Files[name] = absentMeta
 
 			continue
 		}
 
 		if err != nil {
-			return abiInvocation{}, fmt.Errorf("read %s: %w", f.name, err)
+			return abiInvocation{}, fmt.Errorf("read %s: %w", name, err)
 		}
 
-		n := newABINormalizer(ownFiles, f.name, rules)
+		n := newABINormalizer(ownFiles, name, rules)
 		normalize := n.normalize
 
-		if f.name == jobInfoFile {
+		if name == jobInfoFile {
 			normalize = n.normalizeAllocation
 		}
 
 		norm, err := normalize(raw)
 		if err != nil {
-			return abiInvocation{}, fmt.Errorf("normalize %s/%s: %w", meta, f.name, err)
+			return abiInvocation{}, fmt.Errorf("normalize %s/%s: %w", meta, name, err)
 		}
 
-		*f.dst = norm
+		inv.Files[name] = norm
 	}
 
 	return inv, nil
@@ -712,13 +735,9 @@ func diffABIGroup(key string, mrp, nf []abiInvocation) string {
 	}
 
 	if len(onlyMrp) > 0 && len(onlyNF) > 0 {
-		for _, f := range []struct{ name, mrp, nf string }{
-			{argsFile, onlyMrp[0].Args, onlyNF[0].Args},
-			{outsFile, onlyMrp[0].Outs, onlyNF[0].Outs},
-			{jobInfoFile, onlyMrp[0].JobInfo, onlyNF[0].JobInfo},
-		} {
-			if d := cmp.Diff(indentJSON(f.mrp), indentJSON(f.nf)); d != "" {
-				fmt.Fprintf(&b, "  %s (-mrp +nextflow):\n%s", f.name, d)
+		for _, name := range abiFiles {
+			if d := cmp.Diff(indentJSON(onlyMrp[0].Files[name]), indentJSON(onlyNF[0].Files[name])); d != "" {
+				fmt.Fprintf(&b, "  %s (-mrp +nextflow):\n%s", name, d)
 			}
 		}
 	}

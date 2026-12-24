@@ -70,6 +70,25 @@ func TestCloudSimCopyStaging(t *testing.T) {
 	}
 
 	assertSelfContainedBundles(t, filepath.Join(proj, "work"))
+	assertResumeCachesAll(t, proj, "-c", "cloud.config")
+}
+
+// assertResumeCachesAll re-runs proj, which ran with args, with -resume and
+// requires every task cached and the same outputs published.
+func assertResumeCachesAll(t *testing.T, proj string, args ...string) {
+	t.Helper()
+
+	first := publishedOutputs(t, proj)
+
+	if err := runNextflow(t, proj, append(args, "-resume", "-with-trace", "resume.txt")...); err != nil {
+		t.Fatalf("-resume: %v", err)
+	}
+
+	assertAllCached(t, readTrace(t, filepath.Join(proj, "resume.txt")))
+
+	if diff := cmp.Diff(first, publishedOutputs(t, proj)); diff != "" {
+		t.Errorf("-resume published other outputs (-first +resumed):\n%s", diff)
+	}
 }
 
 // TestCloudSimMapFileMerge: a map call whose callee emits a FILE must carry

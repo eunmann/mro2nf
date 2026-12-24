@@ -18,10 +18,13 @@ across the run's work dir:
 
 The staging probe reads every task work dir (see probe_task_dirs):
 
-  staged_bytes / stage_staged_bytes -- bytes of the inputs Nextflow staged into
-                 all tasks / into stage tasks, and of the run's call each
-                 gets, staged as call.b64 or written by its script: what an
-                 object-store backend downloads
+  staged_bytes -- bytes of the inputs Nextflow staged into all tasks, the
+                 run's call left out: every task gets it, so counting it
+                 would hide a run whose staging was not read
+  stage_staged_bytes -- bytes of the inputs Nextflow staged into stage tasks,
+                 and of the run's call each gets, staged as call.b64 or
+                 written by its script: what an object-store backend
+                 downloads into them
   stage_staged_bytes_max -- per stage process, the most bytes staged into
                  one of its tasks, the call left out: it is the invocation
                  every mrp job's _jobinfo carries too, which grows with the
@@ -38,10 +41,11 @@ The staging probe reads every task work dir (see probe_task_dirs):
   stage_carried_bytes_max -- per stage process, the most bytes of value
                  records one of its tasks' scripts carries (the values
                  here-document): upstream outs the driver passes by value
-                 rather than staged, which the scale tier holds to the same
-                 at every width as staged bytes (#614)
-  flat_staging -- set by --flat-staging: bench_report.py holds the largest
-                 stage_staged_bytes_max to the same at every width
+                 rather than staged. bench_report.py and the scale tier hold
+                 it and stage_staged_bytes_max to the same at every width
+                 (#614)
+  gathers     -- set by --gathers: the stage calls bench_report.py lets stage
+                 more at a wider width
   uploaded_bytes / plumbing_uploaded_bytes -- bytes of the files all tasks /
                  plumbing tasks wrote into their work dirs, every hard link
                  counted: an upper bound on what an object-store backend
@@ -472,7 +476,7 @@ def probe_task_dirs(workdir, probe, stages):
         writes = sum(is_probe_copy(path, marker) for path, _ in written)
         m["probe_writes"] += writes
         m["restaged_bytes"] += restaged_bytes(written, sources)
-        m["staged_bytes"] += staged + call
+        m["staged_bytes"] += staged
         m["uploaded_bytes"] += uploaded
         if name in stages:
             m["stage_staged_bytes"] += staged + call
@@ -521,15 +525,9 @@ def parse_args():
     p.add_argument("--dag", default="", help="-with-dag mermaid file")
     p.add_argument("--mrp-jobs", required=True, type=int, help="jobs mrp runs for this invocation")
     p.add_argument(
-        "--known-scaling",
-        type=int,
-        default=0,
-        help="open issue whose plumbing grows with this lane's width (0: none)",
-    )
-    p.add_argument(
-        "--flat-staging",
-        action="store_true",
-        help="the most bytes one stage task stages must not grow with this lane's width",
+        "--gathers",
+        default="",
+        help="comma-separated stage calls whose jobs each read one input per unit of width",
     )
     p.add_argument("--gc-logs", default="", help="dir of the driver JVM's -Xlog:gc files")
     p.add_argument("--wall-seconds", type=float, default=0, help="the run's wall time")
@@ -569,10 +567,8 @@ def main():
         m["driver_heap_bytes"], m["driver_heap_peak_bytes"] = driver_heap(a.gc_logs)
     if a.wall_seconds:
         m["wall_seconds"] = round(a.wall_seconds, 1)
-    if a.known_scaling:
-        m["known_scaling"] = a.known_scaling
-    if a.flat_staging:
-        m["flat_staging"] = True
+    if a.gathers:
+        m["gathers"] = a.gathers.split(",")
     print(json.dumps(m))
 
 

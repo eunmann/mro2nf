@@ -1,0 +1,56 @@
+{
+    "entry": "/dev/null",
+    "hidden": "<unpublished> file:7956e2cb3aeb4f2e7cc0af908c7adacdb4ff14bad7b8456d066366705c1b6b0a:hidden.txt",
+    "keyed": {
+        "k": "<unpublished> file:5a77daa817b8879a0f403ae89bafb3dca7d466932ccdeb9d4b0f4708a6cd3bd3:keyed.txt"
+    },
+    "list": [
+        {
+            "made": "<unpublished> file:aaada69e691c7da3d03c9f50d1f5794b76cd15c8843d0dc14600a61771f5031d:made.txt",
+            "row": [
+                "<unpublished> file:297a08a89296f5ee4bcf11b99460a652810a4c48441b988b69c6a18da43e2acf:row0.txt",
+                "<unpublished> file:cbb2319b26f31f2663bfac4951eddc72a29bf48e44eae4732680b228b457bb3e:row1.txt"
+            ]
+        },
+        {
+            "made": "plain text",
+            "row": [
+                "<unpublished> file:7956e2cb3aeb4f2e7cc0af908c7adacdb4ff14bad7b8456d066366705c1b6b0a:hidden.txt"
+            ]
+        }
+    ],
+    "made": "<unpublished> file:aaada69e691c7da3d03c9f50d1f5794b76cd15c8843d0dc14600a61771f5031d:made.txt",
+    "mapped": [
+        "<unpublished> file:75aa8ed1f75201905a93c29ecbb450e4d6dd5fd06fcb765875c94f4416d84221:made.txt",
+        "<unpublished> file:3293bd9fb221257d4d32b8e78e88380c07fb7b3ebef9577c81038d394e2ad6d3:made.txt"
+    ],
+    "named": {
+        "made": "<unpublished> file:aaada69e691c7da3d03c9f50d1f5794b76cd15c8843d0dc14600a61771f5031d:made.txt",
+        "row": [
+            "<unpublished> file:297a08a89296f5ee4bcf11b99460a652810a4c48441b988b69c6a18da43e2acf:row0.txt",
+            "<unpublished> file:cbb2319b26f31f2663bfac4951eddc72a29bf48e44eae4732680b228b457bb3e:row1.txt"
+        ]
+    },
+    "published": "published.txt",
+    "row": [
+        "<unpublished> file:297a08a89296f5ee4bcf11b99460a652810a4c48441b988b69c6a18da43e2acf:row0.txt",
+        "<unpublished> file:cbb2319b26f31f2663bfac4951eddc72a29bf48e44eae4732680b228b457bb3e:row1.txt"
+    ],
+    "sizes": [
+        8,
+        7,
+        7
+    ],
+    "untyped": {
+        "dir": "<unpublished> dir:3370bcb7db85565e68ce854a3e582860522fbb7635d6d21887b7be5c93de9fdc:dir",
+        "hidden": "<unpublished> file:7956e2cb3aeb4f2e7cc0af908c7adacdb4ff14bad7b8456d066366705c1b6b0a:hidden.txt",
+        "keyed": {
+            "k": "<unpublished> file:5a77daa817b8879a0f403ae89bafb3dca7d466932ccdeb9d4b0f4708a6cd3bd3:keyed.txt"
+        },
+        "made": "<unpublished> file:aaada69e691c7da3d03c9f50d1f5794b76cd15c8843d0dc14600a61771f5031d:made.txt",
+        "row": [
+            "<unpublished> file:297a08a89296f5ee4bcf11b99460a652810a4c48441b988b69c6a18da43e2acf:row0.txt",
+            "<unpublished> file:cbb2319b26f31f2663bfac4951eddc72a29bf48e44eae4732680b228b457bb3e:row1.txt"
+        ]
+    }
+}

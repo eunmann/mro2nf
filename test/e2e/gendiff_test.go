@@ -173,7 +173,8 @@ func (e genEnv) budgetSpent(now time.Time) bool {
 }
 
 // TestGenDiff runs each selected seed's program under mrp and mro2nf and
-// fails on any divergence, naming the seed and its fixture.
+// fails on any divergence, naming the seed and its fixture, and when too few
+// of the programs were compared (comparisons).
 func TestGenDiff(t *testing.T) {
 	t.Parallel()
 
@@ -181,11 +182,15 @@ func TestGenDiff(t *testing.T) {
 
 	env := loadGenEnv(t)
 
+	var done comparisons
+
+	t.Cleanup(func() { done.check(t) })
+
 	if fixtures := os.Getenv("GEN_FIXTURES"); fixtures != "" {
 		for dir := range strings.SplitSeq(fixtures, ",") {
 			t.Run(filepath.Base(dir), func(t *testing.T) {
 				t.Parallel()
-				runGenFixture(t, env, rootPath(dir))
+				done.run(func() { runGenFixture(t, env, rootPath(dir)) })
 			})
 		}
 
@@ -203,7 +208,7 @@ func TestGenDiff(t *testing.T) {
 				t.Skipf("GEN_BUDGET spent before seed %d started", seed)
 			}
 
-			runGenSeed(t, env, seed, random)
+			done.run(func() { runGenSeed(t, env, seed, random) })
 		})
 	}
 }

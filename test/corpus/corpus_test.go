@@ -118,6 +118,20 @@ func TestLoad(t *testing.T) {
 	}
 }
 
+func TestGuardPanic(t *testing.T) {
+	if err := guardPanic(func() error { panic("boom") }); !errors.Is(err, errMartianPanic) {
+		t.Errorf("guardPanic of a panic = %v, want %v", err, errMartianPanic)
+	}
+
+	if err := guardPanic(func() error { return errNoRoots }); !errors.Is(err, errNoRoots) {
+		t.Errorf("guardPanic of an error = %v, want it returned", err)
+	}
+
+	if err := guardPanic(func() error { return nil }); err != nil {
+		t.Errorf("guardPanic of a success = %v", err)
+	}
+}
+
 // TestLoadRefusesSlugCollisions: two entries whose names differ only in
 // runes Slug replaces would share an invocation directory and a lint
 // project.

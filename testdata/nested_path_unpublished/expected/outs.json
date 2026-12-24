@@ -2,25 +2,25 @@
     "r12": [
         [
             {
-                "f0": "<unpublished>"
+                "f0": "<unpublished> dir:3a72fd304583558b371fdb9671be7310cb218caf8fe355a5470f1fa0ef677d34:a"
             },
             {
-                "f0": "<unpublished>"
+                "f0": "<unpublished> dir:7a7fd29f3901b729a659b95bc8277b0a93de263385a73691a30258d7e5dc2b5b:b"
             }
         ]
     ],
     "r7": {
         "r3": [
             [
-                "<unpublished>",
+                "<unpublished> file:1d08d0a5e97de326eacf60b7c9677f5116025614384220a79d8b5f85e85a3feb:cell0.txt",
                 null,
-                "<unpublished>"
+                "<unpublished> absent:never_written.txt"
             ],
             [
-                "<unpublished>",
-                "<unpublished>",
+                "<unpublished> file:2e61c158b0cb9bba237faa175c61e8e4bfb11bf171af357c554d3e5b4b2746e7:cell0.txt",
+                "<unpublished> file:c98132eb5fb4067e5e4cd55f5bb5672f5e9b6d2a5e14d310e99c734c98de9ea0:cell1.txt",
                 null,
-                "<unpublished>"
+                "<unpublished> absent:never_written.txt"
             ]
         ]
     }

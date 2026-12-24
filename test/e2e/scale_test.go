@@ -147,12 +147,6 @@ func seqKeys(n int) string {
 	return strings.Join(vs, ", ")
 }
 
-// scaleKnown are the gates open issues fail at the default widths, each
-// removed once its issue is fixed: scale.Judge fails a known failure whose
-// gate passes. A byte gate's growth is linear in the width, so a SCALE_WIDTH
-// small enough to keep it within the slack reports its entry stale.
-var scaleKnown []scale.Known
-
 // scaleLimits are the slack and budgets of the scale gates.
 var scaleLimits = scale.Limits{
 	StagedSlackBytes: 64,
@@ -202,10 +196,10 @@ func TestScaleZipGated(t *testing.T)       { runScaleShape(t, scaleShapes["zipga
 func TestScaleForkDisabled(t *testing.T)   { runScaleShape(t, scaleShapes["forkdisabled"]) }
 func TestScaleSplitBroadcast(t *testing.T) { runScaleShape(t, scaleShapes["splitbroadcast"]) }
 
-// TestScaleWideFanin (#503) runs TestWidePipelineRuns' pipeline plus FANIN,
+// TestScaleWideFanin (#503) runs TestWidePipelineCompiles' pipeline plus FANIN,
 // whose 210 inputs pass maxTakes (internal/cgnf/scope.go), the most
-// channels one workflow takes. Its 442 extra stage tasks outlast a PR's e2e
-// shard; TestEmitBoundsEveryWorkflow pins its wiring on every PR.
+// channels one workflow takes. Its stage tasks outlast a PR's e2e shard;
+// TestEmitBoundsEveryWorkflow pins its wiring on every PR.
 func TestScaleWideFanin(t *testing.T) {
 	t.Parallel()
 
@@ -213,7 +207,7 @@ func TestScaleWideFanin(t *testing.T) {
 }
 
 // runScaleShape runs s at its narrow and wide widths, archives the metrics
-// under SCALE_ARTIFACTS, and judges the gates against scaleKnown.
+// under SCALE_ARTIFACTS, and judges the gates.
 func runScaleShape(t *testing.T, s scaleShape) {
 	t.Helper()
 
@@ -301,23 +295,16 @@ func runScaleWidths(t *testing.T, s scaleShape, m scaleInvocations, width int) (
 	return r, out
 }
 
-// judgeScale applies the gates to r, fails on every unrecorded failure and
-// stale known failure, and archives the verdict.
+// judgeScale applies the gates to r, fails on every failure, and archives
+// the verdict.
 func judgeScale(t *testing.T, r scale.Run) {
 	t.Helper()
-
-	v := scale.Judge(r.Shape, scale.Evaluate(r, scaleLimits), scaleKnown)
 
 	var report strings.Builder
 
 	fmt.Fprintf(&report, "%s\n%s\n", r.Narrow.Summary(), r.Wide.Summary())
 
-	for _, n := range v.Notes {
-		t.Log(n)
-		fmt.Fprintf(&report, "KNOWN %s\n", n)
-	}
-
-	for _, f := range v.Failures {
+	for _, f := range scale.Failures(scale.Evaluate(r, scaleLimits)) {
 		t.Error(f)
 		fmt.Fprintf(&report, "FAIL %s\n", f)
 	}

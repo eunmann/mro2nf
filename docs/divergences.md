@@ -33,7 +33,7 @@ on every fixture.
 | file paths in the pipeline outs JSON | ⚠️ published-tree, permanent | [`outs-json-relative-paths`](#outs-json-relative-paths) |
 | a published output that is a symlink | ⚠️ published-tree, permanent | [`published-symlinks-copied`](#published-symlinks-copied) |
 | metadata files at the root of the published tree | ⚠️ published-tree, permanent | [`results-metadata-files`](#results-metadata-files) |
-| a file below an array of two or more dimensions in a pipeline output | ⚠️ published-tree, permanent | [`unpublished-file-paths`](#unpublished-file-paths) |
+| a file below an array of two or more dimensions in a pipeline output, or bound to a `string` or untyped `map` one | ⚠️ published-tree, permanent | [`unpublished-file-paths`](#unpublished-file-paths) |
 | pipeline outs publishing a directory and a file inside it | ⚠️ outcome, permanent | [`dir-and-inner-file`](#dir-and-inner-file) |
 | pipeline outs publishing a directory holding a link that reaches nothing, or a directory that holds the link | ⚠️ outcome, permanent | [`dir-dangling-link`](#dir-dangling-link) |
 | failure messages and where a failure is recorded | ⚠️ outcome, permanent | [`failure-report-details`](#failure-report-details) |
@@ -78,11 +78,11 @@ Tests: `TestMrpDiff`, `TestGolden`, `TestRemovingAPublishedTreeEntryFailsTheComp
 
 ### `unpublished-file-paths`
 
-Both runtimes leave such a file unpublished and name it in its producer's directory: mrp's `_outs` by its absolute path in the stage's directory of the pipestance, `pipeline_outs.json` by the copy its producing task's Nextflow work dir keeps, a path or an object-store URI, also for a task that ran in a scratch dir (#457). A file the stage never wrote keeps, in both, the path it was declared at, in the producing task's work dir for mro2nf.
+Both runtimes leave such a file unpublished, unless another output publishes it, and name it in its producer's directory: mrp's `_outs` by its absolute path in the stage's directory of the pipestance, `pipeline_outs.json` by the copy its producing task's Nextflow work dir keeps, a path or an object-store URI, also for a task that ran in a scratch dir (#457). A file the stage never wrote keeps, in both, the path it was declared at, in the producing task's work dir for mro2nf.
 
-mrp descends an array of two or more dimensions one level as if its elements had the base type, so each element fails to move and is written as the stage wrote it, and mrp prints `Could not move output files` (`martian/core/post_process.go` `moveOutArrayDir`, `moveOutFile`, `moveOutDir`; `martian/core/node.go` `postProcess`). The two names cannot match: mrp's holds the pipestance's own chunk id (`chnk0-u<id>`) and mro2nf's the task's work hash, both new on every run. `mre outs` publishes through the same post-processing, so it prints the same message. The comparison reads a path in mrp's `_outs` that lies in the pipestance outside `outs/`, and a path in `pipeline_outs.json` below a task's work dir, as one placeholder, `<unpublished>`.
+mrp descends an array of two or more dimensions one level as if its elements had the base type, so each element fails to move and is written as the stage wrote it, and mrp prints `Could not move output files` (`martian/core/post_process.go` `moveOutArrayDir`, `moveOutFile`, `moveOutDir`; `martian/core/node.go` `postProcess`). It writes a `string` or an untyped `map` as it is, whatever was bound to it. The two names cannot match: mrp's holds the pipestance's own chunk id (`chnk0-u<id>`) and mro2nf's the task's work hash, both new on every run. `mre outs` publishes through the same post-processing, so it prints the same message. The comparison reads a path in mrp's `_outs` that lies in the pipestance outside `outs/`, and a path in `pipeline_outs.json` below a task's work dir, by the file's name and content.
 
-Tests: `TestMrpDiff/nested_path_unpublished`, `TestMrpDiff/nested_path_unpublished/cloud`, `TestWriteOutsPublishesAsMrp`, `TestRemovingAPublishedTreeEntryFailsTheComparison`.
+Tests: `TestMrpDiff/nested_path_unpublished`, `TestMrpDiff/nested_path_unpublished/cloud`, `TestMrpDiff/string_outs`, `TestMrpDiff/string_outs/cloud`, `TestWriteOutsPublishesAsMrp`, `TestWriteOutsNamesAFileBoundToAString`, `TestRemovingAPublishedTreeEntryFailsTheComparison`.
 
 ### `dir-and-inner-file`
 

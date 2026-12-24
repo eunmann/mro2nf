@@ -2,6 +2,8 @@ package thirdparty
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -33,31 +35,35 @@ func coreSources() []string {
 	}
 }
 
-// mrcoreAdapted are the declarations internal/mrcore changes from core,
-// each with why: everything else it copies is core's own source.
-func mrcoreAdapted() map[string]string {
-	return map[string]string{
-		"type TopNode":                   "the call graph's nodes and a Store of what one task staged, in place of a pipestance",
-		"type Node":                      "the call graph node, its forks, and its views scoped to a fork",
-		"type Fork":                      "the fork id and name, and core's DisabledState as a flag",
-		"var missingValueError":          "ErrNoElement, which a missing key's error wraps so a binding reading it still runs",
-		"(*Node).resolveInputs":          "a job's _args only (no keep-split), no read limit, a not-ready read fails",
-		"(*TopNode).resolveMerge":        "getParts' errors are returned, not also printed",
-		"(*TopNode).getParts":            "expands the bound node scoped to the fork (view), its table parts recomputed",
-		"(*TopNode).resolveSplit":        "takes a staged, literal or merged element without resolving the collection (splitElement)",
-		"getArrayElement":                "an index past the end wraps ErrNoElement",
-		"(*Node).matchFork":              "a determined fork id is the fork; others match within a scoped view",
-		"(*Node).matchForks":             "matches within a scoped view",
-		"(*Fork).resolveRef":             "reads the store; an unstaged read is not ready; Path's arrays as this package's",
-		"(*Fork).expandForkPart":         "the fork's disabled flag in place of its metadata state",
-		"(ForkId).getUnmatchedForkParts": "the bound node's forks scoped to the fork (view)",
-		"(*Fork).expandForkFromRef":      "the bound node's forks scoped to the fork (view)",
-		"(*Node).expandForks":            "an expansion error is kept on the node, not written to the fork's metadata",
-		"(*Node).GetFQName":              "the node's fqid, with no pipestance name",
-		"(*Fork).updateId":               "sets the fork id and a name keyed by it, with no pipestance paths",
-		"(*Fork).writeDisable":           "marks the fork disabled; its outs read null (Fork.outs)",
-		"(*Fork).disabled":               "no read size limit; a not-ready binding fails",
-		"(*Node).resolvePipelineOutputs": "no read size limit; a not-ready binding fails",
+// adaptation is a declaration internal/mrcore changes from core: the digest
+// (declDigest) of the core source it was adapted from, and what it changes.
+type adaptation struct{ core, why string }
+
+// mrcoreAdapted are the declarations internal/mrcore changes from core:
+// everything else it copies is core's own source.
+func mrcoreAdapted() map[string]adaptation {
+	return map[string]adaptation{
+		"type TopNode":                   {"6027bd994278", "the call graph's nodes and a Store of what one task staged, in place of a pipestance"},
+		"type Node":                      {"41d68e3bf3b2", "the call graph node, its forks, and its views scoped to a fork"},
+		"type Fork":                      {"5aa2996bf7cd", "the fork id and name, and core's DisabledState as a flag"},
+		"var missingValueError":          {"b13b3d870e85", "ErrNoElement, which a missing key's error wraps so a binding reading it still runs"},
+		"(*Node).resolveInputs":          {"0a59a4a5ed1b", "a job's _args only (no keep-split), no read limit, a not-ready read fails"},
+		"(*TopNode).resolveMerge":        {"95a52a8cb424", "getParts' errors are returned, not also printed"},
+		"(*TopNode).getParts":            {"9e09c353ab1a", "expands the bound node scoped to the fork (view), its table parts recomputed"},
+		"(*TopNode).resolveSplit":        {"80bfa74d7924", "takes a staged, literal or merged element without resolving the collection (splitElement)"},
+		"getArrayElement":                {"539a94960148", "an index past the end wraps ErrNoElement"},
+		"(*Node).matchFork":              {"c0be1c4b22f7", "a determined fork id is the fork; others match within a scoped view"},
+		"(*Node).matchForks":             {"596d3607f7e7", "matches within a scoped view"},
+		"(*Fork).resolveRef":             {"cae47d99b2d6", "reads the store; an unstaged read is not ready; Path's arrays as this package's"},
+		"(*Fork).expandForkPart":         {"14753b3a0a8b", "the fork's disabled flag in place of its metadata state"},
+		"(ForkId).getUnmatchedForkParts": {"0a69e70c5e22", "the bound node's forks scoped to the fork (view)"},
+		"(*Fork).expandForkFromRef":      {"446b9708d4b2", "the bound node's forks scoped to the fork (view)"},
+		"(*Node).expandForks":            {"c9dbba38339f", "an expansion error is kept on the node, not written to the fork's metadata"},
+		"(*Node).GetFQName":              {"79a8db82cf12", "the node's fqid, with no pipestance name"},
+		"(*Fork).updateId":               {"d6f2dcd50a2a", "sets the fork id and a name keyed by it, with no pipestance paths"},
+		"(*Fork).writeDisable":           {"c56fb55d3cb2", "marks the fork disabled; its outs read null (Fork.outs)"},
+		"(*Fork).disabled":               {"3f4d4f814f13", "no read size limit; a not-ready binding fails"},
+		"(*Node).resolvePipelineOutputs": {"5d40a18a92e9", "no read size limit; a not-ready binding fails"},
 	}
 }
 
@@ -156,10 +162,37 @@ func coreDecls(moduleDir string) (map[string]string, error) {
 	return out, nil
 }
 
+// declDigest identifies the source of a declaration (declSources).
+func declDigest(src string) string {
+	sum := sha256.Sum256([]byte(src))
+
+	return hex.EncodeToString(sum[:6])
+}
+
+// declDrift is how ours, the copy of core's declaration k in the file name,
+// drifts from what mrcoreAdapted declares of it, "" when it does not.
+func declDrift(name, k, ours, core string) string {
+	adapted, declared := mrcoreAdapted()[k]
+
+	switch {
+	case core != ours && !declared:
+		return k + " differs from core undeclared"
+	case core == ours && declared:
+		return k + " is declared adapted but matches core"
+	case declared && name != mrcoreAdaptedFile:
+		return k + " is adapted outside " + mrcoreAdaptedFile
+	case declared && adapted.core != declDigest(core):
+		return "core changed " + k + " since it was adapted; carry the change over, then record core " + declDigest(core)
+	default:
+		return ""
+	}
+}
+
 // mrcoreDrift lists how the copied files of internal/mrcore differ from the
 // core source in moduleDir beyond the declared adaptations: a declaration
 // core does not make, one that differs undeclared or outside the adapted
-// file, or a declared adaptation that no longer differs.
+// file, a declared adaptation that no longer differs, or one whose original
+// core has changed since.
 func mrcoreDrift(mrcoreDir, moduleDir string) ([]string, error) {
 	theirs, err := coreDecls(moduleDir)
 	if err != nil {
@@ -180,18 +213,10 @@ func mrcoreDrift(mrcoreDir, moduleDir string) ([]string, error) {
 		for _, k := range slices.Sorted(maps.Keys(ours)) {
 			seen[k] = true
 
-			core, ok := theirs[k]
-			_, declared := adapted[k]
-
-			switch {
-			case !ok:
+			if core, ok := theirs[k]; !ok {
 				drift = append(drift, name+": "+k+" is not core's; mro2nf's own code belongs outside the copies")
-			case core != ours[k] && !declared:
-				drift = append(drift, name+": "+k+" differs from core undeclared")
-			case core == ours[k] && declared:
-				drift = append(drift, name+": "+k+" is declared adapted but matches core")
-			case declared && name != mrcoreAdaptedFile:
-				drift = append(drift, name+": "+k+" is adapted outside "+mrcoreAdaptedFile)
+			} else if d := declDrift(name, k, ours[k], core); d != "" {
+				drift = append(drift, name+": "+d)
 			}
 		}
 	}
@@ -207,7 +232,7 @@ func mrcoreDrift(mrcoreDir, moduleDir string) ([]string, error) {
 
 // TestMrcoreDrift: the check names an undeclared change to a copied
 // function or package-level var, a function or type core does not declare,
-// and a declared adaptation that matches core again.
+// a declared adaptation that matches core again, and one core has changed.
 func TestMrcoreDrift(t *testing.T) {
 	ours, module := t.TempDir(), t.TempDir()
 
@@ -233,10 +258,10 @@ func TestMrcoreDrift(t *testing.T) {
 	}
 
 	write(module, "martian/core/resolve.go", "package core\n\nfunc getElement() int { return 1 }\n\nfunc getArrayElement() int { return 1 }\n\n"+
-		"func (n *Node) matchFork() int { return 1 }\n\nvar errA, errB = 1, 2\n\nconst limit = 3\n")
+		"func (n *Node) matchFork() int { return 1 }\n\nfunc (f *Fork) updateId() int { return 1 }\n\nvar errA, errB = 1, 2\n\nconst limit = 3\n")
 	write(ours, "resolve.go", "package mrcore\n\nfunc getElement() int { return 2 }\n\nfunc mine() {}\n\n"+
 		"func (n *Node) matchFork() int { return 2 }\n\nvar errA, errB = 1, 3\n\nconst limit = 3\n\ntype own struct{}\n")
-	write(ours, mrcoreAdaptedFile, "package mrcore\n\nfunc getArrayElement() int { return 1 }\n")
+	write(ours, mrcoreAdaptedFile, "package mrcore\n\nfunc getArrayElement() int { return 1 }\n\nfunc (f *Fork) updateId() int { return 2 }\n")
 
 	drift, err := mrcoreDrift(ours, module)
 	if err != nil {
@@ -252,6 +277,7 @@ func TestMrcoreDrift(t *testing.T) {
 		"(*TopNode).getParts is declared adapted but not copied",
 		"var errA, errB differs from core undeclared",
 		"type own is not core's",
+		"core changed (*Fork).updateId since it was adapted",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("drift lacks %q:\n%s", want, got)

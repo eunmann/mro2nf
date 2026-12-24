@@ -1,10 +1,11 @@
 # #383: `map call B(split A.scaled)` where A forks over an invocation-known
 # source under a disable gate. mrp folds a literal gate at static time and
-# merges A's known-empty split statically whatever the gate, so A and B both
-# resolve to [] (null before Martian 50ad6c0) under every gate kind it runs:
-# a literal false (LIT), an upstream output that is false (RT) or true (RTON)
-# at runtime, and a literal true over a non-empty source (OFF, statically
-# disabled). A runtime gate over a non-empty source is rt_gate_split's.
+# merges A's known-empty split statically whatever the gate, so B resolves to
+# [] (null before Martian 50ad6c0) under every gate kind: a literal false
+# (LIT), an upstream output that is false (RT) or true (RTON) at runtime, and
+# a literal true over a non-empty source (OFF, statically disabled). A itself
+# is [] where its gate is false and null where it is true. A runtime gate over
+# a non-empty source is rt_gate_split's.
 stage GATE(
     in  bool v,
     out bool off,

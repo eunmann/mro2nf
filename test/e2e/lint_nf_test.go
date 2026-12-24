@@ -83,9 +83,9 @@ func TestNextflowLint(t *testing.T) {
 		t.Run(e.project, func(t *testing.T) {
 			t.Parallel() // verdicts are precomputed; subtests only read
 
-			if reason, refused := transpileRefused[e.project]; refused {
-				if e.transpileErr == nil {
-					t.Errorf("transpile %s succeeded; it must be refused: %s", e.project, reason)
+			if refusal, refused := transpileRefused[e.project]; refused {
+				if e.transpileErr == nil || !strings.Contains(e.transpileErr.Error(), refusal) {
+					t.Errorf("transpile %s: error %v, want the refusal %q", e.project, e.transpileErr, refusal)
 				}
 
 				return

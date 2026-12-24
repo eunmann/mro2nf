@@ -62,6 +62,10 @@ func (pub published) diff() ([]string, error) {
 		reports = append(reports, "published tree differs (-mrp +nextflow):\n"+diff)
 	}
 
+	if diff := modeDiff(pub.mrpModes, pub.nfModes); diff != "" {
+		reports = append(reports, "published file modes differ (-mrp +nextflow):\n"+diff)
+	}
+
 	mrp, err := encodeOrderedJSON(pub.mrpOuts)
 	if err != nil {
 		return nil, err
@@ -83,8 +87,54 @@ func (pub published) diff() ([]string, error) {
 // published, less what the allowlist excuses: each file tree as publishedTree
 // gives it, and each outs JSON as decodeOrderedJSON gives it.
 type published struct {
-	mrpTree, nfTree map[string]string
-	mrpOuts, nfOuts any
+	mrpTree, nfTree   map[string]string
+	mrpModes, nfModes map[string]fs.FileMode
+	mrpOuts, nfOuts   any
+}
+
+// publishedModes maps the path of every file under dir, but rootMeta's at
+// its root, to its permissions. A directory's are left out: Nextflow makes a
+// published one with the run's umask.
+func publishedModes(dir string, rootMeta []string) (map[string]fs.FileMode, error) {
+	modes := map[string]fs.FileMode{}
+
+	err := walkPublished(dir, rootMeta, func(rel, path string, emptyDir, _ bool) error {
+		if emptyDir {
+			return nil
+		}
+
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+
+		modes[rel] = info.Mode().Perm()
+
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read modes under %s: %w", dir, err)
+	}
+
+	return modes, nil
+}
+
+// modeDiff is the difference of the modes of the files in both trees; a file
+// in one alone is the trees' difference.
+func modeDiff(mrp, nf map[string]fs.FileMode) string {
+	shared := func(m, other map[string]fs.FileMode) map[string]string {
+		out := map[string]string{}
+
+		for rel, mode := range m {
+			if _, ok := other[rel]; ok {
+				out[rel] = mode.String()
+			}
+		}
+
+		return out
+	}
+
+	return cmp.Diff(shared(mrp, nf), shared(nf, mrp))
 }
 
 // loadPublished reads what the mrp pipestance ps of fixture and mro2nf's
@@ -107,6 +157,14 @@ func loadPublished(allow divergence.Allowlist, fixture, ps, results string) (pub
 	}
 
 	if pub.nfTree, err = publishedTree(results, false, meta); err != nil {
+		return published{}, err
+	}
+
+	if pub.mrpModes, err = publishedModes(filepath.Join(ps, "outs"), nil); err != nil {
+		return published{}, err
+	}
+
+	if pub.nfModes, err = publishedModes(results, meta); err != nil {
 		return published{}, err
 	}
 
@@ -133,9 +191,22 @@ func loadOutsJSON(allow divergence.Allowlist, fixture, ps, results string) (any,
 	return mrp, nf, nil
 }
 
-// unpublishedPath is the placeholder both outs JSONs are read with in place
-// of the path of a file left unpublished.
-const unpublishedPath = "<unpublished>"
+// unpublishedPath is what both outs JSONs are read with in place of the path
+// s of a file left unpublished: its name, with its content where the stage
+// wrote it. Only the directory the runtime gave its task is dropped, so an
+// output naming another file still differs.
+func unpublishedPath(s string) string {
+	id, err := abiNormalizer{}.path(s)
+
+	switch {
+	case err != nil:
+		id = err.Error()
+	case id == s:
+		id = "absent:" + filepath.Base(s)
+	}
+
+	return "<unpublished> " + id
+}
 
 // nfTaskPath matches an absolute path inside a Nextflow task work dir: one
 // below the task's <2 hex>/<30 hex> hash dirs. Mirrors NF_TASK_PATH in
@@ -144,7 +215,7 @@ var nfTaskPath = regexp.MustCompile(`^/(?:[^/]+/)*[0-9a-f]{2}/[0-9a-f]{30}/.`)
 
 // nfOutsRewrite returns the rewrite of pipeline_outs.json strings the
 // allowlist excuses for fixture, nil for none: a path inside a task work dir,
-// where mro2nf names a file it left unpublished, becomes the placeholder.
+// where mro2nf names a file it left unpublished, becomes its unpublishedPath.
 func nfOutsRewrite(allow divergence.Allowlist, fixture string) func(string) string {
 	if !allow.Excuses(divergence.RuleUnpublishedPaths, fixture) {
 		return nil
@@ -152,7 +223,7 @@ func nfOutsRewrite(allow divergence.Allowlist, fixture string) func(string) stri
 
 	return func(s string) string {
 		if nfTaskPath.MatchString(s) {
-			return unpublishedPath
+			return unpublishedPath(s)
 		}
 
 		return s
@@ -281,7 +352,7 @@ func mrpPathRewrite(allow divergence.Allowlist, fixture, outs string) func(strin
 
 	return func(s string) string {
 		if inPs != "" && strings.HasPrefix(s, inPs) && !strings.HasPrefix(s, inOuts) {
-			return unpublishedPath
+			return unpublishedPath(s)
 		}
 
 		if prefix != "" {

@@ -1,0 +1,85 @@
+# A file bound to a string output, or to an untyped map, is unpublished: mrp
+# names it in its producer's directory, where it holds what the stage wrote.
+# Here a string itself, in an array, a map, a struct and an array of them, a
+# file also published by another output, the outs of a mapped call, an entry
+# file, and a map holding a file and a directory. SIZE reads a file its string
+# input names. Exercised by TestMrpDiff and TestGolden.
+filetype txt;
+
+struct NAMED(
+    string   made,
+    string[] row,
+)
+
+stage MAKE(
+    in  int      n,
+    out txt      made,
+    out txt      hidden,
+    out txt[]    row,
+    out map<txt> keyed,
+    out path     dir,
+    src py       "stages/make",
+)
+
+stage SIZE(
+    in  string   name,
+    in  string[] names,
+    out int[]    sizes,
+    src py       "stages/size",
+)
+
+pipeline STRINGS(
+    in  txt         ref,
+    out txt         published,
+    out string      made,
+    out string      hidden,
+    out string[]    row,
+    out map<string> keyed,
+    out NAMED       named,
+    out NAMED[]     list,
+    out string[]    mapped,
+    out map         untyped,
+    out string      entry,
+    out int[]       sizes,
+)
+{
+    call MAKE(
+        n = 1,
+    )
+
+    map call MAKE as MAPPED(
+        n = split [
+            2,
+            3,
+        ],
+    )
+
+    call SIZE(
+        name  = MAKE.hidden,
+        names = MAKE.row,
+    )
+
+    return (
+        published = MAKE.made,
+        made      = MAKE.made,
+        hidden    = MAKE.hidden,
+        row       = MAKE.row,
+        keyed     = MAKE.keyed,
+        named     = MAKE,
+        list      = [
+            MAKE,
+            {
+                made: "plain text",
+                row:  [MAKE.hidden],
+            },
+        ],
+        mapped    = MAPPED.made,
+        untyped   = MAKE,
+        entry     = self.ref,
+        sizes     = SIZE.sizes,
+    )
+}
+
+call STRINGS(
+    ref = "/dev/null",
+)
