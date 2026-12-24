@@ -23,7 +23,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"testing"
 
@@ -31,14 +30,9 @@ import (
 	"github.com/eunmann/mro2nf/test/gen"
 )
 
-// corpusStubExcluded are the corpus entries the differential leaves out,
-// by why: each a known mro2nf defect.
-func corpusStubExcluded() map[string]string {
-	return map[string]string{}
-}
-
 // TestCorpusStubDiff runs every corpus invocation Martian accepts, its
-// stages stubbed, under mrp and mro2nf and fails on any divergence.
+// stages stubbed, under mrp and mro2nf and fails on any divergence, and when
+// too few of the runs were compared (comparisons).
 func TestCorpusStubDiff(t *testing.T) {
 	t.Parallel()
 
@@ -57,27 +51,19 @@ func TestCorpusStubDiff(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	accepted := corpus.Accepted(entries)
+	var done comparisons
 
-	for name := range corpusStubExcluded() {
-		if !slices.ContainsFunc(accepted, func(e corpus.Entry) bool { return e.Name == name }) {
-			t.Errorf("corpusStubExcluded names %s, which is no corpus entry Martian accepts", name)
-		}
-	}
+	t.Cleanup(func() { done.check(t) })
 
-	for _, e := range accepted {
+	for _, e := range corpus.Accepted(entries) {
 		t.Run(corpus.Slug(e.Name), func(t *testing.T) {
 			t.Parallel()
 			shardSkip(t)
 
-			if reason, ok := corpusStubExcluded()[e.Name]; ok {
-				t.Skipf("excluded: %s", reason)
-			}
-
 			for seed := range uint64(seeds) {
 				t.Run("seed"+strconv.FormatUint(seed+1, 10), func(t *testing.T) {
 					t.Parallel()
-					runCorpusStub(t, env, e, seed+1)
+					done.run(func() { runCorpusStub(t, env, e, seed+1) })
 				})
 			}
 		})
