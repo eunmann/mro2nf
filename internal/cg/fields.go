@@ -108,13 +108,14 @@ func (g *Graph) postedOutputs(st *syntax.CallGraphStage) ([]*syntax.StructMember
 }
 
 // writeGates writes to path the instances the posted instance disables, as
-// GateTokens: each node with a disable binding that reads this stage alone,
-// at every fork the binding resolves true (core/stage.go:883
-// Fork.disabled). The binding resolves at this instance's fork extended by
-// a fork of each root, beyond this stage's, it is forked on (gateRoots),
-// which this stage feeds or the entry fixes, so this post enumerates them.
-// A binding that does not resolve is left to the node's own task, which
-// fails on it as mrp fails the fork.
+// GateTokens: each node with a disable binding that reads this stage, at
+// every fork the binding resolves true (core/stage.go:883 Fork.disabled).
+// The binding resolves at this instance's fork extended by the node's fork
+// at the same index of each root aligned with one of this stage's, and by a
+// fork of each other root it is forked on (gateOf), which this stage feeds
+// or the entry fixes, so this post enumerates them. A binding that does not
+// resolve is left to the stage it reads there, or, where no stage resolves
+// it, to the node's own task, which fails on it as mrp fails the fork.
 func (g *Graph) writeGates(in Instance, s store, path string) error {
 	r := &resolver{g: g, st: s}
 
@@ -144,7 +145,7 @@ func (g *Graph) writeGates(in Instance, s store, path string) error {
 // gateTokens are the GateTokens of the forks at which d, a disable binding
 // of st reading up, holds under the posting instance's fork.
 func (g *Graph) gateTokens(r *resolver, st *syntax.CallGraphStage, d syntax.Exp, up *syntax.CallGraphStage, fork Fork) ([]string, error) {
-	extra, err := g.gateRoots(st, d, up)
+	gate, err := g.gateOf(st, d, up)
 	if err != nil {
 		return nil, err
 	}
@@ -154,13 +155,26 @@ func (g *Graph) gateTokens(r *resolver, st *syntax.CallGraphStage, d syntax.Exp,
 		ords []string
 	}
 
-	cur := []at{{fork: fork}}
+	first := at{fork: fork}
 
-	for _, root := range extra {
+	for _, p := range fork {
+		if x := slices.IndexFunc(st.ForkRoots(), func(r *syntax.CallGraphStage) bool { return r.Fqid == gate.Align[p.Root.Fqid] }); x >= 0 {
+			first.fork = first.fork.with(Part{Root: st.ForkRoots()[x], Index: p.Index})
+		}
+	}
+
+	cur := []at{first}
+
+	for _, root := range gate.extra {
 		var next []at
 
 		for _, a := range cur {
 			outer, _ := a.fork.restrict(g.outerRoots(root))
+
+			// d reads another stage where another fixes the forks (gateOf).
+			if fixed := g.countAt(root, outer.indexMap()).stages; len(fixed) > 0 && !slices.Contains(fixed, up.Fqid) {
+				continue
+			}
 
 			idx, err := r.sourceIndices(root, outer)
 			if err != nil {
@@ -175,13 +189,11 @@ func (g *Graph) gateTokens(r *resolver, st *syntax.CallGraphStage, d syntax.Exp,
 		cur = next
 	}
 
-	gate := Gate{Node: up.Fqid, Roots: fqids(extra)}
-
 	var out []string
 
 	for _, a := range cur {
 		if on, err := r.disables(d, a.fork); err == nil && on {
-			out = append(out, GateToken(st.Fqid, gate, strings.Join(a.ords, ".")))
+			out = append(out, GateToken(st.Fqid, gate.Gate, strings.Join(a.ords, ".")))
 		}
 	}
 

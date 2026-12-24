@@ -32,6 +32,35 @@ func nodeOf(t *testing.T, topo Topology, fqid string) TopoNode {
 	return topo.Nodes[i]
 }
 
+// TestTopologyAlignedGate: a call gated by a map call's flags, split at its
+// own index, names the root each of the flag stage's is its counterpart to,
+// and one gated by a literal of flags each stage the literal names, over
+// the map call's own forks.
+func TestTopologyAlignedGate(t *testing.T) {
+	mapped, literal := fixtureTopology(t, "gate_mapped"), fixtureTopology(t, "gate_literal")
+
+	for fqid, tc := range map[string]struct {
+		topo Topology
+		want []Gate
+	}{
+		"GATE_MAPPED.OVER.GATED.WORK": {mapped, []Gate{
+			{Node: "GATE_MAPPED.OVER.FLAG", Roots: []string{}, Align: map[string]string{"GATE_MAPPED.OVER.FLAG": "GATE_MAPPED.OVER.GATED"}},
+		}},
+		"GATE_MAPPED.ROW.TWICE.GATED.WORK": {mapped, []Gate{
+			{Node: "GATE_MAPPED.ROW.FLAG", Roots: []string{}, Align: map[string]string{"GATE_MAPPED.ROW.FLAG": "GATE_MAPPED.ROW.TWICE"}},
+			{Node: "GATE_MAPPED.ROW.OUTER", Roots: []string{}},
+		}},
+		"GATE_LITERAL.ROW.GATED.WORK": {literal, []Gate{
+			{Node: "GATE_LITERAL.ROW.FA", Roots: []string{"GATE_LITERAL.ROW.GATED"}},
+			{Node: "GATE_LITERAL.ROW.FB", Roots: []string{"GATE_LITERAL.ROW.GATED"}},
+		}},
+	} {
+		if d := cmp.Diff(tc.want, nodeOf(t, tc.topo, fqid).Gates, cmp.Transformer("empty", func(rs []string) string { return strings.Join(rs, ",") })); d != "" {
+			t.Errorf("%s's gates (-want +got):\n%s", fqid, d)
+		}
+	}
+}
+
 // TestTopologyFeeders: a map call within one over a literal of stages'
 // collections is fed by each, and by PLAN too where an element names none.
 func TestTopologyFeeders(t *testing.T) {
@@ -63,6 +92,35 @@ func TestTopologyFeeders(t *testing.T) {
 	// Its fork element carries each instance its element of A's or B's files.
 	if r := nodeOf(t, topo, "FORK_FEEDERS.SIZES.SIZE").Reads; len(r) != 0 {
 		t.Errorf("SIZE reads %v, want only its fork elements", r)
+	}
+}
+
+// TestPostAlignedGates: a gating stage posts what its own instance decides:
+// a literal's flags at the elements that name it, and, as every stage the
+// literal names does, the elements that name none.
+func TestPostAlignedGates(t *testing.T) {
+	const lit = "GATE_LITERAL.ONE."
+
+	for _, tc := range []struct {
+		node, outs string
+		want       []string
+	}{
+		{lit + "FA", `{"off":true}`, []string{"GATED@0", "GATED@1", "GATED@2", "GATED@4", "KEYED@1"}},
+		{lit + "FB", `{"off":true}`, []string{"GATED@1", "GATED@2", "GATED@3", "KEYED@0"}},
+		{lit + "FB", `{"off":false}`, []string{"GATED@1", "GATED@2"}},
+	} {
+		f := loadFixture(t, "gate_literal")
+
+		want := make([]string, 0, len(tc.want))
+
+		for _, w := range tc.want {
+			call, _, _ := strings.Cut(w, "@")
+			want = append(want, lit+call+".WORK@"+lit+w)
+		}
+
+		if got := strings.Fields(f.postFields(f.outs(tc.node, nil, tc.outs)).gates); !slices.Equal(got, want) {
+			t.Errorf("%s outs %s: gates %q, want %q", tc.node, tc.outs, got, want)
+		}
 	}
 }
 

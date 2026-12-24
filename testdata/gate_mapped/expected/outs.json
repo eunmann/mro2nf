@@ -1,0 +1,84 @@
+{
+    "keyed": {
+        "ys": {
+            "a": null,
+            "b": 10,
+            "c": 30
+        }
+    },
+    "over": {
+        "ys": [
+            10,
+            null,
+            30,
+            null,
+            null
+        ]
+    },
+    "over_lit": {
+        "ys": [
+            50
+        ]
+    },
+    "over_none": {
+        "ys": []
+    },
+    "over_null": {
+        "ys": []
+    },
+    "over_one": {
+        "ys": [
+            null
+        ]
+    },
+    "rows": [
+        {
+            "ys": [
+                10,
+                20,
+                null,
+                40,
+                null
+            ],
+            "zs": [
+                10,
+                null,
+                30,
+                null,
+                null
+            ]
+        },
+        {
+            "ys": [
+                10,
+                20,
+                null,
+                40,
+                null
+            ],
+            "zs": [
+                null,
+                null,
+                null,
+                null,
+                null
+            ]
+        },
+        {
+            "ys": [
+                10,
+                20,
+                null,
+                40,
+                null
+            ],
+            "zs": [
+                10,
+                null,
+                30,
+                null,
+                null
+            ]
+        }
+    ]
+}

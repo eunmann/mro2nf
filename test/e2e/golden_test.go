@@ -207,6 +207,9 @@ var goldenCases = []goldenCase{
 	{"fork_indep_call", "fork_indep_call", "expected/outs.json"},
 	{"fork_disabled_sub", "fork_disabled_sub", "expected/outs.json"},
 	{"fork_disabled_skip", "fork_disabled_skip", "expected/outs.json"},
+	// Per-fork gates and forks fed by several stage instances.
+	{"gate_mapped", "gate_mapped", "expected/outs.json"},
+	{"gate_literal", "gate_literal", "expected/outs.json"},
 	{"fork_feeders", "fork_feeders", "expected/outs.json"},
 	{"fork_fanout", "fork_fanout", "expected/outs.json"},
 	// #59: a declared but never-called pipeline containing a map call.

@@ -692,8 +692,11 @@ var mrpDiffCases = []mrpDiffCase{
 	// #595 (gen_54d3a5646ff7): the same inside a mapped sub-pipeline, the
 	// split over an outer map call's gated element.
 	{name: "rt_gate_split_nested"},
-	// A map call within a map call over a literal of several stages'
-	// collections.
+	// A call gated per fork by the flag another map call returns at the same
+	// index, or by a literal of several stages' flags, and a map call within
+	// a map call over a literal of several stages' collections.
+	{name: "gate_mapped"},
+	{name: "gate_literal"},
 	{name: "fork_feeders"},
 	// #601: a map call over a mapped sub-pipeline's merged outs, each fork
 	// staging only the inner forks of its own outer fork.

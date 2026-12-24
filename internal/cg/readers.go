@@ -46,9 +46,10 @@ type rootZip struct {
 }
 
 type gateKey struct {
-	Node    string     `json:"node"`
-	Binding syntax.Exp `json:"binding"`
-	Roots   []rootKey  `json:"roots"`
+	Node    string            `json:"node"`
+	Binding syntax.Exp        `json:"binding"`
+	Roots   []rootKey         `json:"roots"`
+	Align   map[string]string `json:"align,omitempty"`
 }
 
 func (g *Graph) postReaders(st *syntax.CallGraphStage) (postReaders, error) {
@@ -77,12 +78,12 @@ func (g *Graph) postReaders(st *syntax.CallGraphStage) (postReaders, error) {
 	}
 
 	for gated, d := range g.gatedBy(st.Fqid) {
-		extra, err := g.gateRoots(gated, d, st)
+		gate, err := g.gateOf(gated, d, st)
 		if err != nil {
 			return postReaders{}, err
 		}
 
-		out.Gates = append(out.Gates, gateKey{Node: gated.Fqid, Binding: d, Roots: g.rootKeys(extra)})
+		out.Gates = append(out.Gates, gateKey{Node: gated.Fqid, Binding: d, Roots: g.rootKeys(gate.extra), Align: gate.Align})
 	}
 
 	return out, nil
@@ -126,14 +127,14 @@ func (g *Graph) fedBy(node string) []*syntax.CallGraphStage {
 }
 
 // gatedBy yields each disable binding, of the stages in fqid order, that
-// reads node's outs alone: node's post posts its value.
+// reads node's outs: node's post posts its value where they alone fix it.
 func (g *Graph) gatedBy(node string) iter.Seq2[*syntax.CallGraphStage, syntax.Exp] {
 	return func(yield func(*syntax.CallGraphStage, syntax.Exp) bool) {
 		for _, fqid := range slices.Sorted(maps.Keys(g.stages)) {
 			st := g.stages[fqid]
 
 			for _, d := range st.Disabled() {
-				if refs := refIDs(d); len(refs) == 1 && refs[0] == node && !yield(st, d) {
+				if slices.Contains(refIDs(d), node) && !yield(st, d) {
 					return
 				}
 			}

@@ -350,8 +350,9 @@ func (p *project) elements(w *wiring, r cg.TopoRoot, fqid string) string {
 
 // gate decides each of node i's instances, inst, enabled or disabled,
 // b<i>.run or b<i>.skip, from PLAN's record of the node, and the gate
-// values each stage whose outs gate it posted at the fork they share, keyed
-// by the instance's ordinals of the gate's own roots. Each instance carries
+// values each stage whose outs gate it posted at the fork they share or the
+// gate aligns (cg.Gate), keyed by the instance's ordinals of the gate's own
+// roots. Each instance carries
 // on as its d the meta of its tasks, planned from the record and the
 // node's own meta. PLAN's records reach it once its preflights are done,
 // so no instance of it is gated before. An instance is keyed by its
@@ -362,7 +363,8 @@ func (p *project) elements(w *wiring, r cg.TopoRoot, fqid string) string {
 func (p *project) gate(w *wiring, i int, n cg.TopoNode, inst, meta, at string) {
 	keys := make([]string, len(n.Gates))
 	for x, gp := range n.Gates {
-		keys[x] = ilist(positions(n.Roots, p.topo.Nodes[p.index[gp.Node]].Roots))
+		mine, _, _ := p.joinOn(n, p.index[gp.Node], gp.Align)
+		keys[x] = ilist(mine)
 	}
 
 	first := "[]"
