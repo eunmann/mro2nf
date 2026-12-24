@@ -406,6 +406,9 @@ var mrpDiffCases = []mrpDiffCase{
 	// #217: a split phase creates a custom-filetype file and returns it as a
 	// per-chunk arg the JOIN reads.
 	{name: "split_chunk_file"},
+	// A chunk def over a file input of the stage itself: its main reads the
+	// split's file, from the split's bundle and from a copy of it.
+	{name: "chunk_overrides_input", cloud: true},
 	// Coverage matrix: file leaves at the split/join chunk boundary — the
 	// region #217 lived in. Nested struct chunk-def, array-of-files chunk-out,
 	// and a directory chunk-out.
