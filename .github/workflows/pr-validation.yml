@@ -209,6 +209,8 @@ jobs:
           java-version: ${{ env.JAVA_VERSION }}
       # Installs and caches the Nextflow binary.
       - uses: nf-core/setup-nextflow@c66f1bfa2dc817ae23f4b34eaa26fa5f1453ca71 # v3.1.0
+        with:
+          install-java: "false" # its default replaces setup-java's with 17
       - name: Resolve Nextflow version
         id: nxf
         # setup-nextflow exposes no version output, so read it back; keying the
@@ -273,6 +275,8 @@ jobs:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
       - uses: nf-core/setup-nextflow@c66f1bfa2dc817ae23f4b34eaa26fa5f1453ca71 # v3.1.0
+        with:
+          install-java: "false" # its default replaces setup-java's with 17
       - name: Resolve Nextflow version
         id: nxf
         run: echo "ver=$(nextflow -version 2>&1 | grep -oP 'version \K[0-9.]+')" >> "$GITHUB_OUTPUT"
@@ -304,6 +308,8 @@ jobs:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
       - uses: nf-core/setup-nextflow@c66f1bfa2dc817ae23f4b34eaa26fa5f1453ca71 # v3.1.0
+        with:
+          install-java: "false" # its default replaces setup-java's with 17
       - name: Resolve Nextflow version
         id: nxf
         run: echo "ver=$(nextflow -version 2>&1 | grep -oP 'version \K[0-9.]+')" >> "$GITHUB_OUTPUT"
@@ -340,6 +346,8 @@ jobs:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
       - uses: nf-core/setup-nextflow@c66f1bfa2dc817ae23f4b34eaa26fa5f1453ca71 # v3.1.0
+        with:
+          install-java: "false" # its default replaces setup-java's with 17
       - name: Resolve Nextflow version
         id: nxf
         run: echo "ver=$(nextflow -version 2>&1 | grep -oP 'version \K[0-9.]+')" >> "$GITHUB_OUTPUT"
