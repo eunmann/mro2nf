@@ -310,6 +310,9 @@ func decodeJSON(raw json.RawMessage) (any, error) {
 type Opts struct {
 	Confine *Confinement
 	Roots   Roots
+	// Reads, if set, is whether the bundle's readers read the file leaf at a
+	// path: WriteItem leaves any other as the path it is.
+	Reads func(path string) bool
 }
 
 // LinkLeaves links each file leaf of payload below dir, the files dir of
@@ -390,6 +393,7 @@ type leafMarker struct {
 	dir    string
 	conf   *Confinement
 	roots  Roots
+	reads  func(string) bool
 	link   bool
 	staged Staged
 	refs   *[]Ref
@@ -398,13 +402,14 @@ type leafMarker struct {
 
 // mark copies the file leaf to its own ordinal dir and returns its marker, or
 // the marker of its reference (reference), or returns leaf unchanged when it
-// is relative, names no file or lies under a root, where every task reads it,
+// is relative, one no reader reads (Opts.Reads), names no file or lies under
+// a root, where every task reads it,
 // so neither its tree is walked nor its origin recorded. mrp passes a
 // relative path as written, and each job resolves it against its own dir
 // (#665).
 func (m leafMarker) mark(leaf string) (string, error) {
 	src := strings.TrimPrefix(leaf, escapePrefix)
-	if !filepath.IsAbs(src) {
+	if !filepath.IsAbs(src) || m.reads != nil && !m.reads(src) {
 		return leaf, nil
 	}
 

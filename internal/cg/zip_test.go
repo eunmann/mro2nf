@@ -392,40 +392,111 @@ func (f *fixture) entryForkArgs(node, root string, i int, items ...string) strin
 	return compactArgs(f.t, args)
 }
 
-// TestElementsHoldEveryReadersFiles: an output two inputs of a map call
-// split, one as a struct without its file, is written element by element
-// with the file, which each fork then stages, whichever input comes last.
-func TestElementsHoldEveryReadersFiles(t *testing.T) {
-	for _, narrow := range []string{"a_narrow", "x_narrow"} {
-		g, err := Compile([]byte(`filetype txt;
-struct Made(int a, txt f,)
+// elementReadsMRO zips A's and B's structs into a stage whose inputs take
+// A's as type own, and B's as types other and also; WITHIN's inputs take
+// both as they are, for a stage that narrows them so. Each split is on a line
+// of its own: Martian orders a call's splits by line to pick the one its
+// forks come from.
+func elementReadsMRO(own, other, also string) string {
+	return `filetype txt;
+struct Made(int a, txt f, txt g,)
 struct Narrow(int a,)
+struct One(int a, txt f,)
+struct Other(int a, txt g,)
+struct Named(string f,)
 stage SRC(out Made[] ms, src py "stages/src",)
-stage USE(in Made own, in Made other, in Narrow `+narrow+`, src py "stages/use",)
+stage USE(in ` + own + ` own, in ` + other + ` other, in ` + also + ` also, src py "stages/use",)
+pipeline INNER(in Made own, in Made other, in Made also,)
+{
+    call USE(own = self.own, other = self.other, also = self.also,)
+    return ()
+}
 pipeline P()
 {
     call SRC as A()
     call SRC as B()
-    map call USE(own = split A.ms, other = split B.ms, `+narrow+` = split B.ms,)
-    map call USE as SWAPPED(own = split B.ms, other = split A.ms, `+narrow+` = split B.ms,)
+    map call USE(
+        own = split A.ms,
+        other = split B.ms,
+        also = split B.ms,
+    )
+    map call USE as SWAPPED(
+        own = split B.ms,
+        other = split B.ms,
+        also = split A.ms,
+    )
+    map call INNER as WITHIN(
+        own = split A.ms,
+        other = split B.ms,
+        also = split B.ms,
+    )
     return ()
 }
 call P()
-`), "pipeline.mro", []string{t.TempDir()})
+`
+}
+
+// TestElementsHoldTheirReadersFiles: an element of a stage output holds
+// each file the types its readers take it as hold, whichever comes last,
+// and no other.
+func TestElementsHoldTheirReadersFiles(t *testing.T) {
+	for _, tc := range []struct {
+		own, other, also string
+		zipped, swapped  []string
+	}{
+		{own: "Narrow", other: "Narrow", also: "Narrow"},
+		{own: "Narrow", other: "Made", also: "Narrow", zipped: []string{"f.txt", "g.txt"}, swapped: []string{"f.txt", "g.txt"}},
+		{own: "Narrow", other: "Narrow", also: "One", zipped: []string{"f.txt"}},
+		{own: "One", other: "One", also: "Other", zipped: []string{"f.txt", "g.txt"}, swapped: []string{"f.txt"}},
+		{own: "Narrow", other: "Named", also: "Narrow", zipped: []string{"f.txt"}, swapped: []string{"f.txt"}},
+	} {
+		g, err := Compile([]byte(elementReadsMRO(tc.own, tc.other, tc.also)), "pipeline.mro", []string{t.TempDir()})
 		if err != nil {
 			t.Fatal(err)
 		}
 
 		f := &fixture{t: t, g: g, dir: t.TempDir()}
-		forks := f.post(f.outs("P.B", nil, `{"ms":[{"a":1,"f":"/w/f.txt"}]}`))
 
-		for reader, item := range map[string]string{
-			"P.USE":     partnerItems(t, forks, "P.USE", "P.B", "ms")["0"],
-			"P.SWAPPED": elementItems(t, forks, "P.SWAPPED")[0],
+		files := t.TempDir()
+		for _, name := range []string{"f.txt", "g.txt"} {
+			writeFileOf(t, filepath.Join(files, name), name)
+		}
+
+		forks := f.post(f.outs("P.B", nil, `{"ms":[{"a":1,"f":"`+files+`/f.txt","g":"`+files+`/g.txt"}]}`))
+
+		for reader, c := range map[string]struct {
+			item string
+			want []string
+		}{
+			"P.USE":     {partnerItems(t, forks, "P.USE", "P.B", "ms")["0"], tc.zipped},
+			"P.WITHIN":  {partnerItems(t, forks, "P.WITHIN", "P.B", "ms")["0"], tc.zipped},
+			"P.SWAPPED": {elementItems(t, forks, "P.SWAPPED")[0], tc.swapped},
 		} {
-			if !filepath.IsAbs(item) {
-				t.Errorf("%s with %s: element item %q, want a dir that stages its file", reader, narrow, item)
+			if d := cmp.Diff(c.want, itemFiles(t, c.item)); d != "" {
+				t.Errorf("%s of %s, %s, %s: files its element holds (-want +got):\n%s", reader, tc.own, tc.other, tc.also, d)
 			}
 		}
 	}
+}
+
+// itemFiles are the names of the files the element item holds, none for a
+// value record.
+func itemFiles(t *testing.T, item string) []string {
+	t.Helper()
+
+	if !filepath.IsAbs(item) {
+		return nil
+	}
+
+	found, err := filepath.Glob(filepath.Join(item, "f", "*", "*.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var names []string
+	for _, p := range found {
+		names = append(names, filepath.Base(p))
+	}
+
+	return names
 }

@@ -367,10 +367,10 @@ func (w forkWriter) elements(root *syntax.CallGraphStage, outerAt counted, names
 		return fmt.Errorf("forks of %s: %w", root.Fqid, err)
 	}
 
-	var param *syntax.StructMember
+	typ := elementType{reads: w.r.g.ownReads[root.Fqid]}
 
 	if source != nil {
-		if param, err = w.r.g.elementParam(source); err != nil {
+		if typ.param, err = w.r.g.elementParam(source); err != nil {
 			return err
 		}
 	}
@@ -393,7 +393,7 @@ func (w forkWriter) elements(root *syntax.CallGraphStage, outerAt counted, names
 			return fmt.Errorf("fork %d of %s: %w", i, root.Fqid, err)
 		}
 
-		if err := w.item(root.Fqid, name, el, param, valueJSON{Fork: &rec}); err != nil {
+		if err := w.item(root.Fqid, name, el, typ, valueJSON{Fork: &rec}); err != nil {
 			return fmt.Errorf("fork %d of %s: %w", i, root.Fqid, err)
 		}
 	}
@@ -401,12 +401,12 @@ func (w forkWriter) elements(root *syntax.CallGraphStage, outerAt counted, names
 	return nil
 }
 
-// item writes el, an element of type param's that rec names, as a reader
-// gets it: a value record named <sub>/<name> when the post carries it as a
-// value (carried), or else the dir <sub>/<name>/ below the writer's, which
-// holds it as a bundle, its file leaves staged as the writer's opts say or
-// named by reference, and rec's record of it.
-func (w forkWriter) item(sub, name string, el json.Marshaler, param *syntax.StructMember, rec valueJSON) error {
+// item writes el, an element of type typ that rec names, as a reader gets
+// it: a value record named <sub>/<name> when the post carries it as a value
+// (small), its readers reading no file of it, or else the dir
+// <sub>/<name>/ below the writer's, which holds it as a bundle (bundle),
+// and rec's record of it.
+func (w forkWriter) item(sub, name string, el json.Marshaler, typ elementType, rec valueJSON) error {
 	raw, err := marshal(el)
 	if err != nil {
 		return err
@@ -417,25 +417,30 @@ func (w forkWriter) item(sub, name string, el json.Marshaler, param *syntax.Stru
 		return fmt.Errorf("decode element: %w", err)
 	}
 
-	val, isValue, err := w.r.g.carried(param.Tname, v)
+	reads, err := w.r.g.leaves(raw, v, typ)
 	if err != nil {
 		return err
 	}
 
-	if isValue {
-		rec.Value = val
+	if reads == nil {
+		val, ok, err := small(v)
+		if err != nil {
+			return err
+		}
 
-		return w.record(sub+"/"+name, rec)
+		if ok {
+			rec.Value = val
+
+			return w.record(sub+"/"+name, rec)
+		}
+
+		reads = func(string) bool { return false }
 	}
 
 	dir := filepath.Join(w.dir, sub, name)
-
-	refs, err := shim.WriteItem(dir, map[string]any{param.Id: v}, []*syntax.StructMember{param}, w.tbl, w.opts, w.staged)
-	if err != nil {
-		return fmt.Errorf("write element %s: %w", dir, err)
+	if err := w.bundle(dir, v, typ.param, reads); err != nil {
+		return err
 	}
-
-	*w.refs = append(*w.refs, shim.RefRecords(dir, refs)...)
 
 	file, r := rec.elementRecord()
 	if err := fileio.WriteJSON(filepath.Join(dir, file), r); err != nil {
@@ -492,38 +497,4 @@ func elementName(names []string, i, n int, ix syntax.CollectionIndex) string {
 
 func ordinal(i, n int) string {
 	return fmt.Sprintf("%0*d", max(minOrdinalWidth, len(strconv.Itoa(n-1))), i)
-}
-
-// elementParam is the param an element of ref's output is walked by for its
-// file leaves: the element type of the output as its stage declares it,
-// which holds every file any reader's narrower type of it does. Martian's
-// ArrayType.ElementType is the innermost type whatever the dimension, so an
-// element of a T[][] is a T[] only one dimension down.
-func (g *Graph) elementParam(ref *syntax.RefExp) (*syntax.StructMember, error) {
-	up, err := g.Stage(ref.Id)
-	if err != nil {
-		return nil, err
-	}
-
-	outs := syntax.ResolvedBinding{Exp: &syntax.NullExp{}, Type: g.types.Get(syntax.TypeId{Tname: up.Call().DecId})}
-
-	b, err := outs.BindingPath(ref.OutputId, nil, g.types)
-	if err != nil {
-		return nil, fmt.Errorf("type of %s.%s: %w", ref.Id, ref.OutputId, err)
-	}
-
-	var t syntax.Type
-
-	switch ct := b.Type.(type) {
-	case *syntax.ArrayType:
-		t = g.types.GetArray(ct.Elem, ct.Dim-1)
-	case *syntax.TypedMapType:
-		t = ct.Elem
-	}
-
-	if t == nil {
-		return nil, fmt.Errorf("%w: %s.%s is no collection", errShape, ref.Id, ref.OutputId)
-	}
-
-	return &syntax.StructMember{Id: elementField, Tname: t.TypeId()}, nil
 }

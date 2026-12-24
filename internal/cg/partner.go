@@ -33,6 +33,9 @@ type partner struct {
 	root  *syntax.CallGraphStage
 	split *syntax.SplitExp
 	ref   *syntax.RefExp
+	// reads are the types the inputs that read the elements take them as
+	// (indexPartners).
+	reads []syntax.Type
 }
 
 // zipsOf calls visit with each partner st's bindings split, and the splits
@@ -41,7 +44,7 @@ type partner struct {
 func (g *Graph) zipsOf(st *syntax.CallGraphStage, visit func(p partner, ctx []splitCtx)) {
 	w := bindingWalk{g: g, reader: g.readerSplitsOf(st), visit: func(*syntax.RefExp, []splitCtx) {}, zip: visit}
 
-	for _, e := range bindings(st) {
+	for _, e := range g.typedBindings(st) {
 		w.exp(e, nil)
 		walkSplits(e, func(sp *syntax.SplitExp) {
 			if p, ok := g.partnerOf(st, sp); ok {
@@ -285,7 +288,9 @@ func (g *Graph) indexPartners() map[string]nodePartners {
 	for _, fqid := range slices.Sorted(maps.Keys(g.stages)) {
 		g.zipsOf(g.stages[fqid], func(p partner, _ []splitCtx) {
 			node := p.ref.Id
-			if was, ok := found[node][p.dir()]; ok && !sameRef(was.ref, p.ref) {
+
+			was, ok := found[node][p.dir()]
+			if ok && !sameRef(was.ref, p.ref) {
 				errs[node] = append(errs[node], fmt.Errorf("%w: %s.%s over %s", errPartnerSources, p.ref.Id, p.ref.OutputId, p.root.Fqid))
 			}
 
@@ -293,6 +298,7 @@ func (g *Graph) indexPartners() map[string]nodePartners {
 				found[node] = map[string]partner{}
 			}
 
+			p.reads = addType(was.reads, g.elementOf(p.split.Type))
 			found[node][p.dir()] = p
 		})
 	}
@@ -383,7 +389,7 @@ func (w forkWriter) partner(p partner, fork Fork) error {
 			at.Index = &n
 		}
 
-		if err := w.item(p.dir(), IndexToken(ix), el, param, valueJSON{Partner: &at}); err != nil {
+		if err := w.item(p.dir(), IndexToken(ix), el, elementType{param: param, reads: p.reads}, valueJSON{Partner: &at}); err != nil {
 			return err
 		}
 	}

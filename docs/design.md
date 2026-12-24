@@ -196,8 +196,9 @@ compiles the call graph once and runs three steps:
    ([`Runtime.Resources`](../internal/job/resources.go)).
 3. **Post** (a join, or a stage that does not split). It validates the outputs
    with Martian's `ValidateOutputs` and writes, one by one, only the outputs a
-   reader reads, the fork elements of each root the stage feeds, and the
-   instances its outputs disable ([`internal/cg/post.go`](../internal/cg/post.go)).
+   reader reads, the fork elements of each root the stage feeds, each with
+   only the files the types its readers take it as hold, and the instances its
+   outputs disable ([`internal/cg/post.go`](../internal/cg/post.go)).
 
 ## Moving files
 

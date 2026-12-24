@@ -32,17 +32,24 @@ type rootKey struct {
 	Outer []string         `json:"outer"`
 }
 
+// fedRoot is a root whose forks the post writes, and the types its fork
+// elements are read as, which decide the files each holds.
 type fedRoot struct {
 	Root  rootKey   `json:"root"`
 	Outer []rootKey `json:"outer"`
+	Reads []string  `json:"reads"`
+
+	reads []syntax.Type
 }
 
-// rootZip is a partner: its dir, its split and the split's collection type.
+// rootZip is a partner: its dir, its split and the types it is read as.
 type rootZip struct {
 	Name  string           `json:"name"`
 	Root  string           `json:"root"`
 	Split *syntax.SplitExp `json:"split"`
-	Type  string           `json:"type"`
+	Reads []string         `json:"reads"`
+
+	reads []syntax.Type
 }
 
 type gateKey struct {
@@ -65,7 +72,8 @@ func (g *Graph) postReaders(st *syntax.CallGraphStage) (postReaders, error) {
 	}
 
 	for _, root := range g.writtenBy(st.Fqid) {
-		out.Roots = append(out.Roots, fedRoot{Root: g.rootKey(root), Outer: g.rootKeys(g.outerRoots(root))})
+		reads := g.ownReads[root.Fqid]
+		out.Roots = append(out.Roots, fedRoot{Root: g.rootKey(root), Outer: g.rootKeys(g.outerRoots(root)), Reads: typeNames(reads), reads: reads})
 	}
 
 	ps, err := g.partners(st.Fqid)
@@ -74,7 +82,7 @@ func (g *Graph) postReaders(st *syntax.CallGraphStage) (postReaders, error) {
 	}
 
 	for _, p := range ps {
-		out.Partners = append(out.Partners, rootZip{Name: p.dir(), Root: p.root.Fqid, Split: p.split, Type: splitType(p.split)})
+		out.Partners = append(out.Partners, rootZip{Name: p.dir(), Root: p.root.Fqid, Split: p.split, Reads: typeNames(p.reads), reads: p.reads})
 	}
 
 	for gated, d := range g.gatedBy(st.Fqid) {

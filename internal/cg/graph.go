@@ -50,6 +50,7 @@ type Graph struct {
 	restored  []*syntax.SplitExp
 	counts    map[*syntax.SplitExp]rootCount
 	partnered map[string]nodePartners
+	ownReads  map[string][]syntax.Type
 }
 
 // Load compiles the entry .mro at entry as mrp compiles the invocation it
@@ -157,6 +158,7 @@ func graphOf(ast *syntax.Ast, name string, mroPaths []string) (*Graph, error) {
 	}
 
 	g.partnered = g.indexPartners()
+	g.ownReads = g.indexOwnReads()
 
 	return g, nil
 }

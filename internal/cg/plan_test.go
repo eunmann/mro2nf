@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -324,6 +325,53 @@ func TestPlanDigestKeysOnThePostsReaders(t *testing.T) {
 
 		if diff := cmp.Diff(tc.changed, changed); diff != "" {
 			t.Errorf("%s: nodes whose digest changed (-want +got):\n%s", tc.name, diff)
+		}
+	}
+}
+
+// TestPlanDigestKeysOnTheTypesElementsAreReadAs: a node's digest changes
+// with the types its elements' readers take them as, which decide the files
+// each element holds, so a -resume re-runs a producer whose cached elements
+// lack a file a reader now reads. A stage within a mapped pipeline is such
+// a reader, though the pipeline's own input type is unchanged.
+func TestPlanDigestKeysOnTheTypesElementsAreReadAs(t *testing.T) {
+	digests := func(own, other string, drop ...string) map[string]string {
+		mro := elementReadsMRO(own, other, "Narrow")
+		for _, call := range drop {
+			mro = regexp.MustCompile(`(?ms)^    map call `+call+`\(.*?^    \)\n`).ReplaceAllString(mro, "")
+		}
+
+		out := map[string]string{}
+		for _, n := range planOf(t, mro).Nodes {
+			out[n.Fqid] = n.Digest
+		}
+
+		return out
+	}
+
+	// Without USE and SWAPPED, only a call within WITHIN takes a new type.
+	others := []string{"USE", "USE as SWAPPED"}
+	base, inner := digests("Narrow", "Narrow"), digests("Narrow", "Narrow", others...)
+
+	for _, tc := range []struct {
+		name      string
+		got, base map[string]string
+		producers []string
+	}{
+		{"a partner's reader", digests("Narrow", "One"), base, []string{"P.B"}},
+		{"a fork element's inner reader", digests("One", "Narrow", others...), inner, []string{"P.A"}},
+		{"a partner's inner reader", digests("Narrow", "One", others...), inner, []string{"P.B"}},
+	} {
+		var changed []string
+
+		for _, n := range []string{"P.A", "P.B"} {
+			if tc.got[n] != tc.base[n] {
+				changed = append(changed, n)
+			}
+		}
+
+		if diff := cmp.Diff(tc.producers, changed); diff != "" {
+			t.Errorf("%s: producers whose digest changed (-want +got):\n%s", tc.name, diff)
 		}
 	}
 }

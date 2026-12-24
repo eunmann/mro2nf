@@ -701,6 +701,7 @@ var mrpDiffCases = []mrpDiffCase{
 	{name: "fork_feeders"},
 	// The same, with stages disabled at some or every fork.
 	{name: "gated_feeders"},
+	{name: "element_reads"},
 	// #601: a map call over a mapped sub-pipeline's merged outs, each fork
 	// staging only the inner forks of its own outer fork.
 	{name: "map_chain_partial"},

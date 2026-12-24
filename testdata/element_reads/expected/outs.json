@@ -1,0 +1,22 @@
+{
+    "files": [
+        "x.a=0, x.f=f 0, y.a=0, y.g=g 0, z.a=0, z.g=g 0",
+        "x.a=1, x.f=f 1, y.a=1, y.g=g 1, z.a=1, z.g=g 1",
+        "x.a=2, x.f=f 2, y.a=2, y.g=g 2, z.a=2, z.g=g 2"
+    ],
+    "numbers": [
+        "x.a=0, y.a=0",
+        "x.a=1, y.a=1",
+        "x.a=2, y.a=2"
+    ],
+    "text": [
+        "x.a=0, x.f=f 0, y.a=0, y.f=f 0",
+        "x.a=1, x.f=f 1, y.a=1, y.f=f 1",
+        "x.a=2, x.f=f 2, y.a=2, y.f=f 2"
+    ],
+    "within": [
+        "x.a=0, y.a=0",
+        "x.a=1, y.a=1",
+        "x.a=2, y.a=2"
+    ]
+}

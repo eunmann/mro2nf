@@ -51,6 +51,11 @@ func (g *Graph) carried(tname syntax.TypeId, v any) (json.RawMessage, bool, erro
 		return nil, false, nil
 	}
 
+	return small(v)
+}
+
+// small is v's JSON, and whether it is of at most MaxValueBytes.
+func small(v any) (json.RawMessage, bool, error) {
 	raw, err := json.Marshal(v)
 	if err != nil {
 		return nil, false, fmt.Errorf("encode: %w", err)
