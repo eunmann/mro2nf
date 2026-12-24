@@ -330,7 +330,7 @@ func TestEmitCarriesValueOutputs(t *testing.T) {
 		"ds.collectEntries { d -> [('outs/' + d.name): d] }",
 		"ds.findAll { e -> itemName(e) in fields }",
 		"keyOrder(a[0], b[0]) ?: itemName(a[1]) <=> itemName(b[1])",
-		"return e instanceof Path ? [e.parent.name, e.name] : e.substring(0, e.indexOf(':')).tokenize('/')",
+		"return (e instanceof Path) ? [e.parent.name, e.name] : e.substring(0, e.indexOf(':')).tokenize('/')",
 		"cmd += ' -values values'",
 		"${recordsFile('values', values)}",
 		"-in in -refs refs${values ? ' -values values' : ''}",
@@ -512,8 +512,8 @@ func TestEmitCarriesTheCall(t *testing.T) {
 	for _, want := range []string{
 		"inline: v.size() <= bound\n        staged: true\n",
 		"out = c.inline.mix(c.staged.collectFile(name: 'call.b64')).first()",
-		"return meta.call instanceof Path ? '' : \"cat > call.b64 <<'MRO2NF_CALL'\\n${meta.call}\\nMRO2NF_CALL\"",
-		"return meta.call instanceof Path ? [meta.call] : []",
+		"return (meta.call instanceof Path) ? '' : \"cat > call.b64 <<'MRO2NF_CALL'\\n${meta.call}\\nMRO2NF_CALL\"",
+		"return (meta.call instanceof Path) ? [meta.call] : []",
 		"\"${code(meta, root)} -call call.b64\"",
 		"refsOf(items), ids, entries, callStaged(v[4])]",
 		"c.name, c, callStaged(m)] }",
@@ -669,7 +669,7 @@ func TestEmitReadsRecordsFromFiles(t *testing.T) {
 	main := readTree(t, emitFixture(t, "split_test"))["main.nf"]
 
 	for _, rec := range []string{"nodes", "leaves", "files", "roots"} {
-		if !strings.Contains(main, "path('"+rec+"'), emit: "+rec) || strings.Contains(main, "eval('cat "+rec+"')") {
+		if !strings.Contains(main, "path('"+rec+"', emit: "+rec+")") || strings.Contains(main, "eval('cat "+rec+"')") {
 			t.Errorf("PLAN does not output its %s record as a file:\n%s", rec, main)
 		}
 	}
@@ -696,7 +696,7 @@ func TestEmitSizesNodesUnderOverrides(t *testing.T) {
 		"conf/base.config": {"params.mro2nf_overrides = null"},
 		"main.nf": {
 			"params.mro2nf_overrides ? file(params.mro2nf_overrides, checkIfExists: true) : []",
-			"path overrides, stageAs: 'overrides/*', arity: '0..*'",
+			"path(overrides, stageAs: 'overrides/*', arity: '0..*')",
 			"${overrides ? ' -overrides ' + shq(overrides[0]) : ''} -psid ${shq(meta.run.psid)}",
 		},
 		"stage.nf": {

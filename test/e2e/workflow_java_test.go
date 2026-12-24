@@ -19,6 +19,21 @@ const (
 	nextflowJavaMin = 17
 )
 
+// requireSetupJavaKept fails a setup-nextflow step that installs a Java of
+// its own, 17 by default, in place of the one setup-java set.
+func requireSetupJavaKept(t *testing.T, jobs *yamlNode) {
+	t.Helper()
+
+	for _, id := range jobs.keys {
+		for _, step := range jobs.get(id).get("steps").items {
+			if strings.HasPrefix(scalarOf(step.get("uses")), "nf-core/setup-nextflow@") &&
+				scalarOf(step.get("with").get("install-java")) != "false" {
+				t.Errorf("%s %s: setup-nextflow replaces setup-java's Java; set install-java: \"false\"", gateWorkflow, id)
+			}
+		}
+	}
+}
+
 // TestWorkflowJavaVersions holds every setup-java step to its workflow's one
 // JAVA_VERSION (#237), so the copies cannot drift, and every job whose matrix
 // includes the Nextflow floor to FLOOR_JAVA_VERSION on that lane, the oldest
@@ -59,6 +74,8 @@ func TestWorkflowJavaVersions(t *testing.T) {
 			t.Errorf("%s: no setup-java step found", file)
 		}
 	}
+
+	requireSetupJavaKept(t, readWorkflow(t, gateWorkflow).get("jobs"))
 
 	floor := scalarOf(readWorkflow(t, nightlyWorkflow).get("env").get("FLOOR_JAVA_VERSION"))
 	if n, err := strconv.Atoi(floor); err != nil || n < nextflowJavaMin || n > floorJavaMax {

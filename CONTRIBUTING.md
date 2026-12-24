@@ -61,6 +61,7 @@ scripts/aws/           comparison and critical-path analysis of live AWS runs
 | `make test-cellranger` | the Cell Ranger check (`CELLRANGER_HOME`) |
 | `make test-corpus` | the corpus sweeps, `nextflow lint` and the stub differential over the pipelines whose MROPATH is `CORPUS` |
 | `make record-goldens` | re-record `testdata/*/expected/outs/` from `mrp` |
+| `make shard-weights RUN=<id>` | re-record the weights CI balances the e2e shards on (`test/shard/weights.json`) from the logs of a green PR Validation run |
 | `make docs-divergences`, `make notices` | regenerate `docs/divergences.md` and `THIRD_PARTY_NOTICES` |
 | `make vulncheck`, `make deadcode`, `make cross` | govulncheck, unreachable code, a build for each release platform |
 
@@ -72,7 +73,7 @@ The bar is `mrp` itself. Every difference a test finds must match an entry of
 | Tier | Command | Checks |
 |---|---|---|
 | Unit | `make test` | the call graph, resolver, topology, plan, posts, bundles, the emitter, and a stand-in run of every fixture through the `mre` subcommands |
-| Goldens | `make test-e2e` (`TestGolden`) | every fixture transpiled, run under Nextflow, and compared with its committed `mrp` output |
+| Goldens | `make test-e2e` (`TestGolden`) | every fixture transpiled, run under Nextflow, and compared with its committed `mrp` output, on the differential's own run where that covers the fixture |
 | `mrp` differential | `make test-mrp-diff` | live `mrp` against Nextflow: the published tree, `pipeline_outs.json`, every stage's `_args`, `_outs` and `_jobinfo`, and failure parity; `TestMrpCallGraph` replays real pipestances through `mre` |
 | Generative | `make gen-diff` | random programs from `test/gen` under both runners; a difference is shrunk to a minimal fixture |
 | Docker | `make test-e2e-docker` | container isolation, the AWS Batch profile run on local Docker, the HealthOmics package |

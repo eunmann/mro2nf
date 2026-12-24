@@ -15,7 +15,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"maps"
 	"os"
 	"os/exec"
@@ -26,6 +25,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/eunmann/mro2nf/test/shard"
 	"github.com/google/go-cmp/cmp"
 )
 
@@ -35,16 +35,18 @@ var root string
 // shardSkip partitions the Nextflow-running subtests across CI runners. Every
 // `nextflow run` is a fresh JVM, so the golden suite is JVM-boot-bound and
 // core-throttled; sharding it across matrix jobs cuts wall time near-linearly.
-// With E2E_SHARD_TOTAL=N>1, a subtest runs only on the shard its name hashes to
-// (a stable FNV hash of the full t.Name(), so the partition is deterministic
-// and disjoint — full coverage is the union of shards, enforced by the gate
-// job). Unset or N<=1 runs everything, so local `make test-e2e` is unaffected.
+// With E2E_SHARD_TOTAL=N>1, a subtest runs only on the shard its name is
+// assigned (shard.Plan, by the durations `make shard-weights` recorded, so the
+// partition is deterministic and disjoint — full coverage is the union of
+// shards, enforced by the gate job). Unset or N<=1 runs everything, so local
+// `make test-e2e` is unaffected.
 // Gating here (rather than at each t.Run) covers every suite uniformly through
 // the single chokepoint; the preceding transpile is milliseconds against a
 // multi-second run, so the skipped work is negligible.
 //
 // A test admitted to this shard claims it for its subtests: they run here
-// without hashing their own names. A test that does expensive shared work
+// whatever shard their own names have, so a test's name may not nest under
+// that of a test it is no subtest of. A test that does expensive shared work
 // before its legs (TestMrpDiff's one mrp run per fixture) gates itself first,
 // so that work runs on one shard and every leg runs beside it.
 func shardSkip(tb testing.TB) {
@@ -68,7 +70,7 @@ func shardSkip(tb testing.TB) {
 	}
 
 	if shardOf(name, total) != index {
-		tb.Skipf("shard %d/%d: %s runs in another shard", index, total, name)
+		tb.Skipf("%s", shard.SkipMessage(index, total, name))
 
 		return
 	}
@@ -96,13 +98,19 @@ func claimedAncestor(name string) bool {
 	}
 }
 
-// shardOf is the shard a test name hashes to: a stable FNV hash, so the
-// partition is deterministic and disjoint across runners.
-func shardOf(name string, total int) int {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(name))
+// shardWeights are the recorded weights, the same in every shard's binary.
+var shardWeights = sync.OnceValue(func() map[string]int {
+	weights, err := shard.Recorded()
+	if err != nil {
+		panic(err)
+	}
 
-	return int(h.Sum32() % uint32(total))
+	return weights
+})
+
+// shardOf is the shard of total that runs the test name.
+func shardOf(name string, total int) int {
+	return shard.NewPlan(shardWeights(), total).Of(name)
 }
 
 // TestMain builds the transpiler + shim once and pins the Nextflow environment
@@ -130,7 +138,11 @@ func TestMain(m *testing.M) {
 		mustSetenv("MARTIAN_BASE", bin)
 	}
 
-	os.Exit(m.Run())
+	stopAOT := driverAOT.enable()
+	code := m.Run()
+
+	stopAOT()
+	os.Exit(code)
 }
 
 // mustSetenv sets an env var in TestMain (where t.Setenv is unavailable). The
@@ -411,16 +423,36 @@ func execNextflowJVM(t *testing.T, proj, jvm string, args []string) error {
 
 	cmd := exec.Command("nextflow", slices.Concat([]string{"run", "main.nf"}, args, launchArgs(proj))...)
 	cmd.Dir = proj
-	// Every run pays a fresh JVM, so startup dominates suite time: skip the
-	// remote version/plugin check (no fixture declares plugins), drop ANSI
-	// rendering, and cap JIT tiering + heap — the pipelines are trivial
-	// compute, and the smaller heap lets more runs overlap under -parallel.
-	// An inherited NXF_OPTS (proxy, truststore) is PREPENDED so it survives:
-	// within one NXF_OPTS the later flags win, keeping the heap cap. An
-	// explicitly exported NXF_OFFLINE is honored (fresh-launcher bootstrap
-	// needs the network once).
-	// The tasks find the repo's mre on PATH, as a project's tasks do by
-	// default.
+	cmd.Env = driverEnv(jvm)
+
+	// A run with JVM options of its own measures the JVM (the scale tier).
+	if jvm == "" {
+		cmd.Env = append(cmd.Env, driverAOT.launchJVMArgs())
+	}
+
+	keepRunLogsOnFailure(t, proj)
+
+	out, err := cmd.CombinedOutput()
+
+	_ = os.WriteFile(filepath.Join(proj, "run.log"), out, 0o644)
+
+	return nextflowRunError(err, out)
+}
+
+// driverEnv is the environment of a driver run, with jvm appended to its
+// NXF_OPTS.
+//
+// Every run pays a fresh JVM, so startup dominates suite time: skip the
+// remote version/plugin check (no fixture declares plugins), drop ANSI
+// rendering, and cap JIT tiering + heap — the pipelines are trivial
+// compute, and the smaller heap lets more runs overlap under -parallel.
+// An inherited NXF_OPTS (proxy, truststore) is PREPENDED so it survives:
+// within one NXF_OPTS the later flags win, keeping the heap cap. An
+// explicitly exported NXF_OFFLINE is honored (fresh-launcher bootstrap
+// needs the network once).
+// The tasks find the repo's mre on PATH, as a project's tasks do by
+// default.
+func driverEnv(jvm string) []string {
 	env := append(os.Environ(),
 		"PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"NXF_ANSI_LOG=false",
@@ -430,15 +462,7 @@ func execNextflowJVM(t *testing.T, proj, jvm string, args []string) error {
 		env = append(env, "NXF_OFFLINE=true")
 	}
 
-	cmd.Env = env
-
-	keepRunLogsOnFailure(t, proj)
-
-	out, err := cmd.CombinedOutput()
-
-	_ = os.WriteFile(filepath.Join(proj, "run.log"), out, 0o644)
-
-	return nextflowRunError(err, out)
+	return env
 }
 
 // runLogTailLines is how much of a failed run's output its error carries:

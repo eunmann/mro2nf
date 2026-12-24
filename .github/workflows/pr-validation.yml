@@ -142,7 +142,7 @@ jobs:
   # here once, and E2E_SHARD_TOTAL below is DERIVED from its length — so the
   # matrix and the total can never silently desync (which would drop a fraction
   # of the suite while CI stayed green). The step also asserts the list is the
-  # contiguous range 0..N-1 that harness shardSkip's modulo partition requires.
+  # contiguous range 0..N-1 that harness shardSkip's partition requires.
   #
   # NOTE: "Detect code changes", "E2E shard config" and "E2E shard N" are
   # internal contexts. Do NOT mark them required in branch protection: only the
@@ -172,7 +172,7 @@ jobs:
   #
   # Sharded across runners: every `nextflow run` is a fresh JVM, so the suite is
   # JVM-boot-bound and core-throttled — one runner serializes ~130 runs. The
-  # E2E_SHARD_* pair partitions the runs by a stable hash of the subtest name
+  # E2E_SHARD_* pair partitions the runs by subtest name and recorded duration
   # (harness shardSkip), so N runners share the load near-linearly. Full
   # coverage is the union of shards, enforced by the `e2e` gate below. To change
   # the shard count, edit only the e2e-config shard list — the total derives.
@@ -209,6 +209,8 @@ jobs:
           java-version: ${{ env.JAVA_VERSION }}
       # Installs and caches the Nextflow binary.
       - uses: nf-core/setup-nextflow@c66f1bfa2dc817ae23f4b34eaa26fa5f1453ca71 # v3.1.0
+        with:
+          install-java: "false" # its default replaces setup-java's with 17
       - name: Resolve Nextflow version
         id: nxf
         # setup-nextflow exposes no version output, so read it back; keying the
@@ -273,6 +275,8 @@ jobs:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
       - uses: nf-core/setup-nextflow@c66f1bfa2dc817ae23f4b34eaa26fa5f1453ca71 # v3.1.0
+        with:
+          install-java: "false" # its default replaces setup-java's with 17
       - name: Resolve Nextflow version
         id: nxf
         run: echo "ver=$(nextflow -version 2>&1 | grep -oP 'version \K[0-9.]+')" >> "$GITHUB_OUTPUT"
@@ -304,6 +308,8 @@ jobs:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
       - uses: nf-core/setup-nextflow@c66f1bfa2dc817ae23f4b34eaa26fa5f1453ca71 # v3.1.0
+        with:
+          install-java: "false" # its default replaces setup-java's with 17
       - name: Resolve Nextflow version
         id: nxf
         run: echo "ver=$(nextflow -version 2>&1 | grep -oP 'version \K[0-9.]+')" >> "$GITHUB_OUTPUT"
@@ -340,6 +346,8 @@ jobs:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
       - uses: nf-core/setup-nextflow@c66f1bfa2dc817ae23f4b34eaa26fa5f1453ca71 # v3.1.0
+        with:
+          install-java: "false" # its default replaces setup-java's with 17
       - name: Resolve Nextflow version
         id: nxf
         run: echo "ver=$(nextflow -version 2>&1 | grep -oP 'version \K[0-9.]+')" >> "$GITHUB_OUTPUT"

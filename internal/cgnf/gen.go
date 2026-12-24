@@ -87,7 +87,7 @@ func addModules(files map[string]string, s *scope, nodes []*wiring) {
 		}
 
 		if len(emits) > 0 {
-			b.WriteString("\n    emit:\n")
+			b.WriteString("    emit:\n")
 			writeLines(&b, emits)
 		}
 

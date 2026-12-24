@@ -51,7 +51,7 @@ def itemPath(e) {
     if (e instanceof List) {
         return itemPath(e[0])
     }
-    return e instanceof Path ? [e.parent.name, e.name] : e.substring(0, e.indexOf(':')).tokenize('/')
+    return (e instanceof Path) ? [e.parent.name, e.name] : e.substring(0, e.indexOf(':')).tokenize('/')
 }
 
 def itemName(e) {
@@ -63,7 +63,7 @@ def itemParent(e) {
 }
 
 def bundlesOf(List items) {
-    return items.findAll { e -> e instanceof Path || e instanceof List }.collect { e -> e instanceof List ? e[0] : e }
+    return items.findAll { e -> e instanceof Path || e instanceof List }.collect { e -> (e instanceof List) ? e[0] : e }
 }
 
 def refsOf(List items) {
@@ -148,13 +148,13 @@ def graph(Map meta, String root) {
 // inline, and nothing when the task stages it. The here-document's lines
 // start their own lines, where the script's indent does not reach.
 def callScript(Map meta) {
-    return meta.call instanceof Path ? '' : "cat > call.b64 <<'MRO2NF_CALL'\n${meta.call}\nMRO2NF_CALL"
+    return (meta.call instanceof Path) ? '' : "cat > call.b64 <<'MRO2NF_CALL'\n${meta.call}\nMRO2NF_CALL"
 }
 
 // callStaged is the call file a task stages as call.b64: the one CALL
 // staged, or none.
 def callStaged(Map meta) {
-    return meta.call instanceof Path ? [meta.call] : []
+    return (meta.call instanceof Path) ? [meta.call] : []
 }
 
 // args is what a task builds the instance's args from: what it
@@ -200,7 +200,7 @@ def pool(task, Boolean local) {
     if (!lim.cpus || !lim.memory) {
         error('params.mro2nf_local_jobs grants each job from process.resourceLimits, which sets no cpus or memory')
     }
-    def mem = lim.memory instanceof nextflow.util.MemoryUnit ? lim.memory : nextflow.util.MemoryUnit.of(lim.memory.toString())
+    def mem = (lim.memory instanceof nextflow.util.MemoryUnit) ? lim.memory : nextflow.util.MemoryUnit.of(lim.memory.toString())
     return " -local-cores ${lim.cpus as int} -local-mem-gb ${Math.max(1L, mem.toGiga())}"
 }
 
@@ -464,7 +464,6 @@ workflow CALL {
         staged: true
     }
     out = c.inline.mix(c.staged.collectFile(name: 'call.b64')).first()
-
     emit:
     out
 }
@@ -482,7 +481,6 @@ workflow NODES {
 
     main:
     out = nodes.combine(shared).map { s, c -> [s.readLines().collectEntries { l -> def f = l.tokenize(' '); [(f[0]): [f[1], f[2], f[3].tokenize(',').toSet()] + f.subList(4, 8) + [f[8] == '-' ? [] : f[8].tokenize(',').collect { x -> x as int }]] }, c] }
-
     emit:
     out
 }
@@ -501,7 +499,6 @@ workflow ENTRY {
             leaves: ll.readLines().collectEntries { l -> def f = l.tokenize(' '); [(f[0]): file(new String(f[1].decodeBase64(), 'UTF-8'), glob: false)] }
         ]
     }
-
     emit:
     out
 }
@@ -520,7 +517,6 @@ workflow ENTRY_FORKS {
             }]
         }
     }
-
     emit:
     out
 }
@@ -534,7 +530,6 @@ workflow ENTRY_ROOT {
 
     main:
     out = records.flatMap { m -> (m[root] ?: []).collect { f -> f + [true] } }
-
     emit:
     out
 }
@@ -549,7 +544,6 @@ workflow PUBLISHED {
 
     main:
     out = outs.flatMap { k, ds -> selected(ds, fields).collect { e -> [[node] + k, e] } }
-
     emit:
     out
 }
@@ -591,7 +585,6 @@ workflow FORK {
     out = inst.map { k, fs, es, tk -> [k[outer], k, fs, es, tk] }.combine(forks, by: 0).map { _o, k, fs, es, tk, own, x, t, rec ->
         [k + [own], rec ? fs + [x] : fs, rec ? es : es + [x], zipped ? tk + [t] : tk]
     }
-
     emit:
     out
 }
@@ -617,7 +610,6 @@ workflow ELEMENTS {
             [at.collect { a -> a >= 0 ? kp[a] : named.next() }, t[-1], e, keyed ? name.tokenize('@')[1] : t[-1].toString(), false]
         }
     }
-
     emit:
     out
 }
@@ -640,7 +632,6 @@ workflow ZIP {
     out = inst.map { k, fs, es, tk -> [k[at], k, fs, es, tk] }.combine(forks.map { kq, ds -> [kq, ds.findAll { e -> itemParent(e) == partner }.collectEntries { e -> [(itemName(e)): e] }] }, by: 0).map { _q, k, fs, es, tk, m ->
         [k, fs, es + ([m[tk[token]] ?: m[absent]] - [null]), tk]
     }
-
     emit:
     out
 }
@@ -654,7 +645,6 @@ workflow AFTER {
 
     main:
     out = nodes.combine(done).map { ns, c, _d -> [ns, c] }
-
     emit:
     out
 }
@@ -677,7 +667,6 @@ workflow GATE {
         def r = ns[meta.node]
         representative(k, r) != null ? [] : [[k[next], k, fs, es, planned(c, meta, r), r[1] == '1' || r[2].contains(k[r[7]].join('.'))]]
     }
-
     emit:
     out
 }
@@ -708,7 +697,6 @@ workflow ALIASES {
         def rep = representative(k, ns[meta.node])
         rep == null ? [] : [[rep, k]]
     }
-
     emit:
     out
 }
@@ -722,7 +710,6 @@ workflow ALIASED {
 
     main:
     out = items.mix(aliases.combine(items, by: 0).map { _r, k, x -> [k, x] })
-
     emit:
     out
 }
@@ -736,7 +723,6 @@ workflow GATES {
 
     main:
     out = posted.map { v -> [v[0], v[7].tokenize(' ').toSet()] }.mix(skip.map { v -> [v[1], [].toSet()] })
-
     emit:
     out
 }
@@ -767,7 +753,6 @@ workflow GATED {
 
     main:
     out = gated.combine(gates, by: 0)
-
     emit:
     out
 }
@@ -784,7 +769,6 @@ workflow REGATE {
 
     main:
     out = gated.map { v -> [v[1][next]] + v.subList(1, 5) + [disabled(v, gates)] }
-
     emit:
     out
 }
@@ -805,7 +789,6 @@ workflow ENABLED {
         skip: disabled(v, gates)
         run: true
     }
-
     emit:
     run = b.run.map { v -> [v[1][at]] + v.subList(1, 5) + [[]] }
     skip = b.skip
@@ -844,7 +827,6 @@ workflow READ {
 
     main:
     out = inst.combine(ups, by: 0)
-
     emit:
     out
 }
@@ -860,7 +842,6 @@ workflow REKEY {
 
     main:
     out = inst.map { v -> [v[1][next]] + v.subList(1, 5) + [readItems(v, fields)] }
-
     emit:
     out
 }
@@ -882,7 +863,6 @@ workflow GATHER {
     out = seeds.mix(outs.map { ku, ds -> [ku[theirs], selected(ds, fields).collect { e -> [ku, e] }] }).groupTuple().map { c, dss ->
         [c, ordered(dss.findAll { x -> x != null }.collectMany { x -> x })]
     }
-
     emit:
     out
 }
@@ -912,7 +892,6 @@ workflow NEEDS {
     out = seeds.mix(picks.combine(ups, by: 0).map { _q, k, u -> [k, u] }).groupTuple().map { k, us ->
         [k, ordered(readOnce(us))]
     }
-
     emit:
     out
 }
@@ -969,7 +948,6 @@ workflow INPUT {
 
     main:
     out = inst.map { v -> inputOf(v, fields, [], []) }
-
     emit:
     out
 }
@@ -991,7 +969,6 @@ workflow INPUT_ENTRY {
         def ids = ef.files[v[4].node + ' ' + (v[1][at].join('.') ?: '-')] ?: []
         inputOf(v, fields, ids, ids.collect { x -> ef.leaves[x] })
     }
-
     emit:
     out
 }
@@ -1005,7 +982,6 @@ workflow SOURCES {
 
     main:
     out = input.map { v -> [v[1], sources(v[4], v[5], [], [])] }
-
     emit:
     out
 }
@@ -1018,7 +994,6 @@ workflow JOIN_SOURCES {
 
     main:
     out = input.map { v -> [v[1], sources(v[4], v[5], v[8], v[10])] }
-
     emit:
     out
 }
@@ -1058,7 +1033,6 @@ workflow SPLITS {
 
     main:
     out = split.join(input, by: 1)
-
     emit:
     out
 }
@@ -1075,7 +1049,6 @@ workflow CHUNKS {
         def r = resources(res)
         chunked(us, rs, cs, t).collect { c, crs -> [m + r[c.name] + [chunks: cs.size()], k, fs, vs, us, crs, ids, ef, c.name, c, callStaged(m)] }
     }
-
     emit:
     out
 }
@@ -1108,7 +1081,6 @@ workflow JOIN {
     out = splits.join(outs.mix(none), failOnDuplicate: true).map { k, m, cs, j, res, t, _d, fs, vs, us, rs, ids, ef, _cf, os ->
         [m + resources(res).join, k, fs, vs, us, joinRefs(us, rs, chunked(us, rs, cs, t), os), ids, ef, cs, j, os.collect { o -> o[0] }, callStaged(m)]
     }
-
     emit:
     out
 }
@@ -1121,7 +1093,6 @@ workflow DONE {
 
     main:
     out = outs.toList().map { _xs -> true }
-
     emit:
     out
 }
@@ -1142,7 +1113,6 @@ workflow POSTED {
 
     main:
     all = posted.join(sources).map { v -> [v[0], referred(v[at], v[at + 2], v[-1] + ownOuts(v[1])) + v[at + 1].tokenize(' ')] }.mix(skip.map { v -> [v[1], []] })
-
     emit:
     all
 }

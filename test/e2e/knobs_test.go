@@ -243,6 +243,7 @@ func TestGridProfilesResolve(t *testing.T) {
 	t.Parallel()
 
 	requireTools(t, "nextflow", "java")
+	shardSkip(t)
 
 	proj := transpile(t, "split_test")
 

@@ -33,6 +33,8 @@ with Martian's license, in `NOTICE.martian`. A golden has two parts:
   `jsonOnlyGoldens` (`test/e2e/goldentree_test.go`), which rerun a fixture
   with a launch-time `-params-file` mrp has no equivalent for, skip the tree
   check. These suites need no `mrp`, so they compare against a frozen snapshot.
+  Where `TestMrpDiff` runs in full, it makes these checks on its own run of
+  each fixture both suites cover, and `TestGolden` skips the case.
 - **`TestMrpDiff`** re-derives the truth **live**: it runs `mrp` and the
   transpiled Nextflow project on the same invocation and diffs the published
   trees (same comparison as above), the normalized `_outs` and every stage

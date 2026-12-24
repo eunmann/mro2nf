@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -235,10 +236,65 @@ var goldenCases = []goldenCase{
 	{"deep_json", "deep_json", "expected/outs.json"},
 }
 
+// override reports whether the case launches its fixture with other values
+// than its .mro's.
+func (tc goldenCase) override() bool { return strings.HasSuffix(tc.name, "_override") }
+
+// assert requires the case's run of proj to have published its golden: the
+// outs JSON, and the file tree mrp published (assertGoldenTree).
+func (tc goldenCase) assert(t *testing.T, proj string) {
+	t.Helper()
+
+	goldenJSON(t, tc.fixture,
+		filepath.Join(proj, "results", "pipeline_outs.json"),
+		filepath.Join(root, "testdata", tc.fixture, tc.golden))
+	assertGoldenTree(t, tc.name, tc.fixture, proj)
+}
+
+// diffedBy is the TestMrpDiff case that runs the case's fixture as TestGolden
+// would, but for the pool its tasks are clamped to: from its pipeline.mro,
+// with no launch value or overrides file.
+func (tc goldenCase) diffedBy() (mrpDiffCase, bool) {
+	i := slices.IndexFunc(mrpDiffCases, func(d mrpDiffCase) bool {
+		return !tc.override() && d.name == tc.fixture && d.mro == "" && d.overrides == ""
+	})
+	if i < 0 {
+		return mrpDiffCase{}, false
+	}
+
+	return mrpDiffCases[i], true
+}
+
+// goldens are the golden cases TestMrpDiff asserts on the case's run.
+func (tc mrpDiffCase) goldens() []goldenCase {
+	var cases []goldenCase
+
+	for _, g := range goldenCases {
+		if d, ok := g.diffedBy(); ok && d == tc {
+			cases = append(cases, g)
+		}
+	}
+
+	return cases
+}
+
+// mrpDiffRunsAll reports that TestMrpDiff runs every one of its cases in
+// this process (across the shards, when sharded). TestMrpDiff sets it before
+// its t.Parallel, so before TestGolden, which reads it after its own, goes on:
+// go test starts every top-level test before any goes on from its t.Parallel.
+var mrpDiffRunsAll atomic.Bool
+
+// selectsSubtests reports whether a -run or -skip pattern of go test's
+// selects among subtests, so a test that runs may not run all of its own.
+func selectsSubtests(run, skip string) bool {
+	return strings.Contains(run+skip, "/")
+}
+
 // TestGolden is the end-to-end differential suite (port of run.sh): transpile
-// each fixture, run it under real Nextflow, and assert the published
-// pipeline_outs.json matches the committed golden and the published file tree
-// matches the one mrp published (assertGoldenTree). Cases run in
+// each fixture, run it under real Nextflow, and assert its golden. A case
+// TestMrpDiff runs too is asserted on that run instead, when TestMrpDiff runs
+// them all: without mrp, or under a -run that leaves some out, every case
+// runs here. Cases run in
 // parallel because each is an independent `nextflow run` and JVM startup
 // dominates; bound the pool with go test's -parallel flag.
 func TestGolden(t *testing.T) {
@@ -250,13 +306,16 @@ func TestGolden(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			fixtureDir := filepath.Join(root, "testdata", tc.fixture)
+			if d, ok := tc.diffedBy(); ok && mrpDiffRunsAll.Load() {
+				t.Skipf("TestMrpDiff/%s asserts it", d.label())
+			}
+
 			proj := transpile(t, tc.fixture)
 
 			var runArgs []string
 
-			if strings.HasSuffix(tc.name, "_override") {
-				renderOverrideParams(t, fixtureDir, proj)
+			if tc.override() {
+				renderOverrideParams(t, filepath.Join(root, "testdata", tc.fixture), proj)
 				runArgs = append(runArgs, "-params-file", "params.json")
 			}
 
@@ -264,11 +323,54 @@ func TestGolden(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			goldenJSON(t, tc.fixture,
-				filepath.Join(proj, "results", "pipeline_outs.json"),
-				filepath.Join(fixtureDir, tc.golden))
-			assertGoldenTree(t, tc.name, tc.fixture, proj)
+			tc.assert(t, proj)
 		})
+	}
+}
+
+// TestEveryGoldenIsAssertedOnce checks that each golden case is asserted by
+// exactly one of TestGolden and TestMrpDiff's cases where TestMrpDiff runs
+// them all, that the case asserting it runs what TestGolden would, and that
+// a pattern selecting subtests, which may leave that case out, is seen as one.
+func TestEveryGoldenIsAssertedOnce(t *testing.T) {
+	diffed := map[string][]string{}
+
+	for _, d := range mrpDiffCases {
+		for _, g := range d.goldens() {
+			diffed[g.name] = append(diffed[g.name], d.label())
+
+			dir, mro := d.source()
+			_, nfFlags := d.flags()
+
+			if dir != filepath.Join(root, "testdata", g.fixture) || mro != "pipeline.mro" || len(nfFlags) > 0 || g.override() {
+				t.Errorf("TestMrpDiff/%s asserts golden case %s and runs %s/%s with flags %v", d.label(), g.name, dir, mro, nfFlags)
+			}
+		}
+	}
+
+	for _, g := range goldenCases {
+		asserted := diffed[g.name]
+		if _, skipped := g.diffedBy(); !skipped {
+			asserted = append(asserted, "TestGolden")
+		}
+
+		if len(asserted) != 1 {
+			t.Errorf("golden case %s is asserted by %v, want one", g.name, asserted)
+		}
+	}
+
+	for _, tc := range []struct {
+		run, skip string
+		want      bool
+	}{
+		{},
+		{run: "^TestGolden$|^TestMrpDiff$", skip: "^TestDocker|^TestBench"},
+		{run: "TestGolden/chain", want: true},
+		{skip: "TestMrpDiff/chain", want: true},
+	} {
+		if got := selectsSubtests(tc.run, tc.skip); got != tc.want {
+			t.Errorf("selectsSubtests(%q, %q) = %v, want %v", tc.run, tc.skip, got, tc.want)
+		}
 	}
 }
 

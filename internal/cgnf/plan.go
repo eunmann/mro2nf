@@ -36,15 +36,15 @@ const planProcess = `process PLAN {
     val meta
     val workdir
     path 'mro'
-    path overrides, stageAs: 'overrides/*', arity: '0..*'
+    path(overrides, stageAs: 'overrides/*', arity: '0..*')
 
     output:
-    eval('cat call'), emit: call
-    path('nodes'), emit: nodes
-    path('leaves'), emit: leaves
-    path('files'), emit: files
-    path('roots'), emit: roots
-    eval('cat pipelines'), emit: pipelines
+    eval('cat call', emit: call)
+    path('nodes', emit: nodes)
+    path('leaves', emit: leaves)
+    path('files', emit: files)
+    path('roots', emit: roots)
+    eval('cat pipelines', emit: pipelines)
 
     script:
     """
@@ -101,8 +101,7 @@ func (p *project) publications() map[int]string {
 // output dir holds the files themselves. A -preview run publishes nothing:
 // it runs no task, and Nextflow 26.04 to 26.10 then waits forever on an
 // enabled output's channel.
-const publication = `
-    publish:
+const publication = `    publish:
     pipeline_outs = OUTS.out.json
     results = OUTS.out.manifest.flatMap { m -> published(m) }
 }
