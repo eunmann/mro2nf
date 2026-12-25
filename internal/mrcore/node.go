@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -43,12 +44,44 @@ var (
 
 // Store serves the outs of the upstream stage forks one task staged.
 type Store interface {
-	// Outs is stage st's outs at fork, one part per fork root of st, or an
+	// Outs is stage st's outs at fork, one part per fork root of st, at
+	// least what a reference to path, taken as a t, reads of them, or an
 	// error wrapping ErrNotStaged.
-	Outs(st *syntax.CallGraphStage, fork ForkId) (LazyArgumentMap, error)
+	Outs(st *syntax.CallGraphStage, fork ForkId, path string, t syntax.Type) (LazyArgumentMap, error)
 	// SplitElement is the element of split e at fork, where the task staged
 	// it in place of the collection, of type t: false where it did not.
 	SplitElement(e *syntax.SplitExp, t syntax.Type, fork ForkId, part *ForkSourcePart) (json.Marshaler, bool, error)
+	// Indices are root's fork indices at fork, where the task staged them
+	// in place of the collection they range over: false where it did not.
+	Indices(root *syntax.CallGraphStage, fork ForkId) ([]syntax.CollectionIndex, bool)
+}
+
+// staged is a collection of the fork indices the task staged of the root
+// split forks, which expandForkFromObj ranges as it does the collection
+// itself, and nil where it staged none.
+func (f *Fork) staged(split *syntax.SplitExp) json.Marshaler {
+	roots := f.node.call.ForkRoots()
+
+	i := slices.IndexFunc(roots, func(r *syntax.CallGraphStage) bool { return r.Call() == split.Call })
+	if i < 0 {
+		return nil
+	}
+
+	idx, ok := f.node.top.store.Indices(roots[i], f.forkId)
+
+	switch {
+	case !ok:
+		return nil
+	case split.Source.CallMode() != syntax.ModeMapCall:
+		return make(marshallerArray, len(idx))
+	}
+
+	out := make(MarshalerMap, len(idx))
+	for _, ix := range idx {
+		out[ix.MapKey()] = nil
+	}
+
+	return out
 }
 
 // NewTop is the call graph under root, its outs read from store.
@@ -335,10 +368,10 @@ func fromCore(v json.Marshaler) json.Marshaler {
 	return out
 }
 
-// outs is the fork's outs: all null where its expansion disabled it, as
-// core writeDisable writes them (stage.go:929, makeOutArgs) and its readers
-// read them back.
-func (f *Fork) outs() (LazyArgumentMap, error) {
+// outs is what a reference to path, taken as a t, reads of the fork's outs:
+// all null where its expansion disabled it, as core writeDisable writes them
+// (stage.go:929, makeOutArgs) and its readers read them back.
+func (f *Fork) outs(path string, t syntax.Type) (LazyArgumentMap, error) {
 	st, ok := f.node.call.(*syntax.CallGraphStage)
 	if !ok {
 		return nil, fmt.Errorf("%w: %s is no stage", ErrNotStaged, f.fqname)
@@ -358,7 +391,7 @@ func (f *Fork) outs() (LazyArgumentMap, error) {
 		return out, nil
 	}
 
-	outs, err := f.node.top.store.Outs(st, f.forkId)
+	outs, err := f.node.top.store.Outs(st, f.forkId, path, t)
 	if err != nil {
 		return nil, fmt.Errorf("outs of %s: %w", f.fqname, err)
 	}

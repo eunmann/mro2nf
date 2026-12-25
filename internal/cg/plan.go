@@ -218,7 +218,10 @@ func (g *Graph) entryForks(wt Topology, scratch string) (map[string][]PlanFork, 
 		}
 	}
 
-	// PLAN fixes some of their forks only, so nothing else enumerates them.
+	planned.every = &plannedForks{by: maps.Clone(planned.by), idx: map[string]*agreeIndex{}}
+
+	// PLAN fixes some of their forks only, so but for the entry files of
+	// those (entryFiles) nothing else enumerates them.
 	for _, r := range partial {
 		delete(planned.by, r.Fqid)
 	}
@@ -254,10 +257,12 @@ func planEntry(wtRoots []TopoRoot, own map[string][]Element) (map[string][]PlanF
 
 // plannedForks are the planned forks of each entry-fed root, an entry each
 // however few, and an index of each root's, built when a root its outer
-// roots include is planned, once its own forks are all planned.
+// roots include is planned, once its own forks are all planned. Every are
+// those of each root PLAN writes any fork of, a stage writing the others.
 type plannedForks struct {
-	by  map[string][]entryFork
-	idx map[string]*agreeIndex
+	by    map[string][]entryFork
+	idx   map[string]*agreeIndex
+	every *plannedForks
 }
 
 // has reports whether root is entry-fed, so planned.

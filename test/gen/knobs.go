@@ -3,8 +3,8 @@ package gen
 // The generator's knobs. A pct* constant is the percent chance a choice is
 // taken; a *Below constant is the upper bound of a choice's band in a roll of
 // [0, percent); a max* or min* constant bounds a count. Changing any of them
-// changes every seed's program, but for addShapes's and addElementReads's,
-// which change only the calls they add.
+// changes every seed's program, but for addShapes's, addElementReads's and
+// addMemberReads's, which change only the calls they add.
 const (
 	percent = 100
 
@@ -137,4 +137,12 @@ const (
 	pctSplitStrings   = 40
 	minElementReaders = 2
 	maxElementReaders = 4
+
+	// The calls addMemberReads adds, how many read a member, and how they do.
+	pctMemberReads   = 15
+	pctInnerMember   = 60
+	pctMemberReturn  = 20
+	pctMemberSplit   = 50
+	minMemberReaders = 2
+	maxMemberReaders = 4
 )

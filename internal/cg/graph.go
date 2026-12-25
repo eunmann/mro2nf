@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/eunmann/mro2nf/internal/types"
 	"github.com/martian-lang/martian/martian/core"
@@ -44,7 +45,9 @@ type Graph struct {
 	splitRoots map[*syntax.SplitExp]*syntax.CallGraphStage
 	counts     map[*syntax.SplitExp]rootCount
 	partnered  map[string]nodePartners
-	ownReads   map[string][]syntax.Type
+	own        ownReads
+	// counted are the roots whose counts a stage node reads (countedBy).
+	counted func() map[string]bool
 }
 
 // Load compiles the entry .mro at entry as mrp compiles the invocation it
@@ -144,7 +147,9 @@ func graphOf(ast *syntax.Ast, name string, mroPaths []string) (*Graph, error) {
 
 	g.partnered = g.indexPartners()
 
-	if g.ownReads, err = g.indexOwnReads(); err != nil {
+	g.counted = sync.OnceValue(g.indexCounted)
+
+	if g.own, err = g.indexOwnReads(); err != nil {
 		return nil, fmt.Errorf("compile %s: %w", name, err)
 	}
 
@@ -266,10 +271,12 @@ type rootCount struct {
 }
 
 // countRead is a reference counting a root's forks reads, at the elements
-// within of the literals the calls around the root split.
+// within of the literals the calls around the root split: of the collection
+// the forks come from, or, where gate, of a disable gate around it.
 type countRead struct {
 	ref    *syntax.RefExp
 	within []literalAt
+	gate   bool
 }
 
 // literalAt is the element at idx, the ordinal ord of n, of a literal call
@@ -401,7 +408,10 @@ func (w *countWalk) gated(x *syntax.DisabledExp, inner func() fixing) fixing {
 	gate := refIDs(x.Disabled)
 	if len(gate) > 0 {
 		w.gates = append(w.gates, x.Disabled)
-		w.read(x.Disabled.FindRefs()...)
+
+		for _, r := range x.Disabled.FindRefs() {
+			w.reads = append(w.reads, countRead{ref: r, within: w.within, gate: true})
+		}
 	}
 
 	f := inner()
@@ -464,12 +474,6 @@ func (w *countWalk) element(e syntax.Exp, calls []*syntax.CallStm, at literalAt)
 	return w.elements(e, calls)
 }
 
-func (w *countWalk) read(refs ...*syntax.RefExp) {
-	for _, r := range refs {
-		w.reads = append(w.reads, countRead{ref: r, within: w.within})
-	}
-}
-
 // index is the index at fixes call's fork at, if it does.
 func (w *countWalk) index(call *syntax.CallStm) (syntax.CollectionIndex, bool) {
 	ix := w.at[call]
@@ -484,7 +488,7 @@ func (w *countWalk) ref(ref *syntax.RefExp) fixing {
 		return fixing{static: true}
 	}
 
-	w.read(ref)
+	w.reads = append(w.reads, countRead{ref: ref, within: w.within})
 
 	return fixing{stages: []string{ref.Id}}
 }

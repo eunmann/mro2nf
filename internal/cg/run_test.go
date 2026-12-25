@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,7 +35,7 @@ type standIn struct {
 	fields   map[string][]string
 	values   map[string][]string
 	posted   map[string][]postedOuts
-	elems    map[string][]elemItem
+	elems    map[string]map[string]elemItem
 	partners map[string][]postedPartner
 	// audit, when set, receives each enabled instance with, of each node it
 	// reads, how many instances the driver gives it and how many its
@@ -44,14 +45,29 @@ type standIn struct {
 }
 
 // stagingAudit is one enabled instance of node at fork, whose ordinal of
-// each root ords holds: of each node it reads, the instances the driver
-// gives it (given) and how many of them its resolution reads (resolved).
+// each root ords holds: of each node it reads, a root's counts' too
+// (CountNode), the instances the driver gives it (given) and how many of
+// them its resolution reads (resolved); and the same of each root's fork
+// element, by the root, and each partner's, by its dir, in elements and
+// elementsRead.
 type stagingAudit struct {
 	node     TopoNode
 	fork     Fork
 	ords     map[string]int
 	given    map[string]int
 	resolved map[string]int
+
+	elements, elementsRead map[string]bool
+
+	// items are the outs items the driver gives the instance, and itemsRead
+	// those its resolution reads, each once per instance of its node
+	// (itemAt).
+	items, itemsRead map[string]bool
+}
+
+// itemAt names the outs item name of node's instance at f.
+func itemAt(node, name string, f Fork) string {
+	return node + " " + name + " at " + f.String()
 }
 
 // postedOuts are one instance's posted outs: its fork, its outputs' bundle
@@ -68,12 +84,14 @@ type postedPartner struct {
 	fork  Fork
 }
 
-// elemItem is a fork element item, the fork it records, and whether the
-// entry fixed it, so a task gets it as a fork record.
+// elemItem is a fork element item, the fork it records, whether the entry
+// fixed it, so a task gets it as a fork record, and whether it is the bare
+// record of a fork (BareDir).
 type elemItem struct {
 	item  string
 	el    Element
 	entry bool
+	bare  bool
 }
 
 func newStandIn(t *testing.T, mro string) *standIn {
@@ -94,7 +112,7 @@ func standInOf(t *testing.T, g *Graph) *standIn {
 	return &standIn{
 		t: t, g: g, dir: t.TempDir(),
 		fields: map[string][]string{}, values: map[string][]string{}, posted: map[string][]postedOuts{},
-		elems: map[string][]elemItem{}, partners: map[string][]postedPartner{},
+		elems: map[string]map[string]elemItem{}, partners: map[string][]postedPartner{},
 	}
 }
 
@@ -105,8 +123,8 @@ func (s *standIn) next(name string) string {
 }
 
 // collect indexes the fork element items the instance at fork posted into
-// forks, <root>/<ordinal>/ dirs and their value records, and the partner
-// element items beside them.
+// forks, <root>/<ordinal>/ dirs and their value records, the bare fork
+// records beside them, and the partner element items and counts.
 func (s *standIn) collect(forks string, entry bool, fork Fork) {
 	s.t.Helper()
 
@@ -123,7 +141,15 @@ func (s *standIn) collect(forks string, entry bool, fork Fork) {
 
 	for _, it := range items {
 		path, _, _ := strings.Cut(it, ":")
-		if dir := filepath.Base(filepath.Dir(path)); strings.Contains(dir, "@") {
+		dir := filepath.Base(filepath.Dir(path))
+
+		if root, ok := CountRoot(dir); ok {
+			s.count(root, it)
+
+			continue
+		}
+
+		if root, bare := strings.CutSuffix(dir, BareDir("")); !bare && strings.Contains(root, "@") {
 			if partners[dir] == nil {
 				partners[dir] = map[string]string{}
 			}
@@ -134,13 +160,73 @@ func (s *standIn) collect(forks string, entry bool, fork Fork) {
 		}
 
 		el := itemElement(s.t, s.g, it)
-		root := el.Fork[len(el.Fork)-1].Root.Fqid
-		s.elems[root] = append(s.elems[root], elemItem{item: it, el: el, entry: entry})
+		if s.elems[dir] == nil {
+			s.elems[dir] = map[string]elemItem{}
+		}
+
+		s.elems[dir][el.Fork.key()] = elemItem{item: it, el: el, entry: entry, bare: strings.HasSuffix(dir, BareDir(""))}
 	}
 
 	for dir, byName := range partners {
 		s.partners[dir] = append(s.partners[dir], postedPartner{items: byName, fork: fork})
 	}
+}
+
+// count indexes item, a count record of root's forks, as an instance of the
+// counts' node (CountNode) at the fork it records.
+func (s *standIn) count(root, item string) {
+	s.t.Helper()
+
+	var (
+		rec countJSON
+		out postedOuts
+		err error
+	)
+
+	if filepath.IsAbs(item) {
+		out.fields = []string{item}
+		err = fileio.ReadJSON(filepath.Join(item, countFile), &rec)
+	} else {
+		var v valueJSON
+
+		out.values = []string{item}
+		_, v, err = decodeValue(item)
+		rec = *v.Count
+	}
+
+	if err == nil {
+		out.fork, err = s.g.decodeFork(rec.Outer)
+	}
+
+	if err != nil {
+		s.t.Fatal(err)
+	}
+
+	s.posted[CountNode(root)] = append(s.posted[CountNode(root)], out)
+}
+
+// forks are root's forks as ELEMENTS gives them to node n: each with its
+// element where n reads it, else without, or as its producer posted it
+// where that is the other way alone; in a fixed order.
+func (s *standIn) forks(n TopoNode, root string) []elemItem {
+	first, last := s.elems[BareDir(root)], s.elems[root]
+	if slices.Contains(n.Elements, root) {
+		first, last = last, first
+	}
+
+	all := maps.Clone(last)
+	if all == nil {
+		all = map[string]elemItem{}
+	}
+
+	maps.Copy(all, first)
+
+	out := make([]elemItem, 0, len(all))
+	for _, k := range slices.Sorted(maps.Keys(all)) {
+		out = append(out, all[k])
+	}
+
+	return out
 }
 
 // read is the posted output bundles and value records of every instance of
@@ -169,12 +255,10 @@ func (s *standIn) read(reads []Read) ([]string, []string) {
 // fork, whose ordinal of each root ords holds, of each node reads names
 // (internal/cgnf node.go read): the named outputs of every instance of it
 // that agrees with fork on the roots they share and that one of the read's
-// patterns matches (matches); and how many such instances of each node it
-// was given.
-func (s *standIn) readAt(reads []Read, fork Fork, ords map[string]int) ([]string, []string, map[string]int) {
-	var dirs, values []string
-
-	given := map[string]int{}
+// patterns matches (matches).
+func (s *standIn) readAt(reads []Read, fork Fork, ords map[string]int) givenOuts {
+	out := givenOuts{instances: map[string]int{}, items: map[string]bool{}}
+	seen := map[string]bool{}
 
 	for _, r := range reads {
 		for _, p := range s.posted[r.Node] {
@@ -182,23 +266,39 @@ func (s *standIn) readAt(reads []Read, fork Fork, ords map[string]int) ([]string
 				continue
 			}
 
-			given[r.Node]++
+			if at := itemAt(r.Node, "", p.fork); !seen[at] {
+				seen[at] = true
+				out.instances[r.Node]++
+			}
 
 			for _, d := range p.fields {
 				if r.Fields == nil || slices.Contains(r.Fields, filepath.Base(d)) {
-					dirs = append(dirs, d)
+					out.dirs = append(out.dirs, d)
 				}
 			}
 
 			for _, v := range p.values {
 				if field, _, _ := strings.Cut(v, ":"); r.Fields == nil || slices.Contains(r.Fields, field) {
-					values = append(values, v)
+					out.values = append(out.values, v)
 				}
+			}
+
+			for _, name := range r.Fields {
+				out.items[itemAt(r.Node, name, p.fork)] = true
 			}
 		}
 	}
 
-	return dirs, values, given
+	return out
+}
+
+// givenOuts are the items of the outs the driver gives an instance, how
+// many instances of each node they are of, and each item it asks of each
+// (itemAt).
+type givenOuts struct {
+	dirs, values []string
+	instances    map[string]int
+	items        map[string]bool
 }
 
 // matches reports whether the pattern p gives the reader instance at fork,
@@ -265,7 +365,7 @@ func (s *standIn) instances(n TopoNode) [][]elemItem {
 		var next []partial
 
 		for _, p := range cur {
-			for _, e := range s.elems[root] {
+			for _, e := range s.forks(n, root) {
 				if agrees(e.el.Fork, p.fork) {
 					own := e.el.Fork[len(e.el.Fork)-1]
 					next = append(next, partial{fork: append(slices.Clone(p.fork), own), elems: append(slices.Clone(p.elems), e)})
@@ -300,15 +400,21 @@ func (s *standIn) args(n TopoNode, elems []elemItem) (Instance, ArgsSpec) {
 		ords[own.Root.Fqid] = e.el.Position
 	}
 
-	items, values, given := s.readAt(n.Reads, fork, ords)
+	given := s.readAt(n.Reads, fork, ords)
+	items := given.dirs
+
+	elements := map[string]bool{}
 
 	for _, z := range n.Zips {
-		items = append(items, s.partner(z, fork, ords)...)
+		got := s.partner(z, fork, ords)
+		items = append(items, got...)
+		elements[z.Dir()] = len(got) > 0
 	}
 
-	for _, e := range elems {
+	for x, e := range elems {
 		if !e.entry {
 			items = append(items, e.item)
+			elements[n.Roots[x]] = !e.bare
 
 			continue
 		}
@@ -327,7 +433,7 @@ func (s *standIn) args(n TopoNode, elems []elemItem) (Instance, ArgsSpec) {
 	}
 
 	dirs, elemValues := staging(items)
-	spec := ArgsSpec{Node: n.Fqid, In: []string{s.staged(dirs)}, Values: append(values, elemValues...), Forks: recs, Out: s.next("args")}
+	spec := ArgsSpec{Node: n.Fqid, In: []string{s.staged(dirs)}, Values: append(given.values, elemValues...), Forks: recs, Out: s.next("args")}
 
 	in, _, err := s.g.WriteArgs(spec)
 	if err != nil {
@@ -335,33 +441,72 @@ func (s *standIn) args(n TopoNode, elems []elemItem) (Instance, ArgsSpec) {
 	}
 
 	if s.audit != nil && !in.Disabled {
-		s.audit(stagingAudit{node: n, fork: fork, ords: ords, given: given, resolved: s.resolvedReads(spec)})
+		resolved, read := s.resolvedReads(spec)
+		s.audit(stagingAudit{
+			node: n, fork: fork, ords: ords, given: given.instances, resolved: resolved,
+			elements: elements, elementsRead: read.elements, items: given.items, itemsRead: read.items,
+		})
 	}
 
 	return in, spec
 }
 
-// recordingStore records the instances whose outs a resolution reads.
+// recordingStore records the instances whose outs, and counts, a
+// resolution reads, the items of those outs (itemAt), and the roots and
+// partner dirs it reads an element of.
 type recordingStore struct {
-	store
+	*stagedStore
 
-	read map[string]map[string]bool
+	read     map[string]map[string]bool
+	items    map[string]bool
+	elements map[string]bool
 }
 
-func (r *recordingStore) outs(st *syntax.CallGraphStage, f Fork) (core.LazyArgumentMap, error) {
-	if r.read[st.Fqid] == nil {
-		r.read[st.Fqid] = map[string]bool{}
+func (r *recordingStore) record(node string, f Fork) {
+	if r.read[node] == nil {
+		r.read[node] = map[string]bool{}
 	}
 
-	r.read[st.Fqid][f.key()] = true
+	r.read[node][f.key()] = true
+}
 
-	return r.store.outs(st, f)
+func (r *recordingStore) outs(st *syntax.CallGraphStage, f Fork, path string, t syntax.Type) (core.LazyArgumentMap, error) {
+	r.record(st.Fqid, f)
+
+	items, err := r.g.itemsOf(st, path, t)
+	for _, it := range items {
+		r.items[itemAt(st.Fqid, it.name, f)] = true
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	return r.stagedStore.outs(st, f, path, t)
+}
+
+func (r *recordingStore) count(root *syntax.CallGraphStage, outer Fork) ([]syntax.CollectionIndex, bool) {
+	r.record(CountNode(root.Fqid), outer)
+
+	return r.stagedStore.count(root, outer)
+}
+
+func (r *recordingStore) element(root *syntax.CallGraphStage, f Fork) (json.RawMessage, bool, error) {
+	r.elements[root.Fqid] = true
+
+	return r.stagedStore.element(root, f)
+}
+
+func (r *recordingStore) partner(root *syntax.CallGraphStage, ref *syntax.RefExp, path []syntax.CollectionIndex) (json.RawMessage, bool, error) {
+	r.elements[PartnerDir(root.Fqid, ref.Id, ref.OutputId, len(path)-1)] = true
+
+	return r.stagedStore.partner(root, ref, path)
 }
 
 // resolvedReads resolves the instance spec stages as WriteArgs does, its
 // disabled state and then its args, and returns how many instances of each
-// node it read the outs of.
-func (s *standIn) resolvedReads(spec ArgsSpec) map[string]int {
+// node it read the outs of, and what it read of them.
+func (s *standIn) resolvedReads(spec ArgsSpec) (map[string]int, *recordingStore) {
 	s.t.Helper()
 
 	st, err := s.g.Stage(spec.Node)
@@ -379,7 +524,7 @@ func (s *standIn) resolvedReads(spec ArgsSpec) map[string]int {
 		s.t.Fatal(err)
 	}
 
-	rec := &recordingStore{store: staged, read: map[string]map[string]bool{}}
+	rec := &recordingStore{stagedStore: staged, read: map[string]map[string]bool{}, items: map[string]bool{}, elements: map[string]bool{}}
 	r := &resolver{g: s.g, st: rec}
 
 	if off, err := r.disabled(st, fork, lens); err == nil && !off {
@@ -393,34 +538,45 @@ func (s *standIn) resolvedReads(spec ArgsSpec) map[string]int {
 		out[node] = len(forks)
 	}
 
-	return out
+	return out, rec
 }
 
 // partner is what the driver gives of z to the instance at fork: the
-// partner element at its fork's index token, posted by the instance of
-// z.Node agreeing with it, or that instance's absent record; nothing when
-// no enabled instance posted one.
+// partner element at its fork's index tokens, posted by the instance of
+// z.Node agreeing with it, or that instance's absent record of the innermost
+// row on the way to it; nothing when no enabled instance posted one.
 func (s *standIn) partner(z Zip, fork Fork, ords map[string]int) []string {
-	own := slices.IndexFunc(fork, func(p Part) bool { return p.Root.Fqid == z.Root })
-	if own < 0 {
-		s.t.Fatalf("an instance zipping %s has no fork of it", z.Root)
+	path := make([]syntax.CollectionIndex, 0, len(z.Path()))
+
+	for _, root := range z.Path() {
+		at := slices.IndexFunc(fork, func(p Part) bool { return p.Root.Fqid == root })
+		if at < 0 {
+			s.t.Fatalf("an instance zipping %s has no fork of %s", z.Dir(), root)
+		}
+
+		path = append(path, fork[at].Index)
 	}
 
 	if z.Patterns != nil && !slices.ContainsFunc(z.Patterns, func(p ReadPattern) bool { return matches(p, nil, fork, ords) }) {
 		return nil
 	}
 
-	for _, p := range s.partners[PartnerDir(z.Root, z.Node, z.Output)] {
+	for _, p := range s.partners[z.Dir()] {
 		if !agrees(p.fork, fork) {
 			continue
 		}
 
-		at, ok := p.items[IndexToken(fork[own].Index)]
-		if !ok {
-			at = p.items[AbsentName]
+		if at, ok := p.items[tokens(path)]; ok {
+			return []string{at}
 		}
 
-		return []string{at}
+		for n := range slices.Backward(path) {
+			if at, ok := p.items[absentName(path[:n])]; ok {
+				return []string{at}
+			}
+		}
+
+		s.t.Fatalf("%s at %s has no absent record", z.Dir(), fork)
 	}
 
 	return nil

@@ -25,6 +25,8 @@ type reportLane struct {
 	WcharBytes    int    `json:"wchar_bytes"`
 	// Gathers are the stage calls that read one input per unit of width.
 	Gathers []string `json:"gathers,omitempty"`
+	// ValueGathers are those whose inputs per unit of width are values.
+	ValueGathers []string `json:"value_gathers,omitempty"`
 	// StagedMax and CarriedMax are the most bytes one task of each stage
 	// process staged, and carried as value records.
 	StagedMax  map[string]int `json:"stage_staged_bytes_max,omitempty"`
@@ -66,6 +68,18 @@ func stagingPair(s4, s8 int, gathers ...string) []reportLane {
 		lanes[i].Gathers = gathers
 		lanes[i].StagedMax = map[string]int{"BIG_MAIN": 1 << 20, "USE_MAIN": s}
 		lanes[i].CarriedMax = map[string]int{"BIG_MAIN": 0, "USE_MAIN": 0}
+	}
+
+	return lanes
+}
+
+// carryingPair is stagingPair(s4, s8) whose USE tasks carry c4 and c8 bytes
+// of value records at most, USE the lanes' value gather.
+func carryingPair(s4, s8, c4, c8 int) []reportLane {
+	lanes := stagingPair(s4, s8)
+	for i, c := range []int{c4, c8} {
+		lanes[i].ValueGathers = []string{"USE"}
+		lanes[i].CarriedMax["USE_MAIN"] = c
 	}
 
 	return lanes
@@ -132,6 +146,9 @@ func TestBenchReportGates(t *testing.T) {
 		{"gather grown faster than width fails", stagingPair(4*1000, 16*1000, "USE"), nil, "STAGING[x]: stage_staged_bytes_max of USE_MAIN grows"},
 		{"gather now flat fails", stagingPair(4*1000, 4*1000, "USE"), nil, "drop it from the lane's gathers"},
 		{"gather naming no process fails", stagingPair(100, 100, "GONE"), nil, "no stage process gathers as GONE"},
+		{"value gather carrying more with width passes", carryingPair(100, 100, 4*100, 8*100), nil, ""},
+		{"value gather carrying more faster than width fails", carryingPair(100, 100, 4*100, 16*100), nil, "STAGING[x]: stage_carried_bytes_max of USE_MAIN grows"},
+		{"value gather staging more with width fails", carryingPair(4*1000, 8*1000, 4*100, 8*100), nil, "STAGING[x]: stage_staged_bytes_max of USE_MAIN grows"},
 		{"nothing staged fails", unstaged, nil, "STAGED[x_w8]: no task staged anything"},
 		{"plumbing moving the probe fails", published, nil, "PUBLISH[x_w8]"},
 		{"restaged per producer flat passes", restagedPair(4, 4*100, 8, 8*100), nil, ""},

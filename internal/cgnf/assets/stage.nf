@@ -255,6 +255,9 @@ def mreStage(task, Map meta, phase, rest) {
     if (run.s3_mount) {
         cmd += " -s3-mount ${shq(run.s3_mount)}"
     }
+    if (run.input_roots) {
+        cmd += " -input-roots ${shq(run.input_roots)}"
+    }
     if (run.host_in_place) {
         cmd += ' -host-in-place'
     }
@@ -265,9 +268,10 @@ def mreStage(task, Map meta, phase, rest) {
 }
 
 // postFlags name where a task that posts its instance's outs writes them,
-// one bundle per output, and the fork and partner elements they set, one
-// dir per element, or for each with no file leaf and small JSON a value
-// record; the files those dirs name by reference; and the gates they set.
+// one bundle per output, or member of one, a reader reads, and the fork and
+// partner elements they set, one dir per element, or for each with no file
+// leaf and small JSON a value record; the files those dirs name by
+// reference; and the gates they set.
 // The task emits them as one tuple, posted: [key, outs dirs, outs value
 // records, outs refs, fork dirs, fork value records, fork refs, gates]. An
 // output a node's readers do not consume still costs Nextflow's DAG an
@@ -337,6 +341,18 @@ def checkMount(root) {
     def paths = ((volumes instanceof List) ? volumes : volumes.toString().tokenize(',')).collect { v -> v.toString().trim().tokenize(':') }.collect { v -> v.size() > 1 ? v[1] : v[0] }
     if (!paths.any { p -> root == p || root.startsWith(p + '/') }) {
         error("aws.batch.volumes does not mount ${root}, the value of mro2nf_s3_mount: pass --mro2nf_s3_mount or a -params-file, or set both in the -c config")
+    }
+}
+
+// checkInputRoots fails the run if roots, the value of mro2nf_input_roots,
+// names no dir a container can mount where every task finds it: the docker
+// and awsbatch profiles write each into the container's mount options. PLAN
+// checks that a task sees each.
+def checkInputRoots(roots) {
+    (roots ? roots.toString().split(':', -1).toList() : []).each { d ->
+        if (!(d ==~ '/[^,:\'"`$\\\\\\s*?\\[\\]{}\\x00-\\x1f\\x7f]+') || d.tokenize('/').any { p -> p in ['.', '..'] } || !d.tokenize('/')) {
+            error("mro2nf_input_roots names '${d}': pass absolute directories below /, separated by ':', without spaces, commas, quotes or characters a shell expands")
+        }
     }
 }
 
@@ -589,7 +605,7 @@ workflow NODES {
     out
 }
 
-// ENTRY maps each node and fork of its entry-fed roots to the entry files
+// ENTRY maps each node and fork of the roots PLAN writes to the entry files
 // staged there, and each of those to its file(), which globs no name.
 workflow ENTRY {
     take:
@@ -599,7 +615,7 @@ workflow ENTRY {
     main:
     out = files.combine(leaves).map { fl, ll ->
         [
-            files: fl.readLines().collectEntries { l -> def f = l.tokenize(' '); [(f[0] + ' ' + f[1]): f[2].tokenize(',')] },
+            files: fl.readLines().collectEntries { l -> def f = l.tokenize(' '); [(f[0] + ' ' + f[1]): f[2] == '-' ? [] : f[2].tokenize(',')] },
             leaves: ll.readLines().collectEntries { l -> def f = l.tokenize(' '); [(f[0]): file(new String(f[1].decodeBase64(), 'UTF-8'), glob: false)] }
         ]
     }
@@ -733,51 +749,90 @@ workflow FORK {
     out
 }
 
+// outerOf is the ordinals of a root's outer roots that a fork item named
+// name, posted by the producer's instance kp, is under, and the item's own:
+// per outer root, at its position in at, the producer's ordinal of it, or, at
+// -1, where the producer is not forked on it, the ordinal the item's name
+// carries before its own.
+def outerOf(List kp, String name, List at) {
+    def t = name.tokenize('@')[0].tokenize('.').collect { x -> x as int }
+    def named = t.iterator()
+    return [at.collect { a -> a >= 0 ? kp[a] : named.next() }, t[-1]]
+}
+
 // ELEMENTS is the forks of a stage-fed root its producer posted, the items
-// of forks/<root>/: per outer root, at its position in at, the producer's
-// ordinal of it, or, at -1, where the producer is not forked on it, the
-// ordinal the item's name carries before its own. A map key's token
-// follows the ordinals after an @; an array fork's is its ordinal.
+// of forks/<dir>/ for each of dirs, one per fork: that of the first dir
+// that holds it, so a node that reads no element of the root takes the fork
+// without it, and none loses a fork the producer posted the other way. A
+// map key's token follows an item's ordinals after an @; an array fork's is
+// its ordinal.
 workflow ELEMENTS {
     take:
     forks
-    root
+    dirs
     at
     keyed
 
     main:
     out = forks.flatMap { kp, ds ->
-        ds.findAll { e -> itemParent(e) == root }.collect { e ->
+        def by = ds.findAll { e -> itemParent(e) in dirs }.groupBy { e -> itemParent(e) }
+        def once = [:]
+        dirs.each { d -> by[d]?.each { e -> once.putIfAbsent(itemName(e), e) } }
+        once.values().collect { e ->
             def name = itemName(e)
-            def t = name.tokenize('@')[0].tokenize('.').collect { x -> x as int }
-            def named = t.iterator()
-            [at.collect { a -> a >= 0 ? kp[a] : named.next() }, t[-1], e, keyed ? name.tokenize('@')[1] : t[-1].toString(), false]
+            def (outer, own) = outerOf(kp, name, at)
+            [outer, own, e, keyed ? name.tokenize('@')[1] : own.toString(), false]
         }
     }
     emit:
     out
 }
 
-// ZIP adds to each instance, whose fork of the zipped root has the index
-// token tk[token], the partner element of a stage's output there,
-// posted by the instance of that stage agreeing with it on the stage's
-// roots, at positions at, or, where it has none, its absent record, which
-// reads null or a missing element as mrp reads the output's element there.
-// With limits, only an instance that meets one gets it (within).
+// COUNTS is the count records of a stage-fed root its producer posted, the
+// items of forks/<dir>/, its forks' indices under each fork of its outer
+// roots, keyed as a node's outs are: [outer key, [record]].
+workflow COUNTS {
+    take:
+    forks
+    dir
+    at
+
+    main:
+    out = forks.flatMap { kp, ds ->
+        ds.findAll { e -> itemParent(e) == dir }.collect { e -> [outerOf(kp, itemName(e), at)[0], [e]] }
+    }
+    emit:
+    out
+}
+
+// partnerAt is the partner element of m, an instance's by name, at the index
+// tokens path, the outermost collection's first: or, where it has none, the
+// absent record of the innermost collection there on the way to it.
+def partnerAt(Map m, List path, String absent) {
+    return m[path.join('.')] ?: (path.size() - 1..0).findResult { n -> m[(path.take(n) + [absent]).join('.')] }
+}
+
+// ZIP adds to each instance, whose forks of the roots the zipped rows are
+// split over have the index tokens tk[tokens], the partner element of a
+// stage's output there, posted by the instance of that stage agreeing with
+// it on the stage's roots, at positions at, or, where it has none, an
+// absent record, which reads null or a missing element as mrp reads the
+// output's element there (partnerAt). With limits, only an instance that meets
+// one gets it (within).
 workflow ZIP {
     take:
     inst
     forks
     at
     partner
-    token
+    tokens
     absent
     limits
 
     main:
     out = inst.map { k, fs, es, tk -> [k[at], k, fs, es, tk] }.combine(forks.map { kq, ds -> [kq, ds.findAll { e -> itemParent(e) == partner }.collectEntries { e -> [(itemName(e)): e] }] }, by: 0).map { _q, k, fs, es, tk, m ->
         def mine = !limits || limits.any { l -> within(k, l) }
-        [k, fs, mine ? es + ([m[tk[token]] ?: m[absent]] - [null]) : es, tk]
+        [k, fs, mine ? es + ([partnerAt(m, tk[tokens], absent)] - [null]) : es, tk]
     }
     emit:
     out
@@ -1105,8 +1160,8 @@ workflow INPUT {
 }
 
 // INPUT_ENTRY is INPUT staging the entry files PLAN lists for the
-// instance's fork of its node's entry-fed roots, at positions at, and their
-// indices, which mre stage maps back to the run's values.
+// instance's fork of the roots at the first positions of at it lists any
+// for, and their indices, which mre stage maps back to the run's values.
 workflow INPUT_ENTRY {
     take:
     inst
@@ -1118,7 +1173,7 @@ workflow INPUT_ENTRY {
     out = inst.combine(entry).map { ve ->
         def v = ve.dropRight(1)
         def ef = ve[-1]
-        def ids = ef.files[v[4].node + ' ' + (v[1][at].join('.') ?: '-')] ?: []
+        def ids = at.findResult([]) { ps -> ef.files[v[4].node + ' ' + (v[1][ps].join('.') ?: '-')] }
         inputOf(v, fields, ids, ids.collect { x -> ef.leaves[x] })
     }
     emit:

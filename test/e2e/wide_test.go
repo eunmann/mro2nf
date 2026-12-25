@@ -84,7 +84,9 @@ func TestSubworkflowsRun(t *testing.T) {
 // shares adds three, its combine and first, at any width (#625). Holding
 // OUTS until every node is done adds two a node, what it took and what it
 // posted, as no other channel tells a node whose outs nobody reads, or one
-// whose failure was ignored, and one a workflow that mixes them.
+// whose failure was ignored, and one a workflow that mixes them. A gather
+// that reads the count of the forks it merges, not their whole collection,
+// adds two, the count's channel and its gather.
 func TestLaunchEdges(t *testing.T) {
 	t.Parallel()
 
@@ -99,8 +101,8 @@ func TestLaunchEdges(t *testing.T) {
 		name, dir string
 		bound     int
 	}{
-		{"wide", dir, 1061},
-		{"cellranger_shaped", filepath.Join(root, "testdata", "cellranger_shaped"), 298},
+		{"wide", dir, 1065},
+		{"cellranger_shaped", filepath.Join(root, "testdata", "cellranger_shaped"), 300},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

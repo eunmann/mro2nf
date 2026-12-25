@@ -20,6 +20,8 @@ import (
 type Roots struct {
 	input, code rootSet
 	except      []string
+	// host is whether every task sees the host's paths (WithHost).
+	host bool
 }
 
 // rootSet is a set of roots by their given paths, with their real paths
@@ -56,6 +58,17 @@ func NewRoots(paths ...string) Roots {
 // outside the task.
 func (r Roots) WithCode(paths ...string) Roots {
 	r.code = newRootSet(paths)
+
+	return r
+}
+
+// WithHost is r also holding every path in no dir it excepts, for the values
+// a task was given in a run whose tasks all see the host's paths: what the
+// task staged lies in its own work dir, and any other path was left as it is
+// (Confinement.LeaveHostFiles). It is not for a stage's outputs, which may
+// name what no reader will find.
+func (r Roots) WithHost() Roots {
+	r.host = true
 
 	return r
 }
@@ -145,13 +158,17 @@ func (r Roots) holds(p string, sets ...rootSet) (bool, error) {
 // settle if they hold p without their real paths, and if so, whether they
 // do.
 func (r Roots) settle(p string, sets []rootSet) (string, bool, bool) {
-	if !filepath.IsAbs(p) || !slices.ContainsFunc(sets, func(s rootSet) bool { return len(s.given) > 0 }) {
+	if !filepath.IsAbs(p) || !r.host && !slices.ContainsFunc(sets, func(s rootSet) bool { return len(s.given) > 0 }) {
 		return "", true, false
 	}
 
 	c := filepath.Clean(p)
 	if withinAny(c, r.except) {
 		return c, true, false
+	}
+
+	if r.host {
+		return c, true, true
 	}
 
 	for _, s := range sets {

@@ -38,7 +38,7 @@ func TestArgsLinkOneCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := writeInstance(mkpay, Instance{Node: "FANOUT.MKPAY"}); err != nil {
+	if err := writeInstance(mkpay, Instance{Node: "FANOUT.MKPAY"}, ""); err != nil {
 		t.Fatal(err)
 	}
 

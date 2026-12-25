@@ -317,7 +317,7 @@ func TestEmitDeclaresEveryLaunchParam(t *testing.T) {
 		"mro2nf_monitor": "Boolean = false", "mro2nf_profile": "String?", "mro2nf_confine": "Boolean = false",
 		"mro2nf_host_inputs": "Boolean = true", "mro2nf_allow_remote_inputs": "Boolean = false", "mro2nf_host_in_place": "Boolean = true",
 		"mro2nf_local_jobs": "Boolean = false", "mro2nf_localcores": "Integer?", "mro2nf_localmem": "Integer?", "mro2nf_s3_mount": "String?", "mro2nf_image": "String?", "mro2nf_require_image": "Boolean = false",
-		"mro2nf_overrides": "String?",
+		"mro2nf_overrides": "String?", "mro2nf_input_roots": "String?",
 	}
 
 	if d := cmp.Diff(slices.Sorted(slices.Values(configParams(tree))), slices.Sorted(maps.Keys(want))); d != "" {

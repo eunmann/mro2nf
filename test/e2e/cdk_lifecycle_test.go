@@ -85,7 +85,7 @@ var (
 	// cdkMountRoot matches the example stack's S3_MOUNT_ROOT.
 	cdkMountRoot = regexp.MustCompile(`export const S3_MOUNT_ROOT = '([^']*)';`)
 	// profileMountRoot matches the generated awsbatch profile's mount root.
-	profileMountRoot = regexp.MustCompile(`\n        params\.mro2nf_s3_mount = '([^']*)'\n        aws\.batch\.volumes = "\$\{params\.mro2nf_s3_mount\}:\$\{params\.mro2nf_s3_mount\}:ro"\n`)
+	profileMountRoot = regexp.MustCompile(`\n        params\.mro2nf_s3_mount = '([^']*)'\n        aws\.batch\.volumes = "\$\{params\.mro2nf_s3_mount\}:\$\{params\.mro2nf_s3_mount\}:ro" \+ `)
 )
 
 // TestCDKInstallsPinnedMountpoint: every instance of a deployment installs the

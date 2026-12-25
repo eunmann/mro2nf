@@ -9,17 +9,25 @@ import (
 )
 
 // postReaders is what a node's post writes for the nodes that read its
-// outs, beyond its own spec: the outputs a reader reads (postedOutputs);
+// outs, beyond its own spec: the outs items a reader reads (postedItems);
 // per root its outs fix the forks of, the root and the outer roots whose
 // forks it enumerates; each partner of its outputs; each disable binding
 // whose value it posts, with the roots that binding is forked on beyond
 // the node's. A task's cache key holds it, so a re-transpile that changes
 // it re-runs the node, whose cached post would write for the old readers.
 type postReaders struct {
-	Outs     []string  `json:"outs"`
+	Outs     []itemKey `json:"outs"`
 	Roots    []fedRoot `json:"roots"`
 	Partners []rootZip `json:"partners"`
 	Gates    []gateKey `json:"gates"`
+}
+
+// itemKey is an outs item and how its files differ from its declared type's
+// (types.Table.Narrows): what decides its content, whatever else changes in
+// its readers' types.
+type itemKey struct {
+	Name    string   `json:"name"`
+	Narrows []string `json:"narrows,omitempty"`
 }
 
 // rootKey is a fork root: its split, in Martian's JSON form of a call
@@ -32,12 +40,16 @@ type rootKey struct {
 	Outer []string         `json:"outer"`
 }
 
-// fedRoot is a root whose forks the post writes, and the types its fork
-// elements are read as, which decide the files each holds.
+// fedRoot is a root whose forks the post writes, the types its fork
+// elements are read as, which decide the files each holds, whether a node
+// gets the forks without them (BareDir), and whether one reads their count
+// (countedBy).
 type fedRoot struct {
-	Root  rootKey   `json:"root"`
-	Outer []rootKey `json:"outer"`
-	Reads []string  `json:"reads"`
+	Root    rootKey   `json:"root"`
+	Outer   []rootKey `json:"outer"`
+	Reads   []string  `json:"reads"`
+	Bare    bool      `json:"bare"`
+	Counted bool      `json:"counted"`
 
 	reads []syntax.Type
 }
@@ -60,20 +72,18 @@ type gateKey struct {
 }
 
 func (g *Graph) postReaders(st *syntax.CallGraphStage) (postReaders, error) {
-	out := postReaders{Outs: []string{}, Roots: []fedRoot{}, Partners: []rootZip{}, Gates: []gateKey{}}
+	out := postReaders{Outs: []itemKey{}, Roots: []fedRoot{}, Partners: []rootZip{}, Gates: []gateKey{}}
 
-	posted, err := g.postedOutputs(st)
-	if err != nil {
-		return postReaders{}, err
-	}
-
-	for _, p := range posted {
-		out.Outs = append(out.Outs, p.Id)
+	for _, it := range g.postedItems(st) {
+		out.Outs = append(out.Outs, itemKey{Name: it.name, Narrows: it.narrows})
 	}
 
 	for _, root := range g.writtenBy(st.Fqid) {
-		reads := g.ownReads[root.Fqid]
-		out.Roots = append(out.Roots, fedRoot{Root: g.rootKey(root), Outer: g.rootKeys(g.outerRoots(root)), Reads: typeNames(reads), reads: reads})
+		reads := g.own.types[root.Fqid]
+		out.Roots = append(out.Roots, fedRoot{
+			Root: g.rootKey(root), Outer: g.rootKeys(g.outerRoots(root)), Reads: typeNames(reads), reads: reads,
+			Bare: g.own.bare[root.Fqid], Counted: g.counted()[root.Fqid],
+		})
 	}
 
 	ps, err := g.partners(st.Fqid)

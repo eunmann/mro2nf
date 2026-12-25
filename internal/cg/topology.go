@@ -32,7 +32,8 @@ type Topology struct {
 // any fork and whose outs every consumer already reads as null. Zips are
 // the stage outputs it splits over one of its roots other than the one the
 // root's forks come from, each staged as the one partner element at its
-// index.
+// index. Elements are its roots whose fork elements it reads: of any other
+// it gets the fork alone (BareDir).
 // Preflights are the preflight stages every instance of it waits for, each
 // at every fork. Collapsible is whether an invocation's entry can fork it
 // on fewer of its roots (Source.Witness), where it runs once per fork of
@@ -44,6 +45,7 @@ type TopoNode struct {
 	Roots       []string `json:"roots"`
 	Reads       []Read   `json:"reads"`
 	Zips        []Zip    `json:"zips"`
+	Elements    []string `json:"elements"`
 	Gates       []Gate   `json:"gates"`
 	Preflights  []string `json:"preflights"`
 	Off         bool     `json:"off"`
@@ -51,14 +53,30 @@ type TopoNode struct {
 }
 
 // Zip is a node's split over its root Root of node Node's output Output,
-// which Node's post writes element by element (partner). Patterns, where
+// which Node's post writes element by element (partner). Outer are the
+// node's roots whose forks chose the row of the output it splits, the
+// outermost collection's first, none for the output itself. Patterns, where
 // set, limit it to the node's instances that read the output: those at the
 // elements that name it of a literal of stage outputs.
 type Zip struct {
 	Root     string        `json:"root"`
+	Outer    []string      `json:"outer,omitempty"`
 	Node     string        `json:"node"`
 	Output   string        `json:"output"`
 	Patterns []ReadPattern `json:"patterns,omitempty"`
+}
+
+// Dir names the dir of the partner elements z reads (PartnerDir).
+func (z Zip) Dir() string { return PartnerDir(z.Root, z.Node, z.Output, len(z.Outer)) }
+
+// Path are the node's roots at whose indices z reads its element, the
+// outermost collection's first.
+func (z Zip) Path() []string { return append(slices.Clone(z.Outer), z.Root) }
+
+// same reports whether z and o are the same elements read at the same
+// indices, whatever instances read them.
+func (z Zip) same(o Zip) bool {
+	return z.Dir() == o.Dir() && slices.Equal(z.Outer, o.Outer)
 }
 
 // Gate is a stage whose outs a disable binding of a node reads. Each fork
@@ -82,11 +100,14 @@ func GateToken(node string, gate Gate, key string) string {
 	return node + "@" + strings.Join(gate.Roots, ",") + "@" + key
 }
 
-// Read is the outs of one stage node a task stages: the named outputs, or
-// all of them when Fields is nil (a whole-call reference). Patterns are
-// the instances of the node each instance of the reader reads
-// (readPatterns), the instances any of them matches; with none, an instance
-// reads every instance of the node under the roots they share.
+// Read is the outs of one stage node a task stages: of each instance the
+// outs items Fields names (outsItem), each an output or a member of one, or
+// a root's counts, where Fields is nil. Patterns are the instances of the
+// node each instance of the reader reads those items of (readPatterns), the
+// instances any of them matches; with none, an instance reads every instance
+// of the node under the roots they share. A reader has a read of a node per
+// set of patterns it reads items of it by, each item in one of them. A read
+// of a root's counts names their node (CountNode).
 type Read struct {
 	Node     string        `json:"node"`
 	Fields   []string      `json:"fields"`
@@ -145,31 +166,9 @@ func (g *Graph) Topology() (Topology, error) {
 	}
 
 	t.Nodes = dependencyOrder(byID, t.Roots)
-	t.Outs = g.reads(g.outsExps()...)
+	t.Outs = g.outsReads().reads(nil)
 
 	return t, nil
-}
-
-// outsExps are what the pipeline outs read.
-func (g *Graph) outsExps() []syntax.Exp {
-	if ro := g.root.ResolvedOutputs(); ro != nil && ro.Exp != nil {
-		return []syntax.Exp{ro.Exp}
-	}
-
-	return nil
-}
-
-// readsOf are the reads of node's outs: by a stage node's bindings
-// (nodeReads) or by the pipeline outs (Topology.Outs).
-func (g *Graph) readsOf(node string) []Read {
-	all := g.reads(g.outsExps()...)
-
-	for _, fqid := range slices.Sorted(maps.Keys(g.stages)) {
-		r, _ := g.nodeReads(g.stages[fqid])
-		all = append(all, r...)
-	}
-
-	return slices.DeleteFunc(all, func(r Read) bool { return r.Node != node })
 }
 
 func (g *Graph) topoRoot(root *syntax.CallGraphStage) (TopoRoot, error) {
@@ -323,7 +322,8 @@ func (g *Graph) topoNode(st *syntax.CallGraphStage) (TopoNode, error) {
 		return TopoNode{}, err
 	}
 
-	n.Reads, n.Zips = g.nodeReads(st)
+	n.Reads, n.Zips = g.nodeReads(st), g.nodeZips(st)
+	n.Elements = g.ownElements(st)
 	n.Preflights = g.preflights(st)
 
 	gates, err := g.gates(st)
@@ -344,27 +344,33 @@ func (g *Graph) topoNode(st *syntax.CallGraphStage) (TopoNode, error) {
 // nodeReads are the stage outs st's bindings read, and the instances they
 // read, less the splits a staged element serves: of the output a stage-fed
 // root's forks come from (the root's fork element), and of any other stage
-// output (its partner element, one of the zips). A disable binding's split
+// output (its partner element, nodeZips). A disable binding's split
 // is served alike, so an enabled fork the driver let through re-resolves
-// its gate from one element, not the gating stage's whole output.
-func (g *Graph) nodeReads(st *syntax.CallGraphStage) ([]Read, []Zip) {
-	fields := map[string]map[string]bool{}
+// its gate from one element, not the gating stage's whole output. Of a
+// collection it only counts the forks of, it reads their counts.
+func (g *Graph) nodeReads(st *syntax.CallGraphStage) []Read {
+	items, patterns := g.stageReads(st)
+
+	return items.reads(patterns)
+}
+
+// stageReads are the outs items st's bindings read of each node, and the
+// instances of it they read them of.
+func (g *Graph) stageReads(st *syntax.CallGraphStage) (readItems, *readPatterns) {
+	items := readItems{}
 	patterns := g.readPatternsOf(st)
-	w := bindingWalk{g: g, reader: g.readerSplitsOf(st), visit: func(ref *syntax.RefExp, ctx []splitCtx) {
-		addRead(fields, ref)
-		patterns.ref(ref, ctx)
+	w := bindingWalk{g: g, reader: g.readerSplitsOf(st), visit: func(ref readRef, ctx []splitCtx) {
+		patterns.items(ref.exp, items.add(g, ref), ctx)
+	}, count: func(root *syntax.CallGraphStage, ref *syntax.RefExp, ctx []splitCtx) {
+		items[CountNode(root.Fqid)] = nil
+		patterns.count(root, ref, ctx)
 	}}
 
-	for _, e := range bindings(st) {
+	for _, e := range g.typedBindings(st) {
 		w.exp(e, nil)
 	}
 
-	reads := readList(fields)
-	for i := range reads {
-		reads[i].Patterns = patterns.of(reads[i].Node)
-	}
-
-	return reads, g.nodeZips(st)
+	return items, patterns
 }
 
 // nodeZips are the stage outputs st zips, in partner dir order.
@@ -373,25 +379,29 @@ func (g *Graph) nodeZips(st *syntax.CallGraphStage) []Zip {
 	zips := map[string]Zip{}
 
 	g.zipsOf(st, func(p partner, ctx []splitCtx) {
-		dir := p.dir()
-		if at[dir] == nil {
-			at[dir] = &aligner{}
-			zips[dir] = Zip{Root: p.root.Fqid, Node: p.ref.Id, Output: p.ref.OutputId}
+		z := Zip{Root: p.root.Fqid, Node: p.ref.Id, Output: p.ref.OutputId}
+		if len(p.outer) > 0 {
+			z.Outer = fqids(p.outer)
 		}
 
-		at[dir].ref(p.ref, ctx)
+		k := strings.Join(append(z.Path(), z.Dir()), "\x00")
+		if at[k] == nil {
+			at[k], zips[k] = &aligner{}, z
+		}
+
+		at[k].ref(p.ref, ctx)
 	})
 
-	for dir, z := range zips {
-		z.Patterns = at[dir].patterns()
-		zips[dir] = z
+	for k, z := range zips {
+		z.Patterns = at[k].patterns()
+		zips[k] = z
 	}
 
 	return slices.SortedFunc(maps.Values(zips), compareZips)
 }
 
 func compareZips(a, b Zip) int {
-	return strings.Compare(PartnerDir(a.Root, a.Node, a.Output), PartnerDir(b.Root, b.Node, b.Output))
+	return cmp.Or(strings.Compare(a.Dir(), b.Dir()), slices.Compare(a.Outer, b.Outer))
 }
 
 // elementwise fails where a split over a root of st several stages feed
@@ -400,13 +410,13 @@ func compareZips(a, b Zip) int {
 func (g *Graph) elementwise(st *syntax.CallGraphStage) error {
 	var bad *syntax.CallGraphStage
 
-	w := bindingWalk{g: g, reader: g.readerSplitsOf(st), visit: func(*syntax.RefExp, []splitCtx) {}, whole: func(root *syntax.CallGraphStage) {
+	w := bindingWalk{g: g, reader: g.readerSplitsOf(st), visit: func(readRef, []splitCtx) {}, whole: func(root *syntax.CallGraphStage) {
 		if bad == nil && len(g.rootCountRefs(root)) > 1 {
 			bad = root
 		}
 	}}
 
-	for _, e := range bindings(st) {
+	for _, e := range g.typedBindings(st) {
 		w.exp(e, nil)
 	}
 
@@ -418,24 +428,22 @@ func (g *Graph) elementwise(st *syntax.CallGraphStage) error {
 		ErrShapeUnsupported, bad.Fqid, strings.Join(g.rootCountRefs(bad), " and "), st.Fqid)
 }
 
-// bindings are st's input bindings, in input order, then its disable
-// bindings.
-func bindings(st *syntax.CallGraphStage) []syntax.Exp {
-	var out []syntax.Exp
-
-	for _, k := range slices.Sorted(maps.Keys(st.ResolvedInputs())) {
-		out = append(out, st.ResolvedInputs()[k].Exp)
-	}
-
-	return append(out, st.Disabled()...)
-}
-
-// walkSplits calls visit on every split in e.
-func walkSplits(e syntax.Exp, visit func(*syntax.SplitExp)) {
+// walkSplits calls visit on every split in e, but, of what a split visit
+// returns false for takes its elements from (splitSourceOf), only on those in
+// the gates.
+func walkSplits(e syntax.Exp, visit func(*syntax.SplitExp) bool) {
 	switch x := e.(type) {
 	case *syntax.SplitExp:
-		visit(x)
-		walkSplits(x.Value, visit)
+		if visit(x) {
+			walkSplits(x.Value, visit)
+
+			return
+		}
+
+		src, _ := splitSourceOf(x.Value)
+		for _, gate := range src.gates {
+			walkSplits(gate, visit)
+		}
 	case *syntax.ArrayExp:
 		for _, v := range x.Value {
 			walkSplits(v, visit)
@@ -550,11 +558,11 @@ func (g *Graph) soleRef(st *syntax.CallGraphStage, d syntax.Exp, refs []string) 
 // roots, whichever of its splits a staged element serves.
 func (g *Graph) patternsIn(st *syntax.CallGraphStage, e syntax.Exp) *readPatterns {
 	ps := g.readPatternsOf(st)
-	w := bindingWalk{g: g, visit: ps.ref, reader: &readerSplits{
+	w := bindingWalk{g: g, visit: func(ref readRef, ctx []splitCtx) { ps.ref(ref.exp, ctx) }, reader: &readerSplits{
 		own:    st.ForkRoots(),
 		served: func(*syntax.SplitExp) bool { return false },
 	}}
-	w.exp(e, nil)
+	w.exp(boundExp{exp: e}, nil)
 
 	return ps
 }
@@ -702,49 +710,6 @@ func alignGate(st, up *syntax.CallGraphStage, d syntax.Exp, ps []ReadPattern) (m
 	return align, known, nil
 }
 
-// reads are the stage outs exps read.
-func (g *Graph) reads(exps ...syntax.Exp) []Read {
-	fields := map[string]map[string]bool{}
-	w := bindingWalk{g: g, visit: func(ref *syntax.RefExp, _ []splitCtx) { addRead(fields, ref) }}
-
-	for _, e := range exps {
-		w.exp(e, nil)
-	}
-
-	return readList(fields)
-}
-
-// readList lists the reads fields records, by node.
-func readList(fields map[string]map[string]bool) []Read {
-	out := make([]Read, 0, len(fields))
-
-	for _, node := range slices.Sorted(maps.Keys(fields)) {
-		r := Read{Node: node}
-		if !fields[node][""] {
-			r.Fields = slices.Sorted(maps.Keys(fields[node]))
-		}
-
-		out = append(out, r)
-	}
-
-	return out
-}
-
-// addRead records the top-level output a reference reads, "" for the whole
-// call.
-func addRead(fields map[string]map[string]bool, ref *syntax.RefExp) {
-	if ref.Kind == syntax.KindSelf {
-		return
-	}
-
-	if fields[ref.Id] == nil {
-		fields[ref.Id] = map[string]bool{}
-	}
-
-	field, _, _ := strings.Cut(ref.OutputId, ".")
-	fields[ref.Id][field] = true
-}
-
 // errUncovered reports a run's call graph that holds what the witness's
 // lacks, which the transpiled project has no task or channel for.
 var errUncovered = errors.New("the invocation's call graph is not within the transpiled one")
@@ -785,9 +750,9 @@ func (t Topology) Covers(r Topology) error {
 }
 
 // withVariant is t with what v, another invocation's topology, holds that t
-// lacks: the reads of each node v runs at some fork and t holds, and of the
-// pipeline outs, a read of a node t's reader reads too widened to v's fields
-// and instances; whether v forks a node on fewer of its roots
+// lacks: the fork elements and the reads of each node v runs at some fork
+// and t holds, and the reads of the pipeline outs, a read of a node t's
+// reader reads too widened to v's fields and instances; whether v forks a node on fewer of its roots
 // (Collapsible); and of each root stages fix the forks of in t, whether PLAN
 // writes any of v's (Entry).
 func (t Topology) withVariant(v Topology) Topology {
@@ -814,6 +779,9 @@ func (t Topology) withVariant(v Topology) Topology {
 
 		n := &t.Nodes[x]
 		n.Reads = mergeReads(n.Reads, vn.Reads, sh)
+		n.Elements = slices.DeleteFunc(slices.Clone(n.Roots), func(r string) bool {
+			return !slices.Contains(n.Elements, r) && !slices.Contains(vn.Elements, r)
+		})
 		n.Collapsible = n.Collapsible || (len(vn.Roots) < len(n.Roots) && subset(n.Roots, vn.Roots))
 	}
 
@@ -822,43 +790,39 @@ func (t Topology) withVariant(v Topology) Topology {
 	return t
 }
 
-// mergeReads is have with each read of want it does not cover (readsCovered
-// in sh) added, or merged into its read of the same node.
+// mergeReads is have with each item want reads that it does not cover
+// (readsCovered in sh) added, at the instances want reads it at too.
 func mergeReads(have, want []Read, sh shape) []Read {
-	for _, w := range want {
-		if readsCovered(have, []Read{w}, sh) {
-			continue
+	if readsCovered(have, want, sh) {
+		return have
+	}
+
+	all := patternsOf(have)
+
+	for node, items := range patternsOf(want) {
+		if all[node] == nil {
+			all[node] = map[string][]ReadPattern{}
 		}
 
-		i := slices.IndexFunc(have, func(h Read) bool { return h.Node == w.Node })
-		if i < 0 {
-			have = append(have, w)
-
-			continue
-		}
-
-		h := &have[i]
-		if h.Fields != nil && w.Fields != nil {
-			fields := append(slices.Clone(h.Fields), w.Fields...)
-			slices.Sort(fields)
-			h.Fields = slices.Compact(fields)
-		} else {
-			h.Fields = nil
-		}
-
-		if h.Patterns != nil && w.Patterns != nil {
-			h.Patterns = append(h.Patterns, w.Patterns...)
-		} else {
-			h.Patterns = nil
+		for item, ps := range items {
+			switch had, ok := all[node][item]; {
+			case !ok:
+				all[node][item] = ps
+			case sh.patternsCovered(had, ps, node):
+			case ps == nil:
+				all[node][item] = nil
+			default:
+				all[node][item] = append(slices.Clone(had), ps...)
+			}
 		}
 	}
 
-	return have
+	return all.reads()
 }
 
 // shape is what an invocation's call graph fixes that its read patterns
-// mean at: the roots each node is forked on, the roots of exactly one fork,
-// and those of none.
+// mean at: the roots each node is forked on, a root's counts' node on its
+// outer roots, the roots of exactly one fork, and those of none.
 type shape struct {
 	roots  map[string][]string
 	single map[string]bool
@@ -873,6 +837,7 @@ func shapeOf(r Topology) shape {
 	}
 
 	for _, rr := range r.Roots {
+		sh.roots[CountNode(rr.Fqid)] = rr.Outer
 		sh.single[rr.Fqid] = rr.Single
 		sh.empty[rr.Fqid] = rr.Empty
 	}
@@ -948,6 +913,8 @@ func (t Topology) coverNodes(rs []TopoNode, sh shape) ([]error, map[string]bool)
 			errs = append(errs, fmt.Errorf("%w: %s reads %v and is gated by %v, beyond %v and %v", errUncovered, rn.Fqid, rn.Reads, rn.Gates, n.Reads, n.Gates))
 		case !zipsCovered(n.Zips, rn.Zips, sh) || !subset(n.Preflights, rn.Preflights):
 			errs = append(errs, fmt.Errorf("%w: %s zips %v and waits for %v, beyond %v and %v", errUncovered, rn.Fqid, rn.Zips, rn.Preflights, n.Zips, n.Preflights))
+		case !subset(n.Elements, rn.Elements):
+			errs = append(errs, fmt.Errorf("%w: %s reads the elements of %v, beyond %v", errUncovered, rn.Fqid, rn.Elements, n.Elements))
 		}
 
 		for _, root := range rn.Roots {
@@ -966,18 +933,21 @@ func (n TopoNode) runs(r TopoNode) bool {
 		(slices.Equal(n.Roots, r.Roots) || (n.Collapsible && subset(n.Roots, r.Roots)))
 }
 
-// readsCovered reports whether each of want is a read of have, of no more
-// fields, and of no instances but those have's patterns, which the
-// transpiled project joins it by, give in the invocation sh.
+// readsCovered reports whether have reads each item want does, at no fewer
+// instances than want by the patterns of the item, which the transpiled
+// project joins it by, in the invocation sh.
 func readsCovered(have, want []Read, sh shape) bool {
-	for _, w := range want {
-		i := slices.IndexFunc(have, func(h Read) bool { return h.Node == w.Node })
-		if i < 0 || (have[i].Fields != nil && (w.Fields == nil || !subset(have[i].Fields, w.Fields))) {
+	hs := patternsOf(have)
+
+	for node, items := range patternsOf(want) {
+		if hs[node] == nil {
 			return false
 		}
 
-		if !sh.patternsCovered(have[i].Patterns, w.Patterns, w.Node) {
-			return false
+		for item, ps := range items {
+			if had, ok := hs[node][item]; !ok || !sh.patternsCovered(had, ps, node) {
+				return false
+			}
 		}
 	}
 
@@ -988,7 +958,7 @@ func readsCovered(have, want []Read, sh shape) bool {
 func zipsCovered(have, want []Zip, sh shape) bool {
 	return !slices.ContainsFunc(want, func(w Zip) bool {
 		return !slices.ContainsFunc(have, func(h Zip) bool {
-			return h.Root == w.Root && h.Node == w.Node && h.Output == w.Output && sh.patternsCovered(h.Patterns, w.Patterns, w.Node)
+			return h.same(w) && sh.patternsCovered(h.Patterns, w.Patterns, w.Node)
 		})
 	})
 }
@@ -1083,11 +1053,17 @@ func dependencyOrder(nodes map[string]TopoNode, roots []TopoRoot) []TopoNode {
 
 		done[id] = true
 
+		counted := []string{}
+
 		for _, r := range n.Reads {
-			visit(r.Node)
+			if root, ok := CountRoot(r.Node); ok {
+				counted = append(counted, root)
+			} else {
+				visit(r.Node)
+			}
 		}
 
-		for _, r := range n.Roots {
+		for _, r := range slices.Concat(n.Roots, counted) {
 			for _, p := range producers[r] {
 				visit(p)
 			}

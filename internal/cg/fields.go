@@ -13,98 +13,105 @@ import (
 	"github.com/martian-lang/martian/martian/syntax"
 )
 
-// writeFields writes the posted instance's outs a reader reads
-// (postedOutputs) output by output: one that holds no file and is small
-// (valueRecord) as a record in the spec's Values file, which the driver
-// carries as a value, and any other as a stamped bundle under the spec's
-// Fields dir, <output>/ (PathName), holding that output's value and only its files,
-// but those it names by reference, whose records the spec's FieldRefs file
-// receives.
-func (g *Graph) writeFields(in Instance, s *stagedStore, spec PostSpec) error {
-	st, err := g.Stage(in.Node)
+// fieldWriter writes the outs items of the posted instance in: their value
+// records, the references of their bundles, and staged, what the task
+// staged and the leaves of the bundles written so far, which a later one
+// names by reference.
+type fieldWriter struct {
+	g      *Graph
+	in     Instance
+	spec   PostSpec
+	staged shim.Staged
+	values []string
+	refs   []string
+}
+
+// writeFields writes the outs items of the posted instance a reader reads
+// (postedItems): one that names no file and is small (valueRecord) as a
+// record in the spec's Values file, which the driver carries as a value, and
+// any other as a stamped bundle under the spec's Fields dir, <item>/,
+// holding that item's value and only its files, but those it names by
+// reference, whose records the spec's FieldRefs file receives: of the files
+// two items share, the later names the earlier's. It returns what the task
+// staged and the leaves of the bundles it wrote.
+func (g *Graph) writeFields(s *stagedStore, spec PostSpec) (shim.Staged, error) {
+	st, err := g.Stage(spec.Instance.Node)
 	if err != nil {
-		return err
+		return shim.Staged{}, err
 	}
 
-	outs, err := s.outs(st, in.Fork)
+	outs, err := s.outs(st, spec.Instance.Fork, "", nil)
 	if err != nil {
-		return err
+		return shim.Staged{}, err
 	}
 
-	params, err := g.postedOutputs(st)
-	if err != nil {
-		return err
-	}
+	w := &fieldWriter{g: g, in: spec.Instance, spec: spec, staged: spec.Staged}
+	decoded := map[string]any{}
 
-	var values, refs []string
+	for _, it := range g.postedItems(st) {
+		id := it.view.Param.Id
 
-	for _, p := range params {
-		var v any
-
-		if raw, ok := outs[p.Id]; ok {
-			if v, err = types.DecodeJSON(raw); err != nil {
-				return fmt.Errorf("decode %s output %s: %w", st.Fqid, p.Id, err)
+		if raw, ok := outs[id]; ok && decoded[id] == nil {
+			if decoded[id], err = types.DecodeJSON(raw); err != nil {
+				return shim.Staged{}, fmt.Errorf("decode %s output %s: %w", st.Fqid, id, err)
 			}
 		}
 
-		rec, isValue, err := g.valueRecord(in, p, v)
-		if err != nil {
-			return fmt.Errorf("%s output %s: %w", st.Fqid, p.Id, err)
+		if err := w.write(it, decoded[id]); err != nil {
+			return shim.Staged{}, fmt.Errorf("write %s of %s: %w", it.name, st.Fqid, err)
 		}
-
-		if isValue {
-			values = append(values, rec)
-
-			continue
-		}
-
-		fd := filepath.Join(spec.Fields, PathName(p.Id))
-
-		if err := stampPosted(fd, in); err != nil {
-			return err
-		}
-
-		named, err := shim.WriteItem(fd, map[string]any{p.Id: v}, []*syntax.StructMember{p}, g.Table(), spec.Opts, spec.Staged)
-		if err != nil {
-			return fmt.Errorf("write %s output %s: %w", st.Fqid, p.Id, err)
-		}
-
-		refs = append(refs, shim.RefRecords(fd, named)...)
 	}
 
-	if err := fileio.Write(spec.FieldRefs, []byte(shim.JoinRefs(refs))); err != nil {
-		return fmt.Errorf("post fields: %w", err)
+	if err := fileio.Write(spec.FieldRefs, []byte(shim.JoinRefs(w.refs))); err != nil {
+		return shim.Staged{}, fmt.Errorf("post fields: %w", err)
 	}
 
-	if err := fileio.Write(spec.Values, []byte(strings.Join(values, " "))); err != nil {
-		return fmt.Errorf("post fields: %w", err)
+	if err := fileio.Write(spec.Values, []byte(strings.Join(w.values, " "))); err != nil {
+		return shim.Staged{}, fmt.Errorf("post fields: %w", err)
+	}
+
+	return w.staged, nil
+}
+
+// write writes the item it of v, the whole value of its output.
+func (w *fieldWriter) write(it outsItem, v any) error {
+	v, err := w.g.Table().Prune(v, it.view)
+	if err != nil {
+		return fmt.Errorf("prune: %w", err)
+	}
+
+	rec, isValue, err := w.g.valueRecord(w.in, it, v)
+	if err != nil {
+		return err
+	}
+
+	if isValue {
+		w.values = append(w.values, rec)
+
+		return nil
+	}
+
+	dir := filepath.Join(w.spec.Fields, it.name)
+
+	if err := stampPosted(dir, w.in, it.name); err != nil {
+		return err
+	}
+
+	opts, p := w.spec.Opts, it.view.Param
+	opts.ReadAs = it.readAs()
+
+	named, err := shim.WriteItem(dir, map[string]any{p.Id: v}, []*syntax.StructMember{p}, w.g.Table(), opts, w.staged)
+	if err != nil {
+		return fmt.Errorf("write bundle: %w", err)
+	}
+
+	w.refs = append(w.refs, shim.RefRecords(dir, named)...)
+
+	if w.staged, err = w.staged.Own(dir); err != nil {
+		return fmt.Errorf("index bundle: %w", err)
 	}
 
 	return nil
-}
-
-// postedOutputs are the out params of st's stage, in its order, that a
-// reader reads (readsOf), every one where a reader reads the whole call. A
-// post writes these alone: no task stages any other.
-func (g *Graph) postedOutputs(st *syntax.CallGraphStage) ([]*syntax.StructMember, error) {
-	params, err := g.Params(st.Call().DecId, types.RoleOut)
-	if err != nil {
-		return nil, fmt.Errorf("out params of %s: %w", st.Fqid, err)
-	}
-
-	read := map[string]bool{}
-
-	for _, r := range g.readsOf(st.Fqid) {
-		if r.Fields == nil {
-			return params, nil
-		}
-
-		for _, f := range r.Fields {
-			read[f] = true
-		}
-	}
-
-	return slices.DeleteFunc(params, func(p *syntax.StructMember) bool { return !read[p.Id] }), nil
 }
 
 // writeGates writes to path the instances the posted instance disables, as

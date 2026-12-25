@@ -85,7 +85,7 @@ func (t *Table) schema(typ syntax.Type) (*Schema, error) {
 	case *syntax.UserType:
 		return &Schema{Type: JSONString, Format: formatFile}, nil
 	case *syntax.ArrayType:
-		items, err := t.schema(t.elemType(tt))
+		items, err := t.schema(t.Elem(tt))
 		if err != nil {
 			return nil, err
 		}

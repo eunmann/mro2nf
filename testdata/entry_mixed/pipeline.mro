@@ -1,0 +1,61 @@
+# Map calls within map calls over a literal of a stage's collection and an
+# entry input: PLAN writes the forks the input fixes, and LIST the others.
+# TestEntryFilesOfPartlyFedForks runs it over files.
+filetype txt;
+
+stage LIST(
+    in  int   n,
+    out txt[] fs,
+    src py    "stages/list",
+)
+
+stage TWO(
+    in  txt    f,
+    in  txt    g,
+    out string s,
+    src py     "stages/two",
+)
+
+pipeline EACH(
+    in  txt[]    fs,
+    in  txt      ref,
+    out string[] ss,
+)
+{
+    map call TWO(
+        f = split self.fs,
+        g = self.ref,
+    )
+
+    return (
+        ss = TWO.s,
+    )
+}
+
+pipeline ENTRY_MIXED(
+    in  txt[]      xs,
+    in  txt        ref,
+    out string[][] ss,
+)
+{
+    call LIST(
+        n = 2,
+    )
+
+    map call EACH(
+        fs  = split [
+            LIST.fs,
+            self.xs,
+        ],
+        ref = self.ref,
+    )
+
+    return (
+        ss = EACH.ss,
+    )
+}
+
+call ENTRY_MIXED(
+    xs  = [],
+    ref = null,
+)

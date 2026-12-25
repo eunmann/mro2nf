@@ -54,9 +54,10 @@ type PostSpec struct {
 	// as values, whose records ForkValues receives, space-separated (item).
 	// ForkRefs receives the references of their bundles (shim.RefRecords).
 	Forks, ForkValues, ForkRefs string
-	// Fields is the dir that receives one stamped bundle per output, named
-	// by it, so a consumer stages only the outputs it reads, but for the
-	// outputs carried as values, whose records Values receives,
+	// Fields is the dir that receives one stamped bundle per outs item, an
+	// output or the member of one a reader reads (postedItems), named by it,
+	// so a consumer stages only the files of what it reads, but for the
+	// items carried as values, whose records Values receives,
 	// space-separated (valueRecord). FieldRefs receives the references of
 	// the bundles (shim.RefRecords).
 	Fields, Values, FieldRefs string
@@ -65,8 +66,8 @@ type PostSpec struct {
 	Gates string
 }
 
-// Post checks the instance's outs as mrp does, and writes the outs field
-// by field, then each fork of every root this stage feeds and each element
+// Post checks the instance's outs as mrp does, and writes the outs item
+// by item, then each fork of every root this stage feeds and each element
 // of every output a partner reads as a dir under Forks or as a value
 // record in ForkValues (item), plus each such output's absent record as a
 // value record, and, when asked, the gates the outs set. An element names
@@ -81,11 +82,12 @@ func (g *Graph) Post(spec PostSpec) error {
 		return err
 	}
 
-	if err := g.writeFields(spec.Instance, s, spec); err != nil {
+	staged, err := g.writeFields(s, spec)
+	if err != nil {
 		return err
 	}
 
-	if err := g.writeForks(spec, s); err != nil {
+	if err := g.writeForks(spec, s, staged); err != nil {
 		return err
 	}
 
@@ -157,35 +159,19 @@ func (g *Graph) addGateOuts(s *stagedStore, spec PostSpec) error {
 	}
 
 	for _, id := range nodes {
-		st, err := g.Stage(id)
-		if err != nil {
-			return err
-		}
-
-		for _, f := range up.forks[id] {
-			outs, err := up.outs(st, f)
-			if err != nil {
-				return fmt.Errorf("post gates: %w", err)
-			}
-
-			s.addOuts(Instance{Node: id, Fork: f}, outs)
-		}
+		s.addAll(up, id)
 	}
 
 	return nil
 }
 
 // writeForks writes the posted instance's fork and partner elements, each
-// file the outs bundles under spec's Fields hold named by reference.
-func (g *Graph) writeForks(spec PostSpec, s *stagedStore) error {
-	staged, err := spec.Staged.Own(spec.Fields)
-	if err != nil {
-		return fmt.Errorf("post forks: %w", err)
-	}
-
+// file of a bundle in staged, the outs bundles under spec's Fields among
+// them, named by reference.
+func (g *Graph) writeForks(spec PostSpec, s *stagedStore, staged shim.Staged) error {
 	var recs, refs []string
 
-	w := forkWriter{r: &resolver{g: g, st: s}, node: spec.Instance.Node, dir: spec.Forks, tbl: g.Table(), opts: spec.Opts, staged: staged, values: true, recs: &recs, refs: &refs}
+	w := forkWriter{r: &resolver{g: g, st: s}, node: spec.Instance.Node, dir: spec.Forks, tbl: g.Table(), opts: spec.Opts, staged: staged, values: true, recs: &recs, refs: &refs, rows: map[string]indexed{}}
 	if err := w.posted(spec.Instance); err != nil {
 		return err
 	}
@@ -249,7 +235,7 @@ func (g *Graph) sortedRoots() []*syntax.CallGraphStage {
 // as at mrp's default enforcement level. mrp's --strict mode is not
 // supported.
 func (r *resolver) verifyOutput(st *syntax.CallGraphStage, fork Fork) error {
-	outs, err := r.st.outs(st, fork)
+	outs, err := r.st.outs(st, fork, "", nil)
 	if err != nil {
 		return err
 	}
@@ -267,9 +253,11 @@ func (r *resolver) verifyOutput(st *syntax.CallGraphStage, fork Fork) error {
 // ordinals of any outer parts the producer does not fix, joined by dots.
 // Of a root several write, it writes those of node (Graph.writes), "" for
 // PLAN. Without values, each is a dir of its fork record. With values, each
-// carries the fork's element of the source collection too, and is written
-// as its readers get it (item), a dir, whose files opts treats, those of
-// staged named by reference in refs (shim.RefRecords), or one of recs.
+// that a node reads the fork's element of the source collection from
+// carries it too, and is written as its readers get it (item), a dir, whose
+// files opts treats, those of staged named by reference in refs
+// (shim.RefRecords), or one of recs. Rows are the rows of the source
+// collections decoded so far (row).
 type forkWriter struct {
 	r      *resolver
 	node   string
@@ -280,6 +268,7 @@ type forkWriter struct {
 	values bool
 	recs   *[]string
 	refs   *[]string
+	rows   map[string]indexed
 }
 
 // counted is a fork and the fork count of each of its parts.
@@ -347,7 +336,7 @@ func (w forkWriter) elements(root *syntax.CallGraphStage, outerAt counted, names
 	var (
 		c      indexed
 		idx    []syntax.CollectionIndex
-		source *syntax.RefExp
+		source *splitSource
 		err    error
 	)
 
@@ -367,38 +356,74 @@ func (w forkWriter) elements(root *syntax.CallGraphStage, outerAt counted, names
 		return fmt.Errorf("forks of %s: %w", root.Fqid, err)
 	}
 
-	var typ elementType
+	el := elementWriter{forkWriter: w, root: root.Fqid}
+	if reads := w.r.g.own.types[root.Fqid]; source != nil && len(reads) > 0 {
+		el.source = &c
 
-	if source != nil {
-		if typ, err = w.r.g.elementType(source, w.r.g.ownReads[root.Fqid]); err != nil {
+		if el.typ, err = w.r.g.elementType(source.ref, len(source.outer), reads); err != nil {
 			return err
 		}
 	}
 
 	for i, ix := range idx {
-		name := elementName(names, i, len(idx), ix)
 		at := outerAt.with(Part{Root: root, Index: ix}, len(idx))
-		rec := Element{Fork: at.fork, Lens: at.lens, Position: i}.encode()
-
-		if source == nil {
-			if err := fileio.WriteJSON(filepath.Join(w.dir, root.Fqid, name, elementFile), rec); err != nil {
-				return fmt.Errorf("fork %d of %s: %w", i, root.Fqid, err)
-			}
-
-			continue
-		}
-
-		el, err := c.at(ix)
-		if err != nil {
-			return fmt.Errorf("fork %d of %s: %w", i, root.Fqid, err)
-		}
-
-		if err := w.item(root.Fqid, name, el, typ, valueJSON{Fork: &rec}); err != nil {
+		if err := el.write(elementName(names, i, len(idx), ix), ix, Element{Fork: at.fork, Lens: at.lens, Position: i}); err != nil {
 			return fmt.Errorf("fork %d of %s: %w", i, root.Fqid, err)
 		}
 	}
 
-	return nil
+	if !w.values {
+		return nil
+	}
+
+	return w.count(root, outer, names, idx)
+}
+
+// elementWriter writes the fork elements of root under one fork of its
+// outer roots. Their values are those of source, of type typ, where a node
+// reads them and the posting instance's outs hold them.
+type elementWriter struct {
+	forkWriter
+
+	root   string
+	source *indexed
+	typ    elementType
+}
+
+// BareDir names the dir of root's fork records without their elements,
+// which the nodes forked on root that do not read them get: an element can
+// be a row of files each of the row's own forks would stage.
+func BareDir(root string) string { return root + "@fork" }
+
+// write writes the fork el at ix as its readers get it, named name: with
+// its element of the source, without it (BareDir), or both.
+func (w elementWriter) write(name string, ix syntax.CollectionIndex, el Element) error {
+	rec := el.encode()
+
+	if !w.values {
+		if err := fileio.WriteJSON(filepath.Join(w.dir, w.root, name, elementFile), rec); err != nil {
+			return fmt.Errorf("write fork record: %w", err)
+		}
+
+		return nil
+	}
+
+	if w.source == nil || w.r.g.own.bare[w.root] {
+		if err := w.record(BareDir(w.root)+"/"+name, valueJSON{Fork: &rec, Bare: true}); err != nil {
+			return err
+		}
+	}
+
+	if w.source == nil {
+		return nil
+	}
+
+	v, err := w.source.at(ix)
+	if err != nil {
+		return err
+	}
+
+	return w.item(w.root, name, v, w.typ, valueJSON{Fork: &rec})
 }
 
 // item writes el, an element of type typ that rec names, as a reader gets
@@ -464,23 +489,98 @@ func (w forkWriter) record(name string, rec valueJSON) error {
 
 // source is root's collection under outer, as core expands a fork from a
 // stage's outs (core/fork.go:1582-1657), when it is the posting producer's
-// own output (ownSource), and that output: its elements are what the post
-// writes. It is nil for any other source, whose forks the post writes as
-// records only.
-func (w forkWriter) source(root *syntax.CallGraphStage, outer Fork) (indexed, *syntax.RefExp, error) {
-	ref, own, err := w.r.ownSource(root, outer)
+// own output, or a row of it (ownSource), and that output: its elements are
+// what the post writes. It is nil for any other source, whose forks the
+// post writes as records only, and for a row the output lacks, which core's
+// expansion fails on.
+func (w forkWriter) source(root *syntax.CallGraphStage, outer Fork) (indexed, *splitSource, error) {
+	src, own, err := w.r.ownSource(root, outer)
 	if err != nil || !own {
 		return indexed{}, nil, err
 	}
 
-	v, err := w.r.resolveRef(ref, nil, outer)
-	if err != nil {
+	over := make(Fork, len(src.outer))
+
+	for i, call := range src.outer {
+		p, ok := outer.part(call)
+		if !ok {
+			return indexed{}, nil, nil
+		}
+
+		over[i] = p
+	}
+
+	c, held, err := w.row(refAt{src.ref, outer}, over, root)
+	if err != nil || !held {
 		return indexed{}, nil, err
 	}
 
-	c, err := indexedOf(v, root.Split().Source.CallMode())
+	return c, &src, nil
+}
 
-	return c, ref, err
+// refAt is a reference to a stage output as a fork reads it.
+type refAt struct {
+	ref  *syntax.RefExp
+	fork Fork
+}
+
+// row is the row of o's output at the indices of over, the outermost
+// collection's first, which root's forks split, and false for one the
+// output lacks. Each row is decoded once: a post writing the forks under
+// every fork of an outer root would otherwise decode the output at each.
+func (w forkWriter) row(o refAt, over Fork, root *syntax.CallGraphStage) (indexed, bool, error) {
+	up, err := w.r.g.Stage(o.ref.Id)
+	if err != nil {
+		return indexed{}, false, err
+	}
+
+	from, err := o.fork.project(up.ForkRoots(), o.ref.Forks)
+	if err != nil {
+		return indexed{}, false, fmt.Errorf("ref %s.%s: %w", o.ref.Id, o.ref.OutputId, err)
+	}
+
+	key := strings.Join([]string{root.Fqid, o.ref.Id + "." + o.ref.OutputId, from.key(), over.key()}, "\x00")
+	if c, ok := w.rows[key]; ok {
+		return c, true, nil
+	}
+
+	v, held, err := w.rowValue(o, over)
+	if err != nil || !held {
+		return indexed{}, false, err
+	}
+
+	c, err := indexedOf(v, root.Split().Source.CallMode())
+	if err != nil {
+		return indexed{}, false, err
+	}
+
+	w.rows[key] = c
+
+	return c, true, nil
+}
+
+// rowValue is what row decodes: o's output, or its row's element at the
+// last index of over.
+func (w forkWriter) rowValue(o refAt, over Fork) (json.Marshaler, bool, error) {
+	if len(over) == 0 {
+		v, err := w.r.resolveRef(o.ref, nil, o.fork)
+
+		return v, err == nil, err
+	}
+
+	last := over[len(over)-1]
+
+	c, held, err := w.row(o, over[:len(over)-1], last.Root)
+	if err != nil || !held || c.null {
+		return nil, false, err
+	}
+
+	v, err := c.at(last.Index)
+	if errors.Is(err, errNoElement) {
+		return nil, false, nil
+	}
+
+	return v, err == nil, err
 }
 
 // elementName names fork i of n at ix under the outer ordinals names. A map

@@ -119,7 +119,7 @@ func TestEmitMountsS3InputsOnAWSBatch(t *testing.T) {
 		t.Fatalf("nextflow.config has no awsbatch profile:\n%s", cfg)
 	}
 
-	for _, want := range []string{"        params.mro2nf_s3_mount = '/mnt/s3'\n", "        aws.batch.volumes = \"${params.mro2nf_s3_mount}:${params.mro2nf_s3_mount}:ro\"\n"} {
+	for _, want := range []string{"        params.mro2nf_s3_mount = '/mnt/s3'\n", "        aws.batch.volumes = \"${params.mro2nf_s3_mount}:${params.mro2nf_s3_mount}:ro\" + (params.mro2nf_input_roots ?: '').tokenize(':').collect { d -> \",${d}:${d}:ro\" }.join('')\n"} {
 		if !strings.Contains(cfg[start:end], want) {
 			t.Errorf("the awsbatch profile lacks %q:\n%s", want, cfg[start:end])
 		}
@@ -142,6 +142,38 @@ func TestEmitMountsS3InputsOnAWSBatch(t *testing.T) {
 	for _, want := range []string{"process PLAN {\n    cache !params.mro2nf_s3_mount\n", "${meta.run.s3_mount ? ' -s3-mount ' + shq(meta.run.s3_mount) : ''}", planRun, stageRun} {
 		if !strings.Contains(tree["main.nf"], want) {
 			t.Errorf("PLAN lacks %q:\n%s", want, tree["main.nf"])
+		}
+	}
+}
+
+// TestEmitTakesInputRoots: PLAN and every stage task take the launch's input
+// roots, which their metas carry for -resume, and only where one is set; the
+// run checks them before PLAN; and no profile sets any, so by default a
+// container task that names a path outside itself fails.
+func TestEmitTakesInputRoots(t *testing.T) {
+	tree := readTree(t, emitFixture(t, "entry_file"))
+	checkContains(t, tree, "conf/base.config", "params.mro2nf_input_roots = null\n")
+
+	main := tree["main.nf"]
+	for _, want := range []string{"${meta.run.input_roots ? ' -input-roots ' + shq(meta.run.input_roots) : ''}", "\n    checkInputRoots(params.mro2nf_input_roots)\n"} {
+		if !strings.Contains(main, want) {
+			t.Errorf("main.nf lacks %q:\n%s", want, main)
+		}
+	}
+
+	for _, run := range []string{planRun, stageRun} {
+		if !strings.Contains(run, "input_roots: params.mro2nf_input_roots,") || !strings.Contains(main, run) {
+			t.Errorf("a task's meta does not carry the input roots: %s", run)
+		}
+	}
+
+	if want := "if (run.input_roots) {\n        cmd += \" -input-roots ${shq(run.input_roots)}\""; !strings.Contains(stageModule, want) {
+		t.Errorf("stage.nf lacks %q", want)
+	}
+
+	for _, f := range []string{"nextflow.config", "conf/container.config", "conf/healthomics.config"} {
+		if strings.Contains(tree[f], "mro2nf_input_roots =") {
+			t.Errorf("%s sets input roots:\n%s", f, tree[f])
 		}
 	}
 }
@@ -477,20 +509,22 @@ func TestHealthOmicsDescriptions(t *testing.T) {
 // TestDockerProfileRunsAsInvokingUser: the docker profile runs each
 // container as the invoking user with a writable HOME so work/ is not
 // root-owned (#519), through process.containerOptions so a -c
-// docker.runOptions adds to it; only the docker profile maps the user, as
+// docker.runOptions adds to it, and the input roots through
+// docker.runOptions, so a rootless Docker's -c process.containerOptions
+// keeps their mounts; only the docker profile maps the user, as
 // AWS Batch runs the container on its own instance.
 func TestDockerProfileRunsAsInvokingUser(t *testing.T) {
 	tree := readTree(t, emitFixture(t, "diamond_min"))
 	cfg := tree["nextflow.config"]
 
-	const opts = "process.containerOptions = '-u $(id -u):$(id -g) -e HOME=/tmp'\n"
+	const opts = "process.containerOptions = '-u $(id -u):$(id -g) -e HOME=/tmp'\n        docker.runOptions = (params.mro2nf_input_roots ?: '')"
 
 	docker := cfg[strings.Index(cfg, "    docker {"):strings.Index(cfg, "    awsbatch {")]
 	if !strings.Contains(docker, opts) {
 		t.Errorf("the docker profile lacks %q:\n%s", opts, docker)
 	}
 
-	if strings.Count(cfg, "process.containerOptions =") != 1 || strings.Contains(cfg, "docker.runOptions =") {
+	if strings.Count(cfg, "process.containerOptions =") != 1 || strings.Count(cfg, "docker.runOptions =") != 1 {
 		t.Errorf("nextflow.config sets container options outside the docker profile:\n%s", cfg)
 	}
 

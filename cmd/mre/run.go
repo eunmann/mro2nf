@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/eunmann/mro2nf/internal/cg"
 	"github.com/eunmann/mro2nf/internal/fileio"
@@ -57,6 +58,10 @@ type runFlags struct {
 	rt                                                             job.Runtime
 	staged                                                         shim.Staged
 	refs                                                           shim.Refs
+	// sharedHost is whether every task sees the host's paths, and started
+	// when the job began (shim.Confinement.LeaveHostFiles).
+	sharedHost bool
+	started    time.Time
 }
 
 func (f *runFlags) register(fs *flag.FlagSet) {
@@ -119,6 +124,8 @@ func (f *runFlags) run(ctx context.Context, g *cg.Graph, inst cg.Instance, args 
 	if err := f.tools(in.Stage.Code); err != nil {
 		return finished{}, err
 	}
+
+	f.started = time.Now()
 
 	switch f.phase {
 	case job.PhaseSplit:
@@ -266,7 +273,8 @@ func (f *runFlags) stamp(in job.Instance, sub string) error {
 
 // bundleOpts are how the bundle of what a job, whose metadata dir under the
 // work dir is sub, returns treats the files it names: confined, strictly
-// under -confine, but for those under the run's read-only roots. The job has
+// under -confine, but for those under the run's read-only roots and, where
+// every task sees the host, the host's own files. The job has
 // run, so what it changed of the files its task staged is settled first.
 func (f *runFlags) bundleOpts(sub string) (shim.Opts, error) {
 	if err := f.staged.Settle(); err != nil {
@@ -276,6 +284,10 @@ func (f *runFlags) bundleOpts(sub string) (shim.Opts, error) {
 	conf, err := shim.ConfineStage(f.rt.Work, sub, f.confine, f.roots)
 	if err != nil {
 		return shim.Opts{}, fmt.Errorf("confine %s outputs: %w", sub, err)
+	}
+
+	if f.sharedHost {
+		conf = conf.LeaveHostFiles(f.started)
 	}
 
 	return shim.Opts{Confine: conf, Roots: f.roots}, nil
@@ -484,13 +496,6 @@ type chunkJSON struct {
 // bundle holds it, and the others name it there by reference. The split
 // chose the files, so w's opts confine them.
 func writeChunksDir(dir string, defs *core.StageDefs, params []*syntax.StructMember, w itemWriter) ([]string, error) {
-	staged, err := w.staged.Own(dir)
-	if err != nil {
-		return nil, fmt.Errorf("chunks dir: %w", err)
-	}
-
-	w.staged = staged
-
 	var refs []string
 
 	for i, d := range defs.ChunkDefs {
@@ -501,7 +506,7 @@ func writeChunksDir(dir string, defs *core.StageDefs, params []*syntax.StructMem
 			return nil, err
 		}
 
-		if err := staged.OwnBundle(cd); err != nil {
+		if w.staged, err = w.staged.Own(cd); err != nil {
 			return nil, fmt.Errorf("chunks dir: %w", err)
 		}
 

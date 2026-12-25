@@ -1,0 +1,70 @@
+filetype txt;
+
+# Benchmark: calls that each read one member of a struct output of W files. A
+# USE task reads one file, by name or as its fork's element of an array of
+# structs, and a NOTE task reads strings alone, so neither stages the rest of
+# the struct. Run at two widths (pipeline_w4.mro, pipeline_w8.mro): plumbing
+# tasks must be identical at both, and no task may stage more at the wider one.
+
+struct LANE(
+    txt    reads,
+    txt    index,
+    string name,
+)
+
+struct SET(
+    txt    summary,
+    txt[]  parts,
+    LANE[] lanes,
+    string label,
+)
+
+stage MKSET(
+    in  int n,
+    out SET set,
+    src py  "stages/mkset",
+)
+
+stage USE(
+    in  txt f,
+    out int size,
+    src py  "stages/use",
+)
+
+stage NOTE(
+    in  string   label,
+    in  string[] names,
+    out string   text,
+    src py       "stages/note",
+)
+
+pipeline MEMBERS(
+    in  int    n,
+    out int    size,
+    out int[]  sizes,
+    out string text,
+)
+{
+    call MKSET(
+        n = self.n,
+    )
+
+    call USE as USE_ONE(
+        f = MKSET.set.summary,
+    )
+
+    map call USE as USE_LANE(
+        f = split MKSET.set.lanes.reads,
+    )
+
+    call NOTE(
+        label = MKSET.set.label,
+        names = MKSET.set.lanes.name,
+    )
+
+    return (
+        size  = USE_ONE.size,
+        sizes = USE_LANE.size,
+        text  = NOTE.text,
+    )
+}

@@ -231,7 +231,7 @@ func TestEmitAliases(t *testing.T) {
 	for _, want := range []string{
 		"include { STAGE as GEN_MAIN } from './stage.nf'",
 		"include { STAGE as DBL_MAIN } from './stage.nf'",
-		"i<DBL> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<GEN>_forks, 'MFU.DBL', [], true), [], false)",
+		"i<DBL> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<GEN>_forks, ['MFU.DBL', 'MFU.DBL@fork'], [], true), [], false)",
 	} {
 		if !strings.Contains(up, want) {
 			t.Errorf("map_fork_upstream's main.nf lacks %q:\n%s", want, up)
@@ -386,8 +386,8 @@ func TestEmitCarriesValueElements(t *testing.T) {
 
 	for _, want := range []string{
 		"o<TWO>_forks = POSTED(TWO_MAIN.out.posted, b<TWO>.skip, r<TWO>, 4)",
-		"ELEMENTS(o<TWO>_forks, 'ZIP_RUNTIME.LONG', [], false)",
-		"ZIP(i<LONG>, o<THREE>_forks, [], 'ZIP_RUNTIME.LONG@ZIP_RUNTIME.THREE.xs', 0, 'none', [])",
+		"ELEMENTS(o<TWO>_forks, ['ZIP_RUNTIME.LONG', 'ZIP_RUNTIME.LONG@fork'], [], false)",
+		"ZIP(i<LONG>, o<THREE>_forks, [], 'ZIP_RUNTIME.LONG@ZIP_RUNTIME.THREE.xs', [0], 'none', [])",
 	} {
 		if !strings.Contains(main, want) {
 			t.Errorf("zip_runtime's main.nf lacks %q:\n%s", want, main)
@@ -395,7 +395,7 @@ func TestEmitCarriesValueElements(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"ds.findAll { e -> itemParent(e) == root }",
+		"ds.findAll { e -> itemParent(e) in dirs }",
 		"def name = itemName(e)",
 		"ds.findAll { e -> itemParent(e) == partner }.collectEntries { e -> [(itemName(e)): e] }",
 		"def items = v[3] + readItems(v, fields)\n    return [v[4], v[1], v[2], recordsOf(items), bundlesOf(items), refsOf(items), ids, entries, callStaged(v[4])]",
@@ -859,11 +859,17 @@ func TestEmitStagesEntryFilesIntoTheirReaders(t *testing.T) {
 
 	for _, want := range []string{
 		"entry = ENTRY(PLAN.out.files, PLAN.out.leaves)",
-		"n<COUNTARR> = INPUT_ENTRY(b<COUNTARR>.run, entry, [], [])",
+		"n<COUNTARR> = INPUT_ENTRY(b<COUNTARR>.run, entry, [[]], [])",
 	} {
 		if !strings.Contains(arr, want) {
 			t.Errorf("entry_filearr's main.nf lacks %q:\n%s", want, arr)
 		}
+	}
+
+	// PLAN writes some forks of EACH.TWO and LIST the others.
+	mixed := byNode(t, "entry_mixed")
+	if want := "n<EACH.TWO> = INPUT_ENTRY(b<EACH.TWO>.run, entry, [[0, 1], [0]], [])"; !strings.Contains(mixed, want) {
+		t.Errorf("entry_mixed's main.nf lacks %q:\n%s", want, mixed)
 	}
 
 	plain := byNode(t, "diamond_min")
@@ -875,7 +881,7 @@ func TestEmitStagesEntryFilesIntoTheirReaders(t *testing.T) {
 		"val(leaves), path(entry, stageAs: 'entry/?/*', arity: '0..*')",
 		"cmd += ' -leaves leaves'",
 		"file(new String(f[1].decodeBase64(), 'UTF-8'), glob: false)",
-		"def ids = ef.files[v[4].node + ' ' + (v[1][at].join('.') ?: '-')] ?: []",
+		"def ids = at.findResult([]) { ps -> ef.files[v[4].node + ' ' + (v[1][ps].join('.') ?: '-')] }",
 		"inputOf(v, fields, ids, ids.collect { x -> ef.leaves[x] })",
 		"out = inst.map { v -> inputOf(v, fields, [], []) }",
 	} {
@@ -960,8 +966,8 @@ func TestEmitWritesEntryIndicesToAFile(t *testing.T) {
 // zip_runtime_map: BY_AX zips ABC.m by key token).
 func TestEmitZipsByToken(t *testing.T) {
 	for _, c := range []struct{ fixture, fork, zip string }{
-		{"zip_runtime", "i<LONG> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<TWO>_forks, 'ZIP_RUNTIME.LONG', [], false), [], true)", "i<LONG> = ZIP(i<LONG>, o<THREE>_forks, [], 'ZIP_RUNTIME.LONG@ZIP_RUNTIME.THREE.xs', 0, 'none', [])"},
-		{"zip_runtime_map", "i<BY_AX> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<AX>_forks, 'ZIP_RUNTIME_MAP.BY_AX', [], true), [], true)", "i<BY_AX> = ZIP(i<BY_AX>, o<ABC>_forks, [], 'ZIP_RUNTIME_MAP.BY_AX@ZIP_RUNTIME_MAP.ABC.m', 0, 'none', [])"},
+		{"zip_runtime", "i<LONG> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<TWO>_forks, ['ZIP_RUNTIME.LONG', 'ZIP_RUNTIME.LONG@fork'], [], false), [], true)", "i<LONG> = ZIP(i<LONG>, o<THREE>_forks, [], 'ZIP_RUNTIME.LONG@ZIP_RUNTIME.THREE.xs', [0], 'none', [])"},
+		{"zip_runtime_map", "i<BY_AX> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<AX>_forks, ['ZIP_RUNTIME_MAP.BY_AX', 'ZIP_RUNTIME_MAP.BY_AX@fork'], [], true), [], true)", "i<BY_AX> = ZIP(i<BY_AX>, o<ABC>_forks, [], 'ZIP_RUNTIME_MAP.BY_AX@ZIP_RUNTIME_MAP.ABC.m', [0], 'none', [])"},
 	} {
 		main := byNode(t, c.fixture)
 
@@ -977,8 +983,8 @@ func TestEmitZipsByToken(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"keyed ? name.tokenize('@')[1] : t[-1].toString()",
-		"[k, fs, mine ? es + ([m[tk[token]] ?: m[absent]] - [null]) : es, tk]",
+		"keyed ? name.tokenize('@')[1] : own.toString()",
+		"[k, fs, mine ? es + ([partnerAt(m, tk[tokens], absent)] - [null]) : es, tk]",
 	} {
 		if !strings.Contains(stageModule, want) {
 			t.Errorf("stage.nf lacks %q", want)
@@ -1041,14 +1047,14 @@ func TestEmitForkedGatherWaitsForItsUpstream(t *testing.T) {
 
 	for _, want := range []string{
 		"u<BY_ENTRY.TOTAL> = READ(b<BY_ENTRY.TOTAL>.run, GATHER(b<BY_ENTRY.TOTAL>.run, o<BY_ENTRY.SQ>_outs, [0], [0], ['y']))",
-		"u<BY_STAGE.TOTAL> = READ(u<BY_STAGE.TOTAL>, GATHER(b<BY_STAGE.TOTAL>.run, o<BY_STAGE.SQ>_outs, [0], [0], ['y']))",
+		"u<BY_STAGE.TOTAL> = READ(b<BY_STAGE.TOTAL>.run, GATHER(b<BY_STAGE.TOTAL>.run, o<BY_STAGE.SQ>_outs, [0], [0], ['y']))",
 	} {
 		if !strings.Contains(main, want) {
 			t.Errorf("map_nested_gather's main.nf lacks %q:\n%s", want, main)
 		}
 	}
 
-	for _, unwanted := range []string{"counts", "COUNTS", "groupKey"} {
+	for _, unwanted := range []string{"counts", "groupKey"} {
 		if strings.Contains(main, unwanted) {
 			t.Errorf("map_nested_gather's main.nf sizes a gather (%q):\n%s", unwanted, main)
 		}
@@ -1090,7 +1096,8 @@ func TestEmitGathersAReadAlsoAligned(t *testing.T) {
 
 	main := wiringNF(readTree(t, out))
 
-	if strings.Contains(main, "NEEDS(") || strings.Count(main, "GATHER(") != 2 {
+	// B_RUN gathers the count of A_RUN's forks besides.
+	if strings.Contains(main, "NEEDS(") || strings.Count(main, "GATHER(") != 3 || strings.Count(main, ".run, COUNTS(") != 1 {
 		t.Errorf("mapgather's main.nf reads its upstreams other than through one GATHER each:\n%s", main)
 	}
 }
@@ -1100,16 +1107,17 @@ func TestEmitGathersAReadAlsoAligned(t *testing.T) {
 // so the reader combines the node's outs channel as it comes, and its
 // process's INPUT picks the outputs each read reads; keying or selecting
 // them per read cost CellRanger 1,263 edges of Nextflow's DAG
-// (map_nested_gather: BY_STAGE.TOTAL reads MKLIST's xs at its fork of their
-// map root, and gathers SQ's y).
+// (row_reads: GATED_ROW.TOT reads FLAG's off at its fork of their map root,
+// and gathers USE's s and the count of USE's forks).
 func TestEmitReadsOutsAsTheyCome(t *testing.T) {
-	main := byNode(t, "map_nested_gather")
+	main := byNode(t, "row_reads")
 
-	want := "u<BY_STAGE.TOTAL> = READ(b<BY_STAGE.TOTAL>.run, o<BY_STAGE.MKLIST>_outs)\n" +
-		"    u<BY_STAGE.TOTAL> = READ(u<BY_STAGE.TOTAL>, GATHER(b<BY_STAGE.TOTAL>.run, o<BY_STAGE.SQ>_outs, [0], [0], ['y']))\n" +
-		"    n<BY_STAGE.TOTAL> = INPUT(u<BY_STAGE.TOTAL>, [['xs'], null])"
+	want := "u<GATED_ROW.TOT> = READ(b<GATED_ROW.TOT>.run, o<GATED_ROW.FLAG>_outs)\n" +
+		"    u<GATED_ROW.TOT> = READ(u<GATED_ROW.TOT>, GATHER(b<GATED_ROW.TOT>.run, o<GATED_ROW.USE>_outs, [0], [0], ['s']))\n" +
+		"    u<GATED_ROW.TOT> = READ(u<GATED_ROW.TOT>, GATHER(b<GATED_ROW.TOT>.run, COUNTS(o<ROWS>_forks, 'P.GATED_ROW.USE@count', [-1]), [0], [0], null))\n" +
+		"    n<GATED_ROW.TOT> = INPUT(u<GATED_ROW.TOT>, [['off'], null, null])"
 	if !strings.Contains(main, want) {
-		t.Errorf("map_nested_gather's main.nf lacks %q:\n%s", want, main)
+		t.Errorf("row_reads' wiring lacks %q:\n%s", want, main)
 	}
 
 	mains := wiringMains()
@@ -1120,6 +1128,31 @@ func TestEmitReadsOutsAsTheyCome(t *testing.T) {
 
 	if _, ok := mains["SELECT"]; ok {
 		t.Errorf("stage.nf keeps SELECT, a step per read:\n%s", mains["SELECT"])
+	}
+}
+
+// TestEmitStagesNoRow: an instance of a map call over a row of a stage's
+// nested output takes the fork of the row without the row (@fork first), an
+// element of a row zipped with it by the tokens of both forks, and one that
+// gathers the row's forks their count, and none reads ROWS's outs
+// (row_reads). One that reads its row takes the row (EACH).
+func TestEmitStagesNoRow(t *testing.T) {
+	main := byNode(t, "row_reads")
+
+	for _, want := range []string{
+		"i<ROW.USE> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<ROWS>_forks, ['P.ROW@fork', 'P.ROW'], [], false), [], false)\n" +
+			"    i<ROW.USE> = FORK(i<ROW.USE>, ELEMENTS(o<ROWS>_forks, ['P.ROW.USE', 'P.ROW.USE@fork'], [-1], false), [0], false)",
+		"i<ZIP_ROW.TWO> = ZIP(i<ZIP_ROW.TWO>, o<ROWS>_forks, [], 'P.ZIP_ROW.TWO@1@P.ROWS.gss', [0, 1], 'none', [])",
+		"COUNTS(o<ROWS>_forks, 'P.ROW.USE@count', [-1])",
+		"i<READ_ROW.EACH> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<ROWS>_forks, ['P.READ_ROW', 'P.READ_ROW@fork'], [], false), [], false)",
+	} {
+		if !strings.Contains(main, want) {
+			t.Errorf("row_reads' wiring lacks %q:\n%s", want, main)
+		}
+	}
+
+	if strings.Contains(main, "READ(b<ROW.TOT>.run, o<ROWS>_outs)") || strings.Contains(main, ", o<ROWS>_outs, ") {
+		t.Errorf("a row_reads instance reads ROWS's outs:\n%s", main)
 	}
 }
 

@@ -572,7 +572,7 @@ func (node *Node) matchForks(fork ForkId) []*Fork {
 func (f *Fork) resolveRef(binding *syntax.RefExp, t syntax.Type,
 	decId string,
 	readSize int64) (bool, json.Marshaler, error) {
-	args, err := f.outs()
+	args, err := f.outs(binding.OutputId, t)
 	if err != nil {
 		if errors.Is(err, ErrNotStaged) {
 			f.node.top.unstaged = append(f.node.top.unstaged, err)
@@ -610,6 +610,9 @@ func (self *Fork) expandForkPart(must bool,
 		return nil, err
 	}
 	if sp, ok := exp.(*syntax.SplitExp); ok {
+		if obj := self.staged(split); obj != nil {
+			return self.expandForkFromObj(i, part, split, obj, sp, result[len(result):])
+		}
 		return self.expandForkPartFromSource(must, i, part, split, sp.Source, result[len(result):])
 	} else {
 		return nil, nil

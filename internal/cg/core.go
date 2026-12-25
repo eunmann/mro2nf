@@ -69,13 +69,29 @@ func (g *Graph) cgFork(fork mrcore.ForkId) (Fork, bool) {
 	return out, true
 }
 
-func (c coreStore) Outs(st *syntax.CallGraphStage, fork mrcore.ForkId) (core.LazyArgumentMap, error) {
+func (c coreStore) Outs(st *syntax.CallGraphStage, fork mrcore.ForkId, path string, t syntax.Type) (core.LazyArgumentMap, error) {
 	f, err := stageFork(st, fork)
 	if err != nil {
 		return nil, err
 	}
 
-	return c.r.st.outs(st, f)
+	return c.r.st.outs(st, f, path, t)
+}
+
+func (c coreStore) Indices(root *syntax.CallGraphStage, fork mrcore.ForkId) ([]syntax.CollectionIndex, bool) {
+	roots := c.r.g.outerRoots(root)
+	outer := make(Fork, 0, len(roots))
+
+	for _, o := range roots {
+		ix, ok := fork.Index(o)
+		if !ok {
+			return nil, false
+		}
+
+		outer = append(outer, Part{Root: o, Index: concrete(ix)})
+	}
+
+	return c.r.st.count(root, outer)
 }
 
 func (c coreStore) SplitElement(e *syntax.SplitExp, t syntax.Type, fork mrcore.ForkId, _ *mrcore.ForkSourcePart) (json.Marshaler, bool, error) {

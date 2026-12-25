@@ -151,8 +151,9 @@ func toolParams(psid string) []paramBlock {
 		},
 		{
 			comment: `// Fail a stage task whose output resolves outside its work dir instead of
-// copying it in, for a run under an isolating executor such as docker.`,
-			params: []launchParam{profileSet(boolParam("mro2nf_confine", false, "fail a stage task whose output resolves outside its work directory, instead of copying the file in"))},
+// passing on a host file's path, or copying one the stage wrote, for a run
+// under an isolating executor such as docker.`,
+			params: []launchParam{profileSet(boolParam("mro2nf_confine", false, "fail a stage task whose output resolves outside its work directory, instead of passing on the path of a host file or copying one the stage wrote"))},
 		},
 		{params: []launchParam{stringParam("mro2nf_psid", psid, "", "the pipestance ID mrp takes as its second argument; it names each job in _jobinfo")}},
 	}
@@ -195,6 +196,14 @@ func inputParams() []paramBlock {
 // so a path one stage writes out names the same file in every task, and no
 // task downloads it.`,
 			params: []launchParam{profileSet(stringParam("mro2nf_s3_mount", nil, "directory-path", "the directory every task's host mounts input buckets under, read-only, one directory per bucket"))},
+		},
+		{
+			comment: `// The read-only directories, separated by ':', every task sees at the same
+// path: a file below one that an input or a stage output names is passed as
+// its path, never staged or copied. The docker profile mounts each from the
+// launch host, and awsbatch from each instance. Unset, a container task that
+// returns a path outside itself fails.`,
+			params: []launchParam{stringParam("mro2nf_input_roots", nil, "", "read-only directories, separated by ':', every task sees at the same path; files below them are passed by path, never staged or copied")},
 		},
 		{
 			comment: `// The image every task of a container profile runs in, which those

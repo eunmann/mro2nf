@@ -126,7 +126,7 @@ func partnerItems(t *testing.T, forks, root, node, output string) map[string]str
 	t.Helper()
 
 	out := map[string]string{}
-	for _, it := range elementItems(t, forks, PartnerDir(root, node, output)) {
+	for _, it := range elementItems(t, forks, PartnerDir(root, node, output, 0)) {
 		out[itemName(it)] = it
 	}
 

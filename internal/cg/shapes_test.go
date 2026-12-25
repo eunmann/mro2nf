@@ -221,11 +221,6 @@ pipeline P()
 call P()
 `,
 		"would stage the whole of another collection": `
-stage ROWS(
-    out int[][] xss,
-    src py      "stages/rows",
-)
-
 stage ADD(
     in  int x,
     in  int z,
@@ -255,11 +250,13 @@ pipeline P()
         n = 2,
     )
 
-    call ROWS()
+    map call LIST as EACH_ROW(
+        n = split [1, 2],
+    )
 
     map call ZIP(
         xs = split [A.xs, B.xs],
-        zs = split ROWS.xss,
+        zs = split EACH_ROW.xs,
     )
 
     return ()
@@ -359,7 +356,7 @@ func TestPostWritesTheForksValuesFix(t *testing.T) {
 
 	forks := f.post(f.outs("GATED_FEEDERS.LIST", nil, `{"xs":[0,1,2],"xss":[]}`))
 
-	items := elementItems(t, forks, root)
+	items := elementItems(t, forks, BareDir(root))
 	got := make([]string, len(items))
 
 	for i, it := range items {

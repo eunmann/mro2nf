@@ -300,7 +300,7 @@ func stageFileOuts(t *testing.T, f *fixture, n int) string {
 		t.Fatal(err)
 	}
 
-	if err := writeInstance(gen, Instance{Node: "FBS.GEN"}); err != nil {
+	if err := writeInstance(gen, Instance{Node: "FBS.GEN"}, ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -456,15 +456,12 @@ func TestPostCountsForksFromTheSource(t *testing.T) {
 	chain := loadFixture(t, "map_chain_runtime")
 	forks := chain.post(chain.outs("MCR.MAKE", nil, `{"xs":[10,20,30],"m":{"b":2,"a":1}}`))
 
-	for root, want := range map[string]int{"MCR.A": 3, "MCR.B": 3, "MCR.MA": 2, "MCR.MB": 2} {
-		if got := len(elementItems(t, forks, root)); got != want {
-			t.Errorf("MAKE's post wrote %d forks of %s, want %d", got, root, want)
-		}
-	}
-
-	for _, item := range elementItems(t, forks, "MCR.B") {
-		if !filepath.IsAbs(item) || shim.IsBundle(item) {
-			t.Errorf("B's fork %s carries a value; A's outs hold its elements", item)
+	for dir, want := range map[string]int{
+		"MCR.A": 3, "MCR.MA": 2, BareDir("MCR.B"): 3, BareDir("MCR.MB"): 2,
+		"MCR.B": 0, "MCR.MB": 0, BareDir("MCR.A"): 0, BareDir("MCR.MA"): 0,
+	} {
+		if got := len(elementItems(t, forks, dir)); got != want {
+			t.Errorf("MAKE's post wrote %d forks in %s, want %d", got, dir, want)
 		}
 	}
 
@@ -472,7 +469,7 @@ func TestPostCountsForksFromTheSource(t *testing.T) {
 
 	for off, want := range map[string]int{"false": 4, "true": 0} {
 		forks := nested.post(nested.outs("TOP.G_ON", nil, `{"off":`+off+`}`))
-		if got := len(elementItems(t, forks, "TOP.O_LIT.USE")); got != want {
+		if got := len(elementItems(t, forks, BareDir("TOP.O_LIT.USE"))); got != want {
 			t.Errorf("gate off=%s: G_ON's post wrote %d forks of TOP.O_LIT.USE, want %d", off, got, want)
 		}
 	}
@@ -496,7 +493,7 @@ func TestPostReadsTheGateItsCountsEvaluate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	elems := elementItems(t, spec.Forks, "TOP.CONSUME_RUN")
+	elems := elementItems(t, spec.Forks, BareDir("TOP.CONSUME_RUN"))
 	if len(elems) != 2 {
 		t.Fatalf("KEYS's post wrote %d forks of CONSUME_RUN, want 2", len(elems))
 	}

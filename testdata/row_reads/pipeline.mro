@@ -1,0 +1,435 @@
+# Map calls within map calls over the rows of one stage's nested outputs. A
+# fork of an inner call stages its own element, not its row, and a call that
+# gathers the inner forks stages their count, not the rows it counts; one that
+# reads its row stages the row. Over rows from an array and a typed map, that
+# are arrays and maps, of files, of structs, of a struct's field and three
+# deep; empty and null rows; two outputs zipped row by row, one with shorter
+# rows and one with a missing row; the rows of a literal of several stages'
+# collections zipped with one stage's; rows, elements and the rows' stage
+# gated; and gathers by a stage, a sub-pipeline's return, a call beside the
+# rows and the pipeline outs.
+filetype txt;
+
+struct REC(
+    txt f,
+    int n,
+)
+
+struct ROWOF(
+    string name,
+    txt[]  fs,
+)
+
+stage ROWS(
+    out txt[][]    fss,
+    out txt[][]    gss,
+    out map<txt[]> keyed,
+    out map<txt[]> other,
+    out map<txt>[] maps,
+    out REC[][]    recs,
+    out ROWOF[]    named,
+    out txt[][][]  deep,
+    out txt[][][]  under,
+    out bool[]     off,
+    src py         "stages/rows",
+)
+
+stage LIST(
+    in  int   n,
+    out txt[] fs,
+    src py    "stages/list",
+)
+
+stage FLAG(
+    in  bool x,
+    out bool off,
+    src py   "stages/flag",
+)
+
+stage USE(
+    in  txt    f,
+    out string s,
+    out txt    copy,
+    src py     "stages/use",
+)
+
+stage TWO(
+    in  txt    f,
+    in  txt    g,
+    out string s,
+    src py     "stages/two",
+)
+
+stage TOT(
+    in  string[] ss,
+    out string   s,
+    src py       "stages/tot",
+)
+
+stage TOT_MAP(
+    in  map<string> ss,
+    out string      s,
+    src py          "stages/tot",
+)
+
+stage READ(
+    in  txt    f,
+    in  txt[]  row,
+    out string s,
+    src py     "stages/row",
+)
+
+pipeline ROW(
+    in  txt[]    fs,
+    out string   tot,
+    out string[] ss,
+    out txt[]    copies,
+)
+{
+    map call USE(
+        f = split self.fs,
+    )
+
+    call TOT(
+        ss = USE.s,
+    )
+
+    return (
+        tot    = TOT.s,
+        ss     = USE.s,
+        copies = USE.copy,
+    )
+}
+
+pipeline MAP_ROW(
+    in  map<txt>    fs,
+    out string      tot,
+    out map<string> ss,
+)
+{
+    map call USE(
+        f = split self.fs,
+    )
+
+    call TOT_MAP(
+        ss = USE.s,
+    )
+
+    return (
+        tot = TOT_MAP.s,
+        ss  = USE.s,
+    )
+}
+
+pipeline READ_ROW(
+    in  txt[]    fs,
+    out string   whole,
+    out string[] each,
+    out string   tot,
+)
+{
+    call READ as WHOLE(
+        f   = null,
+        row = self.fs,
+    )
+
+    map call READ as EACH(
+        f   = split self.fs,
+        row = self.fs,
+    )
+
+    map call USE(
+        f = split self.fs,
+    )
+
+    call TOT(
+        ss = USE.s,
+    )
+
+    return (
+        whole = WHOLE.s,
+        each  = EACH.s,
+        tot   = TOT.s,
+    )
+}
+
+pipeline REC_ROW(
+    in  REC[]    recs,
+    out string[] ss,
+    out string   tot,
+)
+{
+    map call USE(
+        f = split self.recs.f,
+    )
+
+    call TOT(
+        ss = USE.s,
+    )
+
+    return (
+        ss  = USE.s,
+        tot = TOT.s,
+    )
+}
+
+pipeline NAMED_ROW(
+    in  ROWOF    row,
+    out string[] ss,
+    out string   tot,
+)
+{
+    map call USE(
+        f = split self.row.fs,
+    )
+
+    call TOT(
+        ss = USE.s,
+    )
+
+    return (
+        ss  = USE.s,
+        tot = TOT.s,
+    )
+}
+
+pipeline ZIP_ROW(
+    in  txt[]    fs,
+    in  txt[]    gs,
+    out string[] ss,
+    out string   tot,
+)
+{
+    map call TWO(
+        f = split self.fs,
+        g = split self.gs,
+    )
+
+    call TOT(
+        ss = TWO.s,
+    )
+
+    return (
+        ss  = TWO.s,
+        tot = TOT.s,
+    )
+}
+
+pipeline DEEP(
+    in  txt[][]  fss,
+    out string[] ss,
+    out string   tot,
+)
+{
+    map call ROW(
+        fs = split self.fss,
+    )
+
+    call TOT(
+        ss = ROW.tot,
+    )
+
+    return (
+        ss  = ROW.tot,
+        tot = TOT.s,
+    )
+}
+
+pipeline DEEP_ZIP(
+    in  txt[][]   fss,
+    in  txt[][]   gss,
+    out ZIP_ROW[] rows,
+)
+{
+    map call ZIP_ROW(
+        fs = split self.fss,
+        gs = split self.gss,
+    )
+
+    return (
+        rows = ZIP_ROW,
+    )
+}
+
+pipeline GATED_ROW(
+    in  txt[]    fs,
+    in  bool     off,
+    out string[] ss,
+    out string   tot,
+)
+{
+    call FLAG(
+        x = self.off,
+    )
+
+    map call USE(
+        f = split self.fs,
+    ) using (
+        disabled = FLAG.off,
+    )
+
+    call TOT(
+        ss = USE.s,
+    )
+
+    return (
+        ss  = USE.s,
+        tot = TOT.s,
+    )
+}
+
+pipeline MADE(
+    out txt[][] fss,
+    out ROW[]   rows,
+)
+{
+    call ROWS()
+
+    map call ROW(
+        fs = split ROWS.fss,
+    )
+
+    return (
+        fss  = ROWS.fss,
+        rows = ROW,
+    )
+}
+
+pipeline P(
+    out ROW[]        rows,
+    out map<ROW>     keyed,
+    out MAP_ROW[]    maps,
+    out READ_ROW[]   reads,
+    out REC_ROW[]    recs,
+    out NAMED_ROW[]  named,
+    out ZIP_ROW[]    zips,
+    out ZIP_ROW[]    literal,
+    out DEEP[]       deep,
+    out GATED_ROW[]  gated,
+    out MADE         made_on,
+    out MADE         made_off,
+    out ZIP_ROW[]    on,
+    out ZIP_ROW[]    off,
+    out map<ZIP_ROW> keyed_zips,
+    out DEEP_ZIP[]   deep_zips,
+    out string       tot,
+)
+{
+    call ROWS()
+
+    call LIST as A(
+        n = 2,
+    )
+
+    call LIST as B(
+        n = 3,
+    )
+
+    map call ROW(
+        fs = split ROWS.fss,
+    )
+
+    call TOT(
+        ss = ROW.tot,
+    )
+
+    map call ROW as KEYED(
+        fs = split ROWS.keyed,
+    )
+
+    map call MAP_ROW(
+        fs = split ROWS.maps,
+    )
+
+    map call READ_ROW(
+        fs = split ROWS.fss,
+    )
+
+    map call REC_ROW(
+        recs = split ROWS.recs,
+    )
+
+    map call NAMED_ROW(
+        row = split ROWS.named,
+    )
+
+    map call ZIP_ROW(
+        fs = split ROWS.fss,
+        gs = split ROWS.gss,
+    )
+
+    map call ZIP_ROW as LITERAL(
+        fs = split [
+            A.fs,
+            B.fs,
+        ],
+        gs = split ROWS.gss,
+    )
+
+    map call ZIP_ROW as KEYED_ZIP(
+        fs = split ROWS.keyed,
+        gs = split ROWS.other,
+    )
+
+    map call DEEP(
+        fss = split ROWS.deep,
+    )
+
+    map call DEEP_ZIP(
+        fss = split ROWS.deep,
+        gss = split ROWS.under,
+    )
+
+    map call GATED_ROW(
+        fs  = split ROWS.fss,
+        off = split ROWS.off,
+    )
+
+    call FLAG as FALSE(
+        x = false,
+    )
+
+    call FLAG as TRUE(
+        x = true,
+    )
+
+    call MADE as MADE_ON() using (
+        disabled = FALSE.off,
+    )
+
+    call MADE as MADE_OFF() using (
+        disabled = TRUE.off,
+    )
+
+    map call ZIP_ROW as ON(
+        fs = split ROWS.fss,
+        gs = split MADE_ON.fss,
+    )
+
+    map call ZIP_ROW as OFF(
+        fs = split ROWS.fss,
+        gs = split MADE_OFF.fss,
+    )
+
+    return (
+        rows       = ROW,
+        keyed      = KEYED,
+        maps       = MAP_ROW,
+        reads      = READ_ROW,
+        recs       = REC_ROW,
+        named      = NAMED_ROW,
+        zips       = ZIP_ROW,
+        literal    = LITERAL,
+        deep       = DEEP,
+        gated      = GATED_ROW,
+        made_on    = MADE_ON,
+        made_off   = MADE_OFF,
+        on         = ON,
+        off        = OFF,
+        keyed_zips = KEYED_ZIP,
+        deep_zips  = DEEP_ZIP,
+        tot        = TOT.s,
+    )
+}
+
+call P()

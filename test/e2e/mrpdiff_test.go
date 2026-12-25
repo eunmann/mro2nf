@@ -679,6 +679,8 @@ var mrpDiffCases = []mrpDiffCase{
 	{name: "bench/splitbroadcast", mro: "pipeline_w4.mro"},
 	{name: "bench/mapchain", mro: "pipeline_w4.mro"},
 	{name: "bench/mapgather", mro: "pipeline_w4.mro"},
+	{name: "bench/maprows", mro: "pipeline_w4.mro"},
+	{name: "bench/memberreads", mro: "pipeline_w4.mro"},
 	// #464: a map call zipping splits forks over its master source, and the
 	// other sources read null past their end.
 	{name: "zip_runtime"},
@@ -715,6 +717,18 @@ var mrpDiffCases = []mrpDiffCase{
 	{name: "gated_feeders"},
 	{name: "gate_below_forks", reattachPanics: true},
 	{name: "element_reads", cloud: true},
+	// Map calls within map calls over the rows of one stage's nested outputs,
+	// each fork staging its own element and each gather the count of its forks,
+	// from a scratch dir too, where an element or a row a task reads and did
+	// not stage is no file.
+	{name: "row_reads", cloud: true},
+	// Readers of a struct output's members beside readers of the whole, each
+	// staging the files its members hold; and forks that read one output at
+	// their own index and others at every one.
+	{name: "member_reads", cloud: true},
+	{name: "item_patterns", cloud: true},
+	// The entry input's collection of a literal is empty, the stage's not.
+	{name: "entry_mixed"},
 	// #601: a map call over a mapped sub-pipeline's merged outs, each fork
 	// staging only the inner forks of its own outer fork.
 	{name: "map_chain_partial"},

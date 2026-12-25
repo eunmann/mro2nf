@@ -1,0 +1,49 @@
+# A fork reads one output of the instance at its own index and others of
+# every instance: it stages its own big alone, and every name, which is a
+# value.
+filetype txt;
+
+struct Rec(
+    txt    big,
+    string name,
+)
+
+stage MK(
+    in  int    x,
+    out txt    big,
+    out string name,
+    out Rec    rec,
+    src py     "stages/mk",
+)
+
+stage USE(
+    in  txt      one,
+    in  string[] names,
+    in  string[] recs,
+    out string   seen,
+    src py       "stages/use",
+)
+
+pipeline ITEM_PATTERNS(
+    in  int[]    xs,
+    out string[] seen,
+)
+{
+    map call MK(
+        x = split self.xs,
+    )
+
+    map call USE(
+        one   = split MK.big,
+        names = MK.name,
+        recs  = MK.rec.name,
+    )
+
+    return (
+        seen = USE.seen,
+    )
+}
+
+call ITEM_PATTERNS(
+    xs = [1, 2, 3],
+)

@@ -101,12 +101,6 @@ func (t *Table) applyObject(params []*syntax.StructMember, o Object, fn Transfor
 	return out, nil
 }
 
-// elemType is the type of an element of the array type at: Martian's
-// ArrayType holds its innermost element type and a dimension count.
-func (t *Table) elemType(at *syntax.ArrayType) syntax.Type {
-	return t.lookup.GetArray(at.Elem, at.Dim-1)
-}
-
 // isFileKind reports whether a file kind denotes a file or a directory of
 // files. KindMayContainPaths (a string, an untyped map) is a VDR heuristic,
 // not a file.
@@ -124,12 +118,11 @@ func isFileKind(fk syntax.FileKind) bool {
 func (t *Table) walk(v any, typ syntax.Type, fn Transform) (any, error) {
 	switch tv := v.(type) {
 	case []any:
-		at, ok := typ.(*syntax.ArrayType)
-		if !ok {
+		if _, ok := typ.(*syntax.ArrayType); !ok {
 			return v, nil
 		}
 
-		return t.walkSlice(tv, t.elemType(at), fn)
+		return t.walkSlice(tv, t.Elem(typ), fn)
 	case map[string]any:
 		nv, err := t.walk(sortedObject(tv), typ, fn)
 

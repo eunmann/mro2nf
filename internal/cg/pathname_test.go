@@ -29,15 +29,15 @@ func TestPathName(t *testing.T) {
 func TestPartnerDirFits(t *testing.T) {
 	root, node := strings.Repeat("R", 222), strings.Repeat("N", 222)
 
-	if got := PartnerDir(root, node, "xs"); len(got) > 255 {
+	if got := PartnerDir(root, node, "xs", 0); len(got) > 255 {
 		t.Errorf("PartnerDir is %d bytes, want at most 255", len(got))
 	}
 
-	if PartnerDir(root, node, "xs") == PartnerDir(root, node, "ys") {
+	if PartnerDir(root, node, "xs", 0) == PartnerDir(root, node, "ys", 0) {
 		t.Error("the partner dirs of two outputs are one")
 	}
 
-	if got, want := PartnerDir("P.R", "P.N", "xs"), "P.R@P.N.xs"; got != want {
+	if got, want := PartnerDir("P.R", "P.N", "xs", 0), "P.R@P.N.xs"; got != want {
 		t.Errorf("PartnerDir = %q, want %q", got, want)
 	}
 }
