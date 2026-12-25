@@ -149,13 +149,37 @@ type TopoRoot struct {
 // planned reports whether PLAN writes forks of r.
 func (r TopoRoot) planned() bool { return len(r.Producers) == 0 || r.Entry }
 
-// Topology computes g's topology, failing on a shape whose data the
+// Topology is the topology of an invocation to run, g: its wiring, failing
+// also on a root of stage-fed forks mrp loses the outs of (resolvable).
+func (g *Graph) Topology() (Topology, error) {
+	t, err := g.wiring()
+	if err != nil {
+		return Topology{}, err
+	}
+
+	for _, r := range t.Roots {
+		root := g.roots[r.Fqid]
+		if len(g.rootCount(root).stages) == 0 {
+			continue
+		}
+
+		if err := g.resolvable(root); err != nil {
+			return Topology{}, err
+		}
+	}
+
+	return t, nil
+}
+
+// wiring computes g's topology, failing on a shape whose data the
 // stage tasks cannot exchange: a fork whose forks of a root several stages
 // fix at once, or that no one stage enumerates (soleFeeders), a disable
 // binding a fork of which no one stage decides, or whose fork one cannot
 // tell (gateOf), or a fork root's outer root that a node forked on it is
-// not forked on first.
-func (g *Graph) Topology() (Topology, error) {
+// not forked on first. A witness is only wired, never run: a call whose outs
+// mrp would lose there may be one another invocation's flag disables or that
+// has no fork in it.
+func (g *Graph) wiring() (Topology, error) {
 	t := Topology{}
 
 	for _, fqid := range slices.Sorted(maps.Keys(g.roots)) {
@@ -223,12 +247,6 @@ func (g *Graph) soleFeeders(root *syntax.CallGraphStage) error {
 	c := g.rootCount(root)
 	if c.joint {
 		return sharedForks(root, c.stages, "the count of one fork reads several of them")
-	}
-
-	if len(c.stages) > 0 {
-		if err := g.resolvable(root); err != nil {
-			return err
-		}
 	}
 
 	if _, ok := g.rowFed[root.Fqid]; ok {

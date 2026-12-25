@@ -235,7 +235,7 @@ func (s Source) Witness(mroPaths []string) (*Graph, Topology, error) {
 		return nil, Topology{}, err
 	}
 
-	t, err := g.Topology()
+	t, err := g.wiring()
 	if err != nil {
 		return nil, Topology{}, err
 	}

@@ -125,7 +125,7 @@ func (g *Graph) gateText(st *syntax.CallGraphStage) string {
 }
 
 func variantOf(g *Graph) (variant, bool) {
-	topo, err := g.Topology()
+	topo, err := g.wiring()
 	if err != nil {
 		return variant{}, false
 	}
