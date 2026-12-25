@@ -144,7 +144,10 @@ func (s *standIn) collect(forks string, entry bool, fork Fork) {
 		dir := filepath.Base(filepath.Dir(path))
 
 		if root, ok := CountRoot(dir); ok {
-			s.count(root, it)
+			// The record that a row-fed root's output was posted is no count.
+			if filepath.Base(path) != AbsentName {
+				s.count(root, it)
+			}
 
 			continue
 		}

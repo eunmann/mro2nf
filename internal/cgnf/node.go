@@ -56,6 +56,9 @@ const (
 // entry-fed root, a map by root.
 const entryForks = "entry_forks"
 
+// seed is the instance forkOn extends by the first of a node's roots.
+const seed = "channel.of([[], [], [], []])"
+
 // entryRoot is the channel of root's own forks of entryForks.
 func entryRoot(w *wiring, root string) string {
 	return fmt.Sprintf("ENTRY_ROOT(%s, %s)", w.use(entryForks), gstr(root))
@@ -225,7 +228,7 @@ func (p *project) input(w *wiring, n cg.TopoNode, run, fields string) string {
 // with the partner elements it zips. Each step is assigned to i<i>, which
 // it returns, or the seed channel when the node has no step.
 func (p *project) instances(w *wiring, i int, n cg.TopoNode) string {
-	inst := "channel.of([[], [], [], []])"
+	inst := seed
 	step := func(expr string) {
 		w.linef("i%d = %s", i, expr)
 		inst = "i" + strconv.Itoa(i)
@@ -373,11 +376,45 @@ func (p *project) elements(w *wiring, r cg.TopoRoot, fqid string, dirs []string,
 }
 
 // postedForks is the channel of the forks fqid, a producer of r, posted, and
-// the positions of r's outer roots among those fqid is forked on.
+// the positions of r's outer roots among those fqid is forked on: of a root
+// posted by row, those rows gives each fork of the outer roots, keyed by it.
 func (p *project) postedForks(w *wiring, r cg.TopoRoot, fqid string) (string, string) {
+	if len(r.Rows) > 0 {
+		return p.rows(w, r), ilist(positions(r.Outer, r.Outer))
+	}
+
 	prod := p.index[fqid]
 
 	return w.use(forksOf(prod)), ilist(positions(p.topo.Nodes[prod].Roots, r.Outer))
+}
+
+// rows is the channel of the forks of r, which its producer posts by row
+// (cg.TopoRoot.Rows), each fork of its outer roots with those of its row: the
+// outer forks enumerated as a node's are (forkOn), then given the row their
+// index tokens of r's Rows name. The first node to read r defines it, for
+// all.
+func (p *project) rows(w *wiring, r cg.TopoRoot) string {
+	at := slices.IndexFunc(p.topo.Roots, func(x cg.TopoRoot) bool { return x.Fqid == r.Fqid })
+	name := fmt.Sprintf("rows%d", at)
+
+	if p.joined[r.Fqid] {
+		return w.use(name)
+	}
+
+	p.joined[r.Fqid] = true
+
+	prod := p.index[r.Producers[0]]
+	inst := seed
+
+	for _, o := range r.Outer {
+		w.linef("f%d = %s", at, p.forkOn(w, inst, cg.TopoNode{Roots: r.Outer}, o, r.Rows))
+		inst = fmt.Sprintf("f%d", at)
+	}
+
+	w.linef("%s = ROWS(%s, %s, %s, %s, %s)", w.def(name), inst, w.use(forksOf(prod)), ilist(positions(r.Outer, p.topo.Nodes[prod].Roots)),
+		glist([]string{cg.CountNode(r.Fqid), cg.BareDir(r.Fqid), r.Fqid}), gstr(r.Fqid))
+
+	return name
 }
 
 // counts is the channel of root's count records (cg.CountNode), keyed by

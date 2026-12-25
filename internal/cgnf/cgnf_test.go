@@ -1155,6 +1155,29 @@ func TestEmitStagesNoRow(t *testing.T) {
 	}
 }
 
+// TestEmitJoinsRowsOnce: the forks of a call over the second of two zipped
+// rows are joined with the outer forks the first fixes in one channel, which
+// every node that reads them shares (row_zips).
+func TestEmitJoinsRowsOnce(t *testing.T) {
+	main := byNode(t, "row_zips")
+
+	join := regexp.MustCompile(`(rows\d+) = ROWS\(f\S+, o<LONG>_forks, \[\], \['ROW_ZIPS\.LONGER\.USE@count', 'ROW_ZIPS\.LONGER\.USE@fork', 'ROW_ZIPS\.LONGER\.USE'\], 'ROW_ZIPS\.LONGER\.USE'\)`)
+
+	found := join.FindAllStringSubmatch(main, -1)
+	if len(found) != 1 {
+		t.Fatalf("LONGER.USE's rows are joined %d times, want once:\n%s", len(found), main)
+	}
+
+	for _, want := range []string{
+		"ELEMENTS(" + found[0][1] + ", ['ROW_ZIPS.LONGER.USE', 'ROW_ZIPS.LONGER.USE@fork'], [0], false)",
+		"COUNTS(" + found[0][1] + ", 'ROW_ZIPS.LONGER.USE@count', [0])",
+	} {
+		if !strings.Contains(main, want) {
+			t.Errorf("row_zips' wiring lacks %q:\n%s", want, main)
+		}
+	}
+}
+
 // TestEmitKeysReadsWhereTheirRootsChange (#559): an enabled instance leads
 // with its ordinals of the roots its node's first read joins on, a read is
 // one combine, which adds the node's outs after what the instance read

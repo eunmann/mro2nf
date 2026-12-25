@@ -44,8 +44,11 @@ type Graph struct {
 	// instances of one sub-pipeline, sharing their calls, do not share.
 	splitRoots map[*syntax.SplitExp]*syntax.CallGraphStage
 	counts     map[*syntax.SplitExp]rootCount
-	partnered  map[string]nodePartners
-	own        ownReads
+	// rowFed are the row-fed roots, each with the output whose rows its
+	// forks come from (rowFeeder).
+	rowFed    map[string]splitSource
+	partnered map[string]nodePartners
+	own       ownReads
 	// counted are the roots whose counts a stage node reads (countedBy).
 	counted func() map[string]bool
 }
@@ -145,6 +148,7 @@ func graphOf(ast *syntax.Ast, name string, mroPaths []string) (*Graph, error) {
 		}
 	}
 
+	g.rowFed = g.indexRowFed()
 	g.partnered = g.indexPartners()
 
 	g.counted = sync.OnceValue(g.indexCounted)

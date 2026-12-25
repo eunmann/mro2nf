@@ -283,6 +283,10 @@ func (c counted) with(p Part, n int) counted {
 
 // root writes root's forks under the parts of fixed, the posting instance.
 func (w forkWriter) root(root *syntax.CallGraphStage, fixed counted) error {
+	if src, ok := w.r.g.rowFed[root.Fqid]; ok {
+		return w.rowForks(root, src, fixed)
+	}
+
 	dir := filepath.Join(w.dir, root.Fqid)
 	if err := os.MkdirAll(dir, fileio.DirPerm); err != nil {
 		return fmt.Errorf("create %s: %w", dir, err)

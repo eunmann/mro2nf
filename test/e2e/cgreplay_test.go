@@ -378,6 +378,10 @@ func (rp *cgReplay) rootForks(r cg.TopoRoot, valued bool) []rootFork {
 
 // producedForks are the items of r r's producers posted in dirs.
 func (rp *cgReplay) producedForks(r cg.TopoRoot, dirs []string) []rootFork {
+	if len(r.Rows) > 0 {
+		return rp.rowForks(r, dirs)
+	}
+
 	out := make([]rootFork, 0, len(r.Producers))
 
 	for _, p := range r.Producers {
@@ -385,6 +389,77 @@ func (rp *cgReplay) producedForks(r cg.TopoRoot, dirs []string) []rootFork {
 	}
 
 	return out
+}
+
+// rowForks are the forks of r, posted by row, as ROWS gives them: under each
+// fork of its outer roots, those of the row its index tokens of r's Rows
+// name.
+func (rp *cgReplay) rowForks(r cg.TopoRoot, dirs []string) []rootFork {
+	var out []rootFork
+
+	own := rp.nodes[r.Producers[0]].Roots
+
+	for _, o := range rp.outerForks(r) {
+		var row []string
+
+		for i, name := range r.Outer {
+			if slices.Contains(r.Rows, name) {
+				row = append(row, cg.IndexToken(o.fork[i].Index))
+			}
+		}
+
+		for _, p := range rp.posted[r.Producers[0]] {
+			if !slices.Equal(p.key, at(o.key, positions(r.Outer, own))) {
+				continue
+			}
+
+			items := make([][]string, len(dirs))
+			for i, dir := range dirs {
+				items[i] = rp.postedItems(p.forks, p.forkValues, dir)
+			}
+
+			seen := map[string]bool{}
+
+			for _, item := range slices.Concat(items...) {
+				name, _, _ := strings.Cut(itemName(item), "@")
+
+				ord, ok := strings.CutPrefix(name, strings.Join(row, ".")+".")
+				if !ok || strings.Contains(ord, ".") || seen[name] {
+					continue
+				}
+
+				seen[name] = true
+				out = append(out, rootFork{outer: o.key, own: ordinals(rp.t, ord)[0], item: item})
+			}
+		}
+	}
+
+	return out
+}
+
+// outerForks are the forks of r's outer roots, joined as instances joins a
+// node's.
+func (rp *cgReplay) outerForks(r cg.TopoRoot) []replayInstance {
+	cur := []replayInstance{{}}
+
+	for _, name := range r.Outer {
+		var next []replayInstance
+
+		root := rp.roots[name]
+
+		for _, p := range cur {
+			for _, f := range rp.rootForks(root, false) {
+				if slices.Equal(f.outer, at(p.key, positions(r.Outer, root.Outer))) {
+					el := rp.element(f.item)
+					next = append(next, replayInstance{fork: append(slices.Clip(p.fork), el.Fork[len(el.Fork)-1]), key: append(slices.Clip(p.key), f.own)})
+				}
+			}
+		}
+
+		cur = next
+	}
+
+	return cur
 }
 
 // postedForks are the forks of a root feeders posted in dirs, as ELEMENTS

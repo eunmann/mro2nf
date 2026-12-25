@@ -123,6 +123,9 @@ type Read struct {
 // Entry is whether PLAN writes forks of a root stages feed: those the entry
 // fixes under some outer fork (Graph.writers), or every one, in an
 // invocation where no stage fixes any (Source.Witness).
+// Rows are the outer roots whose index tokens name its forks, where its
+// producer posts them by the rows of an output, which the driver gives the
+// outer forks other stages' outs fix (rowFeeder); none for any other root.
 type TopoRoot struct {
 	Fqid      string   `json:"fqid"`
 	Outer     []string `json:"outer"`
@@ -131,6 +134,7 @@ type TopoRoot struct {
 	Single    bool     `json:"single,omitempty"`
 	Empty     bool     `json:"empty,omitempty"`
 	Entry     bool     `json:"entry,omitempty"`
+	Rows      []string `json:"rows,omitempty"`
 }
 
 // planned reports whether PLAN writes forks of r.
@@ -183,6 +187,10 @@ func (g *Graph) topoRoot(root *syntax.CallGraphStage) (TopoRoot, error) {
 	r.Single = single(root)
 	r.Empty = sp != nil && emptySource(sp, sp.Source)
 
+	if src, ok := g.rowFed[root.Fqid]; ok {
+		r = g.joinRows(r, root, src)
+	}
+
 	return r, nil
 }
 
@@ -194,23 +202,32 @@ func single(root *syntax.CallGraphStage) bool {
 }
 
 // soleFeeders fails unless one writer, a stage's post or PLAN, enumerates
-// root's forks under each outer fork (Graph.writers) of a root whose forks
-// several stages fix, or whose forks the call graph fixes under some outer
-// fork and a stage under another. A stage enumerates the forks of the outer
-// roots it is not forked on, so the entry or its own outs must fix those,
-// and it posts each of its elements once, so it is forked on no other root.
+// root's forks under each outer fork (Graph.writers). A stage enumerates the
+// forks of the outer roots it is not forked on, so the entry or its own outs
+// must fix those, or the driver give each its row (rowFeeder), and it posts
+// each of its elements once, so it is forked on no other root.
 func (g *Graph) soleFeeders(root *syntax.CallGraphStage) error {
 	c := g.rootCount(root)
 	if c.joint {
 		return sharedForks(root, c.stages, "the count of one fork reads several of them")
 	}
 
+	if _, ok := g.rowFed[root.Fqid]; ok {
+		return nil
+	}
+
 	outer := g.outerRoots(root)
 
-	if len(c.stages) > 1 || c.static {
-		if err := g.enumerate(root, c.stages, outer); err != nil {
-			return err
+	if len(c.stages) == 1 && !c.static {
+		if o := g.otherOuter(c.stages[0], outer); o != nil {
+			return sharedForks(root, c.stages, "%s is not forked on %s, whose forks another stage's outs fix", c.stages[0], o.Fqid)
 		}
+
+		return nil
+	}
+
+	if err := g.enumerate(root, c.stages, outer); err != nil {
+		return err
 	}
 
 	if len(c.stages) > 0 && !c.static {
@@ -234,6 +251,23 @@ func (g *Graph) soleFeeders(root *syntax.CallGraphStage) error {
 func sharedForks(root *syntax.CallGraphStage, stages []string, format string, args ...any) error {
 	return fmt.Errorf("%w: the forks of %s are fixed by the outs of %s: %s; map over a collection one stage returns", ErrShapeUnsupported,
 		root.Fqid, strings.Join(stages, " and "), fmt.Sprintf(format, args...))
+}
+
+// otherOuter is the first of outer, the outer roots of a root node alone
+// feeds, whose forks node's post cannot enumerate: node is not forked on it,
+// and a stage whose outs the post does not hold fixes them. It is nil where
+// the post enumerates all, or fails on a root node is forked on that the
+// fed one does not vary with, which has one fork or none it can tell.
+func (g *Graph) otherOuter(node string, outer syntax.ForkRootList) *syntax.CallGraphStage {
+	own, held := fqids(g.stages[node].ForkRoots()), append(g.postGates(node), node)
+
+	for _, o := range outer {
+		if !slices.Contains(own, o.Fqid) && !subset(held, g.rootCountRefs(o)) {
+			return o
+		}
+	}
+
+	return nil
 }
 
 // enumerate fails unless each of stages enumerates the forks of the outer
@@ -311,9 +345,14 @@ func (g *Graph) topoNode(st *syntax.CallGraphStage) (TopoNode, error) {
 	n := TopoNode{Fqid: st.Fqid, Stage: s.Id, Split: s.Split, Roots: fqids(st.ForkRoots())}
 
 	for i, r := range st.ForkRoots() {
-		for _, o := range g.outerRoots(r) {
-			if !slices.Contains(n.Roots[:i], o.Fqid) {
-				return TopoNode{}, fmt.Errorf("%w: %s is forked on %s before %s, whose forks vary with it", ErrShapeUnsupported, st.Fqid, r.Fqid, o.Fqid)
+		outer := fqids(g.outerRoots(r))
+		if _, ok := g.rowFed[r.Fqid]; ok {
+			outer = g.allOuter(r)
+		}
+
+		for _, o := range outer {
+			if !slices.Contains(n.Roots[:i], o) {
+				return TopoNode{}, fmt.Errorf("%w: %s is forked on %s before %s, whose forks vary with it", ErrShapeUnsupported, st.Fqid, r.Fqid, o)
 			}
 		}
 	}
@@ -733,7 +772,8 @@ var errUncovered = errors.New("the invocation's call graph is not within the tra
 // stage nodes of r with the same stage, forked on t's roots or, where t's
 // node is Collapsible, fewer, reading no stage outs and gated by no stage
 // t's does not, and every fork root fed by no stage t's is not, or by PLAN
-// where PLAN feeds t's (Entry), varying with the same outer roots. A node
+// where PLAN feeds t's (Entry), varying with the same outer roots, its forks
+// posted by row where t's are (Rows). A node
 // forked on fewer is one Martian found constant across the others, which an
 // entry value can make it (#621); the driver runs it once per fork of those
 // it keeps (PlanNode.Collapse), which it is wired for only where a variant
@@ -751,7 +791,7 @@ func (t Topology) Covers(r Topology) error {
 	for _, rr := range r.Roots {
 		if live[rr.Fqid] && !slices.ContainsFunc(t.Roots, func(x TopoRoot) bool {
 			return x.Fqid == rr.Fqid && subset(x.Producers, rr.Producers) && (x.planned() || !rr.planned()) &&
-				(slices.Equal(x.Outer, rr.Outer) || (len(rr.Producers) == 0 && subset(x.Outer, rr.Outer)))
+				(slices.Equal(x.Outer, rr.Outer) && slices.Equal(x.Rows, rr.Rows) || (len(rr.Producers) == 0 && subset(x.Outer, rr.Outer)))
 		}) {
 			errs = append(errs, fmt.Errorf("%w: fork root %s fed by %q varying with %v", errUncovered, rr.Fqid, rr.Producers, rr.Outer))
 		}
@@ -1053,6 +1093,14 @@ func dependencyOrder(nodes map[string]TopoNode, roots []TopoRoot) []TopoNode {
 	producers := map[string][]string{}
 	for _, r := range roots {
 		producers[r.Fqid] = r.Producers
+	}
+
+	for _, r := range roots {
+		if len(r.Rows) > 0 {
+			for _, o := range r.Outer {
+				producers[r.Fqid] = union(slices.Clip(producers[r.Fqid]), producers[o])
+			}
+		}
 	}
 
 	done := map[string]bool{}

@@ -42,14 +42,15 @@ type rootKey struct {
 
 // fedRoot is a root whose forks the post writes, the types its fork
 // elements are read as, which decide the files each holds, whether a node
-// gets the forks without them (BareDir), and whether one reads their count
-// (countedBy).
+// gets the forks without them (BareDir), whether one reads their count
+// (countedBy), and whether the post writes them by row (rowForks).
 type fedRoot struct {
 	Root    rootKey   `json:"root"`
 	Outer   []rootKey `json:"outer"`
 	Reads   []string  `json:"reads"`
 	Bare    bool      `json:"bare"`
 	Counted bool      `json:"counted"`
+	Rows    bool      `json:"rows"`
 
 	reads []syntax.Type
 }
@@ -80,9 +81,11 @@ func (g *Graph) postReaders(st *syntax.CallGraphStage) (postReaders, error) {
 
 	for _, root := range g.writtenBy(st.Fqid) {
 		reads := g.own.types[root.Fqid]
+		_, rows := g.rowFed[root.Fqid]
+
 		out.Roots = append(out.Roots, fedRoot{
 			Root: g.rootKey(root), Outer: g.rootKeys(g.outerRoots(root)), Reads: typeNames(reads), reads: reads,
-			Bare: g.own.bare[root.Fqid], Counted: g.counted()[root.Fqid],
+			Bare: g.own.bare[root.Fqid], Counted: g.counted()[root.Fqid], Rows: rows,
 		})
 	}
 

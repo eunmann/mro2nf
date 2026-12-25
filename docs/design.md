@@ -148,6 +148,14 @@ call's forks by resolving the collection they come from; a stage that gathers
 them is given the count instead, and fails if it has neither the count nor a
 gate that explains why there is none.
 
+Over rows zipped from two stages (`map call ROW(as = split A.xss, bs = split
+B.xss)`), `A` fixes the forks of `ROW` and `B` those of a call over `self.bs`.
+`B` does not wait for `A`, as under `mrp`: its post writes the forks of every
+row it holds, by the row's index, and the driver gives each fork of `ROW` the
+row at its index ([`internal/cg/rowfed.go`](../internal/cg/rowfed.go), `ROWS`
+in `stage.nf`). A row no fork of `ROW` takes is dropped; one `B` lacks fails the
+run, as it does under `mrp`.
+
 **Split stages.** The split task writes chunk definitions and a
 `resources.tsv` that sizes each chunk and the join. Each chunk is a task; the
 join waits for all of them with `groupTuple` on a `groupKey` of the chunk

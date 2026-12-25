@@ -648,11 +648,42 @@ workflow FORK {
 // name, posted by the producer's instance kp, is under, and the item's own:
 // per outer root, at its position in at, the producer's ordinal of it, or, at
 // -1, where the producer is not forked on it, the ordinal the item's name
-// carries before its own.
+// carries before its own. A fork posted by row carries index tokens there,
+// and ROWS keyed it by every outer root, so none is read.
 def outerOf(List kp, String name, List at) {
-    def t = name.tokenize('@')[0].tokenize('.').collect { x -> x as int }
+    def t = name.tokenize('@')[0].tokenize('.')
     def named = t.iterator()
-    return [at.collect { a -> a >= 0 ? kp[a] : named.next() }, t[-1]]
+    return [at.collect { a -> a >= 0 ? kp[a] : (named.next() as int) }, t[-1] as int]
+}
+
+// ROWS is the forks of a root its producer posted by row, each row's items,
+// keyed by each fork of the root's outer roots that takes it: outer are
+// those forks, as FORK extends them, their index tokens naming the row
+// among the items of forks/<dir>/ for each of dirs of the producer's
+// instance, at positions at of their key. Another stage's outs fix the outer
+// forks, so the producer may hold rows none takes, which are dropped, or
+// lack one, where the run fails, as mrp's does. An instance that posted
+// nothing was disabled, and its rows have no fork.
+workflow ROWS {
+    take:
+    outer
+    forks
+    at
+    dirs
+    root
+
+    main:
+    out = outer.map { k, _fs, _es, tk -> [k[at], k, tk] }.combine(forks.map { kp, ds ->
+        [kp, ds.findAll { e -> itemParent(e) in dirs }.groupBy { e -> itemName(e).tokenize('@')[0].tokenize('.').init().join('.') }]
+    }, by: 0).flatMap { _p, k, tk, rows ->
+        def row = tk.join('.')
+        if (rows && !rows.containsKey(row)) {
+            error("no row ${row} for a fork of ${root}: the outputs its map calls zip differ in length or keys")
+        }
+        rows ? [[k, rows[row]]] : []
+    }
+    emit:
+    out
 }
 
 // ELEMENTS is the forks of a stage-fed root its producer posted, the items

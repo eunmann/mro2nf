@@ -44,6 +44,7 @@ transpile or the run's PLAN, before any stage starts.
 | split of a runtime-gated output | Supported | |
 | map call within a map call over a literal of several stages' collections (`split [A.xs, B.xs]`) | Supported | each stage fixes the inner forks of its own elements; zipped with another such literal, or with rows of a stage's nested output (`split M.xss`), a fork stages only its own element of each, as it does of a literal of nested outputs (`split [A.xss, B.xss]`) mapped over row by row |
 | such a map call zipped with rows another map call gathers (`split [A.xs, B.xs]` with `split EACH.xs`) | Refused | each fork would stage its whole row; zip a literal of the stages' outputs, or return the rows from one stage |
+| map call over the rows of several stages' nested outputs (`split A.xss` with `split B.xss`), and a map call within it over the row of any | Supported | no stage waits for another; a row the second output lacks fails the run, as under `mrp` |
 | one fork's collection decided by several stages, such as a stage's output returned through a sub-pipeline another stage disables | Refused | map over a collection one stage returns |
 | a literal of stages' collections and of values | Supported | the values' forks run though the stages are disabled |
 | such a literal within a map call a stage's output forks, one of whose stages is called outside that map call | Refused | call the stage within the map call, or return the literal from one |

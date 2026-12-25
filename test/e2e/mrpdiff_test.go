@@ -719,6 +719,9 @@ var mrpDiffCases = []mrpDiffCase{
 	// with one stage's, each fork staging its own element alone.
 	{name: "row_siblings", cloud: true},
 	{name: "row_literal", cloud: true},
+	// Rows zipped from two stages' outputs, whose inner forks the second
+	// fixes and whose outer forks the first does.
+	{name: "row_zips", cloud: true},
 	// Readers of a struct output's members beside readers of the whole, each
 	// staging the files its members hold; and forks that read one output at
 	// their own index and others at every one.

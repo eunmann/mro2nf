@@ -67,9 +67,14 @@ func (g *Graph) countedBy(root *syntax.CallGraphStage, r countRead) (*syntax.Cal
 	return own, !slices.ContainsFunc(st.ForkRoots(), func(x *syntax.CallGraphStage) bool { return !slices.Contains(outer, x.Fqid) })
 }
 
-// indexCounted are the roots whose counts a stage node reads.
+// indexCounted are the roots whose counts a stage node reads, or the driver,
+// joining rows (rowForks).
 func (g *Graph) indexCounted() map[string]bool {
 	out := map[string]bool{}
+
+	for root := range g.rowFed {
+		out[root] = true
+	}
 
 	for _, st := range g.stages {
 		items, _ := g.stageReads(st)
