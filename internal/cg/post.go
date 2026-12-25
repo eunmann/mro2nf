@@ -484,8 +484,12 @@ func (w forkWriter) elements(root *syntax.CallGraphStage, fixed Fork, outerAt co
 func (w forkWriter) expand(root *syntax.CallGraphStage, outer Fork) (indexed, *splitSource, []syntax.CollectionIndex, error) {
 	if w.values {
 		c, source, err := w.source(root, outer)
-		if err != nil || source != nil {
-			return c, source, c.indices, err
+		if err != nil {
+			return indexed{}, nil, nil, w.r.unexpanded(root, outer, err)
+		}
+
+		if source != nil {
+			return c, source, c.indices, nil
 		}
 	}
 

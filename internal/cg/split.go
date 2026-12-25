@@ -239,7 +239,7 @@ func (r *resolver) sourceIndices(root *syntax.CallGraphStage, outer Fork) ([]syn
 	}
 
 	if err != nil {
-		return nil, fmt.Errorf("indices of %s: %w", root.Fqid, err)
+		return nil, r.unexpanded(root, outer, fmt.Errorf("indices of %s: %w", root.Fqid, err))
 	}
 
 	for i, ix := range idx {

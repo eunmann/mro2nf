@@ -73,6 +73,15 @@
       "outcome": {"failed": false}
     },
     {
+      "id": "gated-sub-source",
+      "kind": "outcome",
+      "feature": "a map call over what a disabled sub-pipeline returns, whose outs a pipeline other than the top one returns",
+      "summary": "When a stage's flag disables a sub-pipeline, a map call (`B`) runs over the collection it returns, and an inner pipeline returns what `B` gathers, mrp runs every stage, then fails resolving that pipeline's outs. mro2nf passes null for what `B` gathers, as mrp does to a stage that reads it, and publishes the outs. Where the flag is off, both fail: mrp panics with `invalid fork mode unknown`, and mro2nf fails the task that returns the collection, naming `B`. Where the top pipeline returns what `B` gathers, no run finishes under either, and PLAN refuses it.",
+      "justification": "Martian records no kind, an array's or a map's, for such a collection (`RefExp.CallMode`), so it can neither fork a call over it nor gather one. mro2nf resolves only the outs of the top pipeline, as no stage reads an inner pipeline's as such, so what mrp fails on is never read.",
+      "evidence": ["TestMrpDiffFailureParity/gated_sub_source", "TestKindlessSource", "TestRemovingAnOutcomeEntryFailsItsCase"],
+      "outcome": {"failed": false}
+    },
+    {
       "id": "post-outer-fork",
       "kind": "outcome",
       "feature": "a map call whose forks vary with an outer map call its source's producer is not forked on",

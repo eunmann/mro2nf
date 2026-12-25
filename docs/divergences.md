@@ -37,6 +37,7 @@ on every fixture.
 | pipeline outs publishing a directory and a file inside it | ⚠️ outcome, permanent | [`dir-and-inner-file`](#dir-and-inner-file) |
 | pipeline outs publishing a directory holding a link that reaches nothing, or a directory that holds the link | ⚠️ outcome, permanent | [`dir-dangling-link`](#dir-dangling-link) |
 | failure messages and where a failure is recorded | ⚠️ outcome, permanent | [`failure-report-details`](#failure-report-details) |
+| a map call over what a disabled sub-pipeline returns, whose outs a pipeline other than the top one returns | ⚠️ outcome, permanent | [`gated-sub-source`](#gated-sub-source) |
 | a stage opening files beside a file input | ⚠️ outcome, permanent | [`input-file-siblings`](#input-file-siblings) |
 | an entry input named with a Groovy or Nextflow keyword | ⚠️ outcome, permanent | [`keyword-input`](#keyword-input) |
 | a nested map call over an outer split whose elements are all empty | ⚠️ outcome, permanent | [`nested-empty-forks`](#nested-empty-forks) |
@@ -109,6 +110,14 @@ A failed run's messages differ: mre words its own errors and Nextflow adds conte
 The failure contract is whether the run fails, which stages it blames and whether each failure is an ASSERT or an error, so the outcome comparison reads only those.
 
 Tests: `TestMrpDiffFailureParity`, `TestOutcomeRulesNeedTheirEntries`.
+
+### `gated-sub-source`
+
+When a stage's flag disables a sub-pipeline, a map call (`B`) runs over the collection it returns, and an inner pipeline returns what `B` gathers, mrp runs every stage, then fails resolving that pipeline's outs. mro2nf passes null for what `B` gathers, as mrp does to a stage that reads it, and publishes the outs. Where the flag is off, both fail: mrp panics with `invalid fork mode unknown`, and mro2nf fails the task that returns the collection, naming `B`. Where the top pipeline returns what `B` gathers, no run finishes under either, and PLAN refuses it.
+
+Martian records no kind, an array's or a map's, for such a collection (`RefExp.CallMode`), so it can neither fork a call over it nor gather one. mro2nf resolves only the outs of the top pipeline, as no stage reads an inner pipeline's as such, so what mrp fails on is never read.
+
+Tests: `TestMrpDiffFailureParity/gated_sub_source`, `TestKindlessSource`, `TestRemovingAnOutcomeEntryFailsItsCase`.
 
 ### `input-file-siblings`
 

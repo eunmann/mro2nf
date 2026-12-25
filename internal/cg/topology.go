@@ -166,6 +166,10 @@ func (g *Graph) Topology() (Topology, error) {
 		if err := g.resolvable(root); err != nil {
 			return Topology{}, err
 		}
+
+		if err := g.kindless(root); err != nil {
+			return Topology{}, err
+		}
 	}
 
 	return t, nil

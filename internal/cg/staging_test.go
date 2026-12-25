@@ -20,6 +20,7 @@ func standInSkipped() map[string]string {
 		"witness_known_inner": "its witness's rows differ in length, where ROW's post fails as mrp's run panics " +
 			"(map filtering an array); its literal is TestMrpDiff's",
 		"gated_split_source": "mrp runs it only with GATE on, which a stand-in holds off (TestSplitOfABareReference)",
+		"gated_sub_source":   "it runs only with GATE on, which a stand-in holds off (TestKindlessSource)",
 		"gated_sibling_rows": "mrp runs it only with GATE on, which a stand-in holds off (TestPostOfAGatedSiblingRow)",
 		"gated_row_chain":    "mrp runs it only with GATE on, which a stand-in holds off (TestReadOfAGatedChain)",
 	}

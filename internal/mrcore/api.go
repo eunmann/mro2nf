@@ -21,8 +21,11 @@ var (
 	// does where it gets as far.
 	ErrPanic = errors.New("martian core cannot run this call graph")
 
+	// ErrForkMode reports a split of a value that has forks and no kind,
+	// neither an array's nor a map's, which core panics on.
+	ErrForkMode = errors.New("invalid fork mode")
+
 	errOtherKey = errors.New("not the fork's own key")
-	errForkMode = errors.New("invalid fork mode")
 )
 
 // ForkRange lists the indices of the forks a split of mode expands from
@@ -65,7 +68,7 @@ func ForkRange(mode syntax.CallMode, obj json.Marshaler) ([]syntax.CollectionInd
 
 		return idx, nil
 	default:
-		return nil, fmt.Errorf("%w %s", errForkMode, mode.String())
+		return nil, fmt.Errorf("%w %s", ErrForkMode, mode.String())
 	}
 }
 
