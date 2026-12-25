@@ -40,26 +40,34 @@ func TestWidePipelineCompiles(t *testing.T) {
 	assertLaunchRefuses(t, transpileDir(t, dir), []string{"--undeclared", "1"}, "Parameter `undeclared` was specified")
 }
 
-// crossing matches each kind of channel one sub-workflow hands another: a
-// node's outs, its gates, and the node records held for a preflight.
+// crossing matches each kind of channel the workflows of a pipeline too
+// large for one hand each other: a node's outs, its gates, and the node
+// records held for a preflight.
 var crossing = []*regexp.Regexp{
 	regexp.MustCompile(`\bo\d+_outs\b`), regexp.MustCompile(`\bo\d+_gates\b`), regexp.MustCompile(`\bnodes_after_\d+\b`),
 }
 
-// TestSubworkflowsRun runs a pipeline of every shape the emitter wires, just
-// too large for one workflow, to the outputs its stages compute: the
-// workflows hand each other every kind of channel they do in a wider one.
+// TestSubworkflowsRun runs a pipeline of every shape the emitter wires, in
+// sub-pipelines whose calls and wiring are too large for one workflow, to
+// the outputs its stages compute: the workflows hand each other every kind
+// of channel they do in a wider one.
 func TestSubworkflowsRun(t *testing.T) {
 	t.Parallel()
 
-	main := runWide(t, wide.New(6, 3, 0))
+	const blocks = 2
 
-	_, last, _ := strings.Cut(main, "\n    W1(")
-	takes, _, _ := strings.Cut(last, ")")
+	proj := runWide(t, wide.New(blocks, 3, 0).Pad(blocks, 100))
+
+	module, err := os.ReadFile(filepath.Join(proj, "subworkflows", "B0", "main.nf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	calls := regexp.MustCompile(`(?m)^    wiring\d+\(.*\)$`).FindAllString(string(module), -1)
 
 	for _, c := range crossing {
-		if !c.MatchString(takes) {
-			t.Errorf("sub-workflow W1 takes (%s), no channel matching %s: grow the pipeline until one crosses", takes, c)
+		if !c.MatchString(strings.Join(calls, "\n")) {
+			t.Errorf("B0's %d wiring workflows take no channel matching %s: grow the pipeline until one crosses", len(calls), c)
 		}
 	}
 }
@@ -163,7 +171,7 @@ func TestEntryRootsMatchMrp(t *testing.T) {
 }
 
 // runWide writes p, transpiles and runs it under Nextflow, checks the
-// pipeline outs its stages compute, and returns the project's main.nf.
+// pipeline outs its stages compute, and returns the project.
 func runWide(t *testing.T, p wide.Pipeline) string {
 	t.Helper()
 
@@ -197,10 +205,5 @@ func runWide(t *testing.T, p wide.Pipeline) string {
 		t.Errorf("pipeline outs (-want +got):\n%s", d)
 	}
 
-	main, err := os.ReadFile(filepath.Join(proj, "main.nf"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	return string(main)
+	return proj
 }

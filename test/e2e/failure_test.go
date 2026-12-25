@@ -224,7 +224,7 @@ func TestRetryRequestsTheSameResources(t *testing.T) {
 	var got []string
 
 	for _, row := range readTraceColumns(t, filepath.Join(proj, "trace.txt"), "name", "attempt", "status", "cpus", "memory") {
-		if strings.HasPrefix(row[0], "N0_ONCE") {
+		if strings.HasPrefix(row[0], "ONCE_") {
 			got = append(got, strings.Join(row[1:], " "))
 		}
 	}

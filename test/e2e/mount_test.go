@@ -403,7 +403,7 @@ func assertFailedInRecordedPath(t *testing.T, proj string) {
 		}
 	}
 
-	if len(failed) != 1 || !strings.Contains(failed[0], "(MOUNTED_PATHS.MAKE_SHARD)") || !strings.Contains(failed[0], "_SP ") {
+	if len(failed) != 1 || !strings.HasPrefix(failed[0], "MAKE_SHARD_SPLIT ") {
 		t.Errorf("failed tasks %q, want MAKE_SHARD's split alone", failed)
 	}
 

@@ -35,7 +35,8 @@ def size(s):
 
 
 def load_trace(path):
-    """The trace's rows, with submit, duration, realtime and end parsed, and the process's short name."""
+    """The trace's rows, with submit, duration, realtime and end parsed, and the process's short name:
+    its own and the workflows' that call it, less an archived run's numbered workflow (W3:N12_ALIGN)."""
     rows = []
     with open(path) as f:
         for r in csv.DictReader(f, delimiter='\t'):
@@ -43,15 +44,18 @@ def load_trace(path):
             r['dur'] = duration(r['duration'])
             r['rt'] = duration(r['realtime'])
             r['end'] = r['sub'] + dt.timedelta(seconds=r['dur'] or 0)
-            r['short'] = r['name'].split(' (')[0].split(':')[-1]
+            r['short'] = re.sub(r'^W\d+:', '', r['name'].split(' (')[0])
             rows.append(r)
     return rows
 
 
 def instance_key(t):
     """The process's short name, then its tag's fork key and chunk, '/'-joined: one key per task, shared by
-    its attempts and stable across runs. The tag is '<node> <fork key> [<chunk>]'."""
-    tag = t['name'].partition(' (')[2].removesuffix(')').split()[1:]
+    its attempts and stable across runs. The tag is 'fork<key> [<chunk>]', and an archived run's
+    '<node> <fork key> [<chunk>]'."""
+    tag = t['name'].partition(' (')[2].removesuffix(')').split()
+    if tag and not re.fullmatch(r'fork[\d.]+', tag[0]):
+        tag = tag[1:]
     return '/'.join([t['short'], *tag])
 
 

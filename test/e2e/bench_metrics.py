@@ -114,7 +114,8 @@ def parse_trace(path, stages):
     still count each task once.
 
     The fully qualified task name (`WF:PROC (n)`; the generated
-    processes set no `tag`, so the index makes each task's name unique) is the
+    stage processes' `tag`, or the index of one with none, makes each task's
+    name unique) is the
     stable task identity, and every attempt of one task repeats it. Keying
     rows by that name and letting the last attempt win therefore counts each
     task once, retried or not, and reads rchar/wchar from the attempt that

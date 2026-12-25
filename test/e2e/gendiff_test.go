@@ -254,15 +254,15 @@ func TestGenBudgetSpent(t *testing.T) {
 // finding.
 func TestStageTasksVerdict(t *testing.T) {
 	proj, ps := t.TempDir(), t.TempDir()
-	writeTestFile(t, filepath.Join(proj, "main.nf"), "include { STAGE as N0_A; STAGE_SPLIT as N1_B_SP } from './modules/stage.nf'\n")
-	writeTestFile(t, filepath.Join(proj, "subworkflows", "P.nf"), "include { STAGE_MAIN as N1_B_MN } from '../modules/stage.nf'\n")
+	writeTestFile(t, filepath.Join(proj, "main.nf"), "include { STAGE as A_MAIN; STAGE_SPLIT as B_SPLIT } from './modules/stage.nf'\n")
+	writeTestFile(t, filepath.Join(proj, "subworkflows", "SUB", "main.nf"), "include { STAGE_MAIN as B_MAIN } from '../../modules/stage.nf'\n")
 	writeTestFile(t, filepath.Join(proj, "trace.txt"), "hash\tname\tstatus\texit\n"+
 		"aa/01\tPLAN\tCOMPLETED\t0\n"+
-		"aa/02\tP:N0_A (1)\tFAILED\t1\n"+
-		"aa/03\tP:N0_A (1)\tCOMPLETED\t0\n"+
-		"aa/04\tP:N1_B_SP (1)\tCOMPLETED\t0\n"+
-		"aa/05\tP:SUB:N1_B_MN (1)\tCOMPLETED\t0\n"+
-		"aa/06\tP:SUB:N1_B_MN (2)\tCOMPLETED\t0\n"+
+		"aa/02\tP:A_MAIN (1)\tFAILED\t1\n"+
+		"aa/03\tP:A_MAIN (1)\tCOMPLETED\t0\n"+
+		"aa/04\tP:B_SPLIT (1)\tCOMPLETED\t0\n"+
+		"aa/05\tP:SUB:B_MAIN (1)\tCOMPLETED\t0\n"+
+		"aa/06\tP:SUB:B_MAIN (2)\tCOMPLETED\t0\n"+
 		"aa/07\tP:GATHER (1)\tCOMPLETED\t0\n")
 
 	for i := range 4 {
@@ -394,7 +394,7 @@ func TestGenDiffSkipsPlanRefusal(t *testing.T) {
 	}{
 		{"refused", "60/4010e7\tPLAN\tFAILED\t1\n", refused, refused},
 		{"plan_failed_otherwise", "60/4010e7\tPLAN\tFAILED\t1\n", "mre: plan: read values.json: no such file", ""},
-		{"stage_failed", "60/4010e7\tPLAN\tCOMPLETED\t0\n61/000000\tP:N0_W (1)\tFAILED\t1\n", refused, ""},
+		{"stage_failed", "60/4010e7\tPLAN\tCOMPLETED\t0\n61/000000\tP:W_MAIN (1)\tFAILED\t1\n", refused, ""},
 	}
 
 	for _, c := range cases {

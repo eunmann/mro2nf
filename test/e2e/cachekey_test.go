@@ -96,7 +96,7 @@ func TestResumeKeysOnlyOnATasksOwnTypes(t *testing.T) {
 		status[row.Name] = row.Status
 	}
 
-	for name, want := range map[string]bool{"N0_GEN (D.GEN)": true, "N1_ADD (D.ADD)": false} {
+	for name, want := range map[string]bool{"GEN_MAIN (fork0)": true, "ADD_MAIN (fork0)": false} {
 		got, ok := status[name]
 		if !ok {
 			t.Errorf("task %s missing from the trace %v", name, status)
@@ -141,7 +141,7 @@ func TestResumeKeysOnANodesOverrides(t *testing.T) {
 
 	rows := readTrace(t, filepath.Join(proj, "edited.txt"))
 	for _, row := range rows {
-		rerun := row.Name == "PLAN" || row.Name == "OUTS" || strings.HasSuffix(row.Name, "(OVR.OTHER)")
+		rerun := row.Name == "PLAN" || row.Name == "OUTS" || strings.HasPrefix(row.Name, "OTHER_")
 		if (row.Status == "CACHED") == rerun {
 			t.Errorf("task %s: status %s, want cached=%v", row.Name, row.Status, !rerun)
 		}
@@ -296,17 +296,17 @@ const readersPair = `def main(args, outs):
 `
 
 // readersEdits are edits of readersMRO that change only what a producer's
-// post writes for its readers, by the producer's task: a fork element
+// post writes for its readers, by the producer's process: a fork element
 // member of A.ys zipped with A.xs, B's partner elements of B.ys, the gate B
 // posts, and B's off, which the pipeline outs come to read.
 var readersEdits = map[string]struct {
 	producer string
 	edit     []string
 }{
-	"zip":     {"(READERS.A)", []string{"        b = 0,\n", "        b = split A.ys,\n"}},
-	"partner": {"(READERS.B)", []string{"        b = 0,\n", "        b = split B.ys,\n"}},
-	"gate":    {"(READERS.B)", []string{"        b = 0,\n    ) using (\n        disabled = self.skip,\n", "        b = 0,\n    ) using (\n        disabled = B.off,\n"}},
-	"outs":    {"(READERS.B)", []string{"    out string[] s,\n", "    out string[] s,\n    out bool     off,\n", "        s = PAIR.s,\n", "        s   = PAIR.s,\n        off = B.off,\n"}},
+	"zip":     {"A_MAIN ", []string{"        b = 0,\n", "        b = split A.ys,\n"}},
+	"partner": {"B_MAIN ", []string{"        b = 0,\n", "        b = split B.ys,\n"}},
+	"gate":    {"B_MAIN ", []string{"        b = 0,\n    ) using (\n        disabled = self.skip,\n", "        b = 0,\n    ) using (\n        disabled = B.off,\n"}},
+	"outs":    {"B_MAIN ", []string{"    out string[] s,\n", "    out string[] s,\n    out bool     off,\n", "        s = PAIR.s,\n", "        s   = PAIR.s,\n        off = B.off,\n"}},
 }
 
 // TestResumeKeysOnTheReadersAPostWritesFor (#499): a stage's post writes
@@ -375,15 +375,15 @@ func readersFixture(t *testing.T) string {
 	return dir
 }
 
-// assertRan fails unless the trace holds a task named with suffix, and
+// assertRan fails unless the trace holds a task named with prefix, and
 // none of them was CACHED.
-func assertRan(t *testing.T, rows []traceRow, suffix string) {
+func assertRan(t *testing.T, rows []traceRow, prefix string) {
 	t.Helper()
 
 	found := false
 
 	for _, row := range rows {
-		if !strings.HasSuffix(row.Name, suffix) {
+		if !strings.HasPrefix(row.Name, prefix) {
 			continue
 		}
 
@@ -395,7 +395,7 @@ func assertRan(t *testing.T, rows []traceRow, suffix string) {
 	}
 
 	if !found {
-		t.Errorf("no task %s in the trace %v", suffix, rows)
+		t.Errorf("no task %s in the trace %v", prefix, rows)
 	}
 }
 

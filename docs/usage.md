@@ -105,7 +105,7 @@ It also refuses:
 | File | Holds |
 |---|---|
 | `main.nf` | the parameters, PLAN, the stage calls, OUTS and the published outputs |
-| `subworkflows/` | in a pipeline too large for one workflow, one workflow per run of stage calls |
+| `subworkflows/` | a workflow per sub-pipeline call, nested as the `.mro` nests them |
 | `stage.nf` | the stage processes and the wiring every stage call uses |
 | `nextflow.config`, `conf/` | the Nextflow floor, the settings every profile shares, the profiles |
 | `nextflow_schema.json` | every parameter's type, default and description, in the nf-schema format |
@@ -117,11 +117,42 @@ and removes the earlier project's modules in `subworkflows/` and
 `_assets/mro/`. It leaves every other file, such as your `-c` configs, `work/`
 and `results/`. mro2nf refuses any other directory that is not empty.
 
-Each stage call is a process named `N<i>_<CALL>`. A split stage has three:
-`N<i>_<CALL>_SP`, `_MN` and `_JN`, for its split, chunk (main) and join
-phases. Use these names in `withName:` selectors. The trace shows a process
-inside a sub-workflow as `W<j>:N<i>_<CALL>`; a selector of `N<i>_<CALL>`
-matches it.
+### Process names
+
+A process is named by its stage call's path below the entry pipeline, with
+`:` between the calls, and by the phase it runs:
+
+| Martian job | Task in the log, trace and reports |
+|---|---|
+| `REPORT`, a stage that does not split | `REPORT_MAIN (fork0)` |
+| `ALIGN`'s split, second chunk and join, in the pipeline call `COUNT` | `COUNT:ALIGN_SPLIT (fork0)`, `COUNT:ALIGN_MAIN (fork0 chnk1)`, `COUNT:ALIGN_JOIN (fork0)` |
+| fork 2 of a map call; fork 1 of a map call in fork 0 of another | `(fork2)`, `(fork0.1)` |
+
+- `CALL` is the name the call has in the `.mro`, its `as` name included.
+- Forks count from 0 in `mrp`'s order, a map call over a map too.
+- A pipeline call that would share a name with something else in the generated
+  code, such as `READ`, `Count` or `ALIGN_MAIN`, has an underscore added:
+  `READ_:ALIGN_MAIN`.
+
+Only the path decides a name, so no edit elsewhere in the `.mro` changes it.
+The exception is a pipeline of more than about 150 stage calls of its own (not
+those of the pipelines it calls), which one Nextflow workflow cannot hold. Its
+calls run in parts, `W0`, `W1`, …, that show in the names
+(`COUNT:W1:ALIGN_MAIN`) and move when calls are added.
+
+Select processes with `withName:`:
+
+| Selector | Selects |
+|---|---|
+| `'ALIGN_MAIN'` | the chunks (or the one job) of every call named `ALIGN`, in any pipeline |
+| `'COUNT:ALIGN_MAIN'` | those of the one call |
+| `'ALIGN_(SPLIT\|MAIN\|JOIN)'` | every phase of `ALIGN` |
+| `'COUNT:.*'` | every stage in the pipeline call `COUNT` |
+| `'STAGE_MAIN'` | the chunks of every split stage; `'STAGE_SPLIT'` and `'STAGE_JOIN'` are the other phases, `'STAGE'` every stage that does not split |
+| `'STAGE.*'` | every stage task, not PLAN or OUTS |
+
+Where several match a process, one of a whole path overrides one of a call's
+name, which overrides a `STAGE` one.
 
 ## Run
 
@@ -182,6 +213,16 @@ whose inputs did not change.
 - A changed `--mro2nf_mre` re-runs every task; `--mro2nf_mrjob`,
   `--mro2nf_adapters` or `--mro2nf_confine`, every stage task and OUTS.
 - A `-c` change to `cpus` or `memory` re-runs nothing.
+- An edit of the `.mro`, transpiled again into the same directory, re-runs the
+  stages it changes, those that read them, a stage whose outputs a new or
+  changed call splits over or is disabled by, PLAN and OUTS. Calls that are
+  added, removed or reordered leave every other stage cached.
+- A changed pipelines version, which stage code can read
+  (`martian.get_pipelines_version()`), re-runs every stage task. As in `mrp`, it
+  is the content of the `.version` file beside the `MROPATH` directory or, with
+  none, `git describe --tags --dirty`. So in a git checkout the first
+  uncommitted edit and each commit re-run everything. To keep the cache while
+  you edit, write a fixed version to `.version`.
 - An input read in place is keyed on its path; a staged input on its path,
   size and modification time (a directory's own, not its files'). Give
   changed data a new path, or run without `-resume`.
@@ -252,7 +293,7 @@ A `-c` config takes the place of `jobmanagers/<jobmode>.template`:
 
 ```groovy
 process {
-    withName: 'N[0-9]+_.*' {
+    withName: 'STAGE.*' {
         cpus = { Math.max(meta.cpus, Math.ceil(meta.mem_gb / 8) as int) }  // --mempercore=8
         memory = { "${meta.mem_gb + 3} GB" }                               // vmem_gb, where the stage sets none
     }
@@ -481,9 +522,13 @@ sees:
 
 ```groovy
 process {
-    withName: 'N3_ALIGN_MN' { memory = '8 GB'; cpus = 4 }
+    withName: 'ALIGN_MAIN' { memory = '8 GB'; cpus = 4 }        // each chunk of every ALIGN
+    withName: 'COUNT:ALIGN_JOIN' { memory = '32 GB' }           // the join of COUNT's ALIGN
 }
 ```
+
+[Process names](#process-names) lists what a selector can match. Nextflow only
+warns when a selector matches no process.
 
 ### Retries
 
@@ -507,7 +552,7 @@ no `--auto-adjust-memory`; this config raises memory on each retry instead:
 
 ```groovy
 process {
-    withName: 'N[0-9]+_.*' { memory = { "${meta.mem_gb * task.attempt} GB" } }
+    withName: 'STAGE.*' { memory = { "${meta.mem_gb * task.attempt} GB" } }
 }
 ```
 
@@ -800,6 +845,20 @@ Then run the pipeline with `-resume`, which runs the failed task again itself.
    new workflow version.
 4. The first `-resume` after an upgrade re-runs every task: each task's cache
    key holds the mro2nf build. Later resumes cache as before.
+
+**From v0.6 or earlier, process names changed**, once, so rewrite the
+`withName:` selectors in your `-c` configs. Nextflow only warns about one that
+matches nothing, and the stage then runs with its default resources.
+
+| Before | Now |
+|---|---|
+| `N12_REPORT` | `REPORT_MAIN` |
+| `N12_ALIGN_SP`, `N12_ALIGN_MN`, `N12_ALIGN_JN` | `ALIGN_SPLIT`, `ALIGN_MAIN`, `ALIGN_JOIN` |
+| `W3:N12_ALIGN_MN` | `COUNT:ALIGN_MAIN`, by the pipeline calls that hold it |
+| `'N[0-9]+_.*'` | `'STAGE.*'` |
+| task tag `(P.COUNT.ALIGN 0 chnk3)` | `(fork0 chnk3)` |
+
+`ALIGN_MAIN` selects every call named `ALIGN`; name the path to select one.
 
 The [release notes](https://github.com/eunmann/mro2nf/releases) list each
 release's changes. From v0.5.0 or earlier, HealthOmics outputs moved from

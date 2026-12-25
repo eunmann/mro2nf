@@ -234,8 +234,8 @@ def check_staging(g, lanes):
 
 
 def stage_call(process):
-    """The call name of a stage process alias, such as B_LIT for N3_B_LIT."""
-    return re.sub(r"^N\d+_", "", process)
+    """The call name of a stage process alias, such as B_LIT for B_LIT_MAIN."""
+    return re.sub(r"_(SPLIT|MAIN|JOIN)$", "", process)
 
 
 def growth(narrow, wide, ratio, must_grow):

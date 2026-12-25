@@ -1,6 +1,7 @@
 // The stage processes every call-graph node runs through, each node
-// including them under its own alias, so a withName: selector names the
-// node, and the sub-workflows that wire a node's instances to them. meta
+// including them under its call's name and its phase's, in the workflow of
+// the pipeline that calls it, so a withName: selector names the node, and
+// the sub-workflows that wire a node's instances to them. meta
 // carries the node's identity, the cache key of its spec (digest), the
 // run's call as CALL carries it (call), the launch params its script reads
 // (run), the resources it is scheduled with,
@@ -309,8 +310,15 @@ def schedulerOptions(task, Map meta, mapped) {
     return (own instanceof List) ? own + [mapped] : "${own} ${mapped}"
 }
 
+// forkTag names an instance in its tasks' names, beside its process, whose
+// fully qualified name is its node's Martian path: its ordinal of each of
+// the node's roots, from 0 in mrp's fork order.
+def forkTag(List key) {
+    return "fork${key.join('.') ?: 0}"
+}
+
 process STAGE {
-    tag "${meta.node} ${key.join('.')}"
+    tag "${forkTag(key)}"
     cpus { meta.cpus }
     memory { "${meta.mem_gb} GB" }
     clusterOptions { schedulerOptions(task, meta, params.job_resources[meta.special]) }
@@ -333,7 +341,7 @@ process STAGE {
 }
 
 process STAGE_SPLIT {
-    tag "${meta.node} ${key.join('.')}"
+    tag "${forkTag(key)}"
     cpus { meta.cpus }
     memory { "${meta.mem_gb} GB" }
     clusterOptions { schedulerOptions(task, meta, params.job_resources[meta.special]) }
@@ -355,7 +363,7 @@ process STAGE_SPLIT {
 }
 
 process STAGE_MAIN {
-    tag "${meta.node} ${key.join('.')} ${name}"
+    tag "${forkTag(key)} ${name}"
     cpus { meta.cpus }
     memory { "${meta.mem_gb} GB" }
     clusterOptions { schedulerOptions(task, meta, params.job_resources[meta.special]) }
@@ -380,7 +388,7 @@ process STAGE_MAIN {
 }
 
 process STAGE_JOIN {
-    tag "${meta.node} ${key.join('.')}"
+    tag "${forkTag(key)}"
     cpus { meta.cpus }
     memory { "${meta.mem_gb} GB" }
     clusterOptions { schedulerOptions(task, meta, params.job_resources[meta.special]) }

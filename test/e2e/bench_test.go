@@ -282,16 +282,17 @@ func writeStageProcesses(proj, tmp string) (string, error) {
 }
 
 // stageInclude matches one alias of the stage module a call-graph project's
-// main.nf or sub-workflow module includes: `STAGE as N0_X`, `STAGE_SPLIT as
-// N1_Y_SP`, ...
+// main.nf or sub-workflow module includes: `STAGE as X_MAIN`, `STAGE_SPLIT
+// as Y_SPLIT`, ...
 var stageInclude = regexp.MustCompile(`\bSTAGE(?:_SPLIT|_MAIN|_JOIN)? as (\w+)`)
 
 // stageAliases are the process aliases of the stage module in proj's
-// main.nf and sub-workflow modules, sorted.
+// main.nf and sub-workflow modules, sorted, each once: two sub-pipelines
+// that call one stage each hold a process of its name.
 func stageAliases(proj string) ([]string, error) {
-	modules, err := filepath.Glob(filepath.Join(proj, "subworkflows", "*.nf"))
+	modules, err := subworkflowModules(proj)
 	if err != nil {
-		return nil, fmt.Errorf("list sub-workflow modules: %w", err)
+		return nil, err
 	}
 
 	var names []string
@@ -309,7 +310,26 @@ func stageAliases(proj string) ([]string, error) {
 
 	slices.Sort(names)
 
-	return names, nil
+	return slices.Compact(names), nil
+}
+
+// subworkflowModules are the paths of proj's modules below subworkflows/,
+// if it has any.
+func subworkflowModules(proj string) ([]string, error) {
+	var modules []string
+
+	err := filepath.WalkDir(filepath.Join(proj, "subworkflows"), func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && filepath.Ext(path) == ".nf" {
+			modules = append(modules, path)
+		}
+
+		return err
+	})
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("list sub-workflow modules: %w", err)
+	}
+
+	return modules, nil
 }
 
 // TestMrpDiffBenchJobs runs every bench invocation under real mrp and

@@ -139,7 +139,7 @@ func TestLocalClampRunsOversizedRequest(t *testing.T) {
 	proj := transpile(t, "diamond_min")
 
 	overlay := filepath.Join(proj, "oversized.config")
-	body := "process { withName: 'N0_GEN' { cpus = 4096; memory = '100000 GB' } }\n" +
+	body := "process { withName: 'GEN_MAIN' { cpus = 4096; memory = '100000 GB' } }\n" +
 		"trace.fields = 'task_id,hash,name,status,exit,cpus,memory'\n"
 
 	if err := os.WriteFile(overlay, []byte(body), 0o644); err != nil {
@@ -158,8 +158,8 @@ func TestLocalClampRunsOversizedRequest(t *testing.T) {
 	}
 
 	want := map[string][2]string{
-		"N0_GEN (D.GEN)": {wantCpus, wantMem},
-		"N1_ADD (D.ADD)": {"1", "1 GB"},
+		"GEN_MAIN (fork0)": {wantCpus, wantMem},
+		"ADD_MAIN (fork0)": {"1", "1 GB"},
 	}
 
 	stages := map[string][2]string{}
@@ -193,7 +193,7 @@ func TestLocalPoolFloorsMemory(t *testing.T) {
 			}
 
 			for _, row := range readTraceColumns(t, filepath.Join(proj, "pool-trace.txt"), "name", "workdir") {
-				if row[0] != "N0_GEN (D.GEN)" {
+				if row[0] != "GEN_MAIN (fork0)" {
 					continue
 				}
 
@@ -209,7 +209,7 @@ func TestLocalPoolFloorsMemory(t *testing.T) {
 				return
 			}
 
-			t.Fatal("trace has no N0_GEN task")
+			t.Fatal("trace has no GEN_MAIN task")
 		})
 	}
 }

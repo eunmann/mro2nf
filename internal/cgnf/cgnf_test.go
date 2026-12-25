@@ -222,15 +222,15 @@ func TestEmitProfilesAtLaunch(t *testing.T) {
 func TestEmitAliases(t *testing.T) {
 	main := byNode(t, "split_test")
 
-	if !strings.Contains(main, "include { STAGE_SPLIT as N<SUM_SQUARES>_SP ; STAGE_MAIN as N<SUM_SQUARES>_MN ; STAGE_JOIN as N<SUM_SQUARES>_JN } from './stage.nf'") {
+	if !strings.Contains(main, "include { STAGE_SPLIT as SUM_SQUARES_SPLIT ; STAGE_MAIN as SUM_SQUARES_MAIN ; STAGE_JOIN as SUM_SQUARES_JOIN } from './stage.nf'") {
 		t.Errorf("split_test's split stage is not the split triad:\n%s", main)
 	}
 
 	up := byNode(t, "map_fork_upstream")
 
 	for _, want := range []string{
-		"include { STAGE as N<GEN> } from './stage.nf'",
-		"include { STAGE as N<DBL> } from './stage.nf'",
+		"include { STAGE as GEN_MAIN } from './stage.nf'",
+		"include { STAGE as DBL_MAIN } from './stage.nf'",
 		"i<DBL> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<GEN>_forks, 'MFU.DBL', [], true), [], false)",
 	} {
 		if !strings.Contains(up, want) {
@@ -282,9 +282,9 @@ func TestEmitOrdersGathers(t *testing.T) {
 	gather := byNode(t, "fork_mid")
 
 	for _, c := range []struct{ fixture, main, want string }{
-		{"split_test", split, "j<SUM_SQUARES> = JOIN(x<SUM_SQUARES>, N<SUM_SQUARES>_MN.out.chunk)\n    N<SUM_SQUARES>_JN(j<SUM_SQUARES>)"},
+		{"split_test", split, "j<SUM_SQUARES> = JOIN(x<SUM_SQUARES>, SUM_SQUARES_MAIN.out.chunk)\n    SUM_SQUARES_JOIN(j<SUM_SQUARES>)"},
 		{"fork_mid", gather, "u<SUMALL> = READ(b<SUMALL>.run, GATHER(b<SUMALL>.run, o<SCALE>_outs, [], [], ['scaled']))\n    n<SUMALL> = INPUT(u<SUMALL>, [null])"},
-		{"split_test", split, "    outs_pub = channel.empty().mix(PUBLISHED(o<SUM_SQUARES>_outs, 0, ['sum']))\n    outs_in = outs_pub.toList().map { xs -> ordered(xs) }"},
+		{"split_test", split, "    outs_pub = PUBLISHED(o<SUM_SQUARES>_outs, 0, ['sum'])\n    outs_in = outs_pub.toList().map { xs -> ordered(xs) }"},
 	} {
 		if !strings.Contains(c.main, c.want) {
 			t.Errorf("%s's main.nf lacks %q:\n%s", c.fixture, c.want, c.main)
@@ -312,7 +312,7 @@ func TestEmitCarriesValueOutputs(t *testing.T) {
 	main := byNode(t, "diamond_min")
 
 	for _, want := range []string{
-		"o<GEN>_outs = POSTED(N<GEN>.out.posted, b<GEN>.skip, r<GEN>, 1)",
+		"o<GEN>_outs = POSTED(GEN_MAIN.out.posted, b<GEN>.skip, r<GEN>, 1)",
 		"outs_files = outs_in.map { xs -> skeletons(bundlesOf(xs)) }",
 		", outs_in.map { xs -> recordsOf(xs) }, ",
 	} {
@@ -362,10 +362,10 @@ func TestEmitPostsOneOutput(t *testing.T) {
 	}
 
 	for fixture, want := range map[string]string{
-		"diamond_min":      "o<GEN>_outs = POSTED(N<GEN>.out.posted, b<GEN>.skip, r<GEN>, 1)",
-		"zip_runtime":      "o<TWO>_forks = POSTED(N<TWO>.out.posted, b<TWO>.skip, r<TWO>, 4)",
-		"split_gate_entry": "o<SRC>_gates = GATES(N<SRC>.out.posted, b<SRC>.skip)",
-		"preflight_order":  "d<TOP_CHECK> = DONE(N<TOP_CHECK>.out.posted)",
+		"diamond_min":      "o<GEN>_outs = POSTED(GEN_MAIN.out.posted, b<GEN>.skip, r<GEN>, 1)",
+		"zip_runtime":      "o<TWO>_forks = POSTED(TWO_MAIN.out.posted, b<TWO>.skip, r<TWO>, 4)",
+		"split_gate_entry": "o<SRC>_gates = GATES(SRC_MAIN.out.posted, b<SRC>.skip)",
+		"preflight_order":  "d<TOP_CHECK> = DONE(TOP_CHECK_MAIN.out.posted)",
 	} {
 		if main := byNode(t, fixture); !strings.Contains(main, want) {
 			t.Errorf("%s's wiring lacks %q:\n%s", fixture, want, main)
@@ -384,7 +384,7 @@ func TestEmitCarriesValueElements(t *testing.T) {
 	main := byNode(t, "zip_runtime")
 
 	for _, want := range []string{
-		"o<TWO>_forks = POSTED(N<TWO>.out.posted, b<TWO>.skip, r<TWO>, 4)",
+		"o<TWO>_forks = POSTED(TWO_MAIN.out.posted, b<TWO>.skip, r<TWO>, 4)",
 		"ELEMENTS(o<TWO>_forks, 'ZIP_RUNTIME.LONG', [], false)",
 		"ZIP(i<LONG>, o<THREE>_forks, [], 'ZIP_RUNTIME.LONG@ZIP_RUNTIME.THREE.xs', 0, 'none', [])",
 	} {
@@ -593,7 +593,7 @@ func TestEmitSplitTasksBuildTheirArgs(t *testing.T) {
 
 	for _, want := range []string{
 		"s<SUM_SQUARES> = INPUT(b<SUM_SQUARES>.run, [])",
-		"N<SUM_SQUARES>_SP(s<SUM_SQUARES>)",
+		"SUM_SQUARES_SPLIT(s<SUM_SQUARES>)",
 		sumSquaresTriad,
 	} {
 		if !strings.Contains(main, want) {
@@ -607,10 +607,10 @@ func TestEmitSplitTasksBuildTheirArgs(t *testing.T) {
 // the split's outputs joined to its input once (#559), which cost
 // CellRanger 6 edges of Nextflow's DAG per split stage when each joined
 // them anew.
-const sumSquaresTriad = "    x<SUM_SQUARES> = SPLITS(N<SUM_SQUARES>_SP.out.split, s<SUM_SQUARES>)\n" +
-	"    N<SUM_SQUARES>_MN(CHUNKS(x<SUM_SQUARES>))\n" +
-	"    j<SUM_SQUARES> = JOIN(x<SUM_SQUARES>, N<SUM_SQUARES>_MN.out.chunk)\n" +
-	"    N<SUM_SQUARES>_JN(j<SUM_SQUARES>)\n"
+const sumSquaresTriad = "    x<SUM_SQUARES> = SPLITS(SUM_SQUARES_SPLIT.out.split, s<SUM_SQUARES>)\n" +
+	"    SUM_SQUARES_MAIN(CHUNKS(x<SUM_SQUARES>))\n" +
+	"    j<SUM_SQUARES> = JOIN(x<SUM_SQUARES>, SUM_SQUARES_MAIN.out.chunk)\n" +
+	"    SUM_SQUARES_JOIN(j<SUM_SQUARES>)\n"
 
 // TestEmitSizesChunksAndJoin: each chunk's main and the join are scheduled
 // with the resources their jobs get, the split's resources table, a value
@@ -995,7 +995,7 @@ func TestEmitGatesBySet(t *testing.T) {
 	main := byNode(t, "split_gate_entry")
 
 	for _, want := range []string{
-		"o<SRC>_gates = GATES(N<SRC>.out.posted, b<SRC>.skip)",
+		"o<SRC>_gates = GATES(SRC_MAIN.out.posted, b<SRC>.skip)",
 		"b<INNER.WORK> = ENABLED(GATED(g<INNER.WORK>, o<SRC>_gates), [[[0], 'SPLIT_GATE_ENTRY.INNER.WORK@SPLIT_GATE_ENTRY.INNER@']], [])",
 		"b<KEYED.WORK> = ENABLED(GATED(g<KEYED.WORK>, o<SRC>_gates), [[[0], 'SPLIT_GATE_ENTRY.KEYED.WORK@SPLIT_GATE_ENTRY.KEYED@']], [])",
 	} {
@@ -1240,17 +1240,16 @@ func wiringNF(tree map[string]string) string {
 }
 
 var (
-	numberedAlias   = regexp.MustCompile(`\bN(\d+)_\w+`)
 	numberedHold    = regexp.MustCompile(`\bnodes_after((?:_\d+)+)\b`)
 	numberedChannel = regexp.MustCompile(`(^|[\s(\[,])([a-z])(\d+)(_outs|_forks|_gates)?\b`)
 )
 
 // byNode is fixture's project's wiring (wiringNF) with each name the emitter
-// numbers by its node's place in the dependency order, a process alias
-// (N0_GEN), a node's channels (b0, o0_outs) and a hold of its preflights
-// (nodes_after_0_2), naming the node by its fqid less the pipeline's own id
-// (N<GEN>, b<GEN>, o<GEN>_outs, nodes_after<TOP_CHECK><SUB.CHECK>): a pin
-// names the nodes it wires, whatever their order.
+// numbers by its node's place in the dependency order, a node's channels
+// (b0, o0_outs) and a hold of its preflights (nodes_after_0_2), naming the
+// node by its fqid less the pipeline's own id (b<GEN>, o<GEN>_outs,
+// nodes_after<TOP_CHECK><SUB.CHECK>): a pin names the nodes it wires,
+// whatever their order.
 func byNode(t *testing.T, fixture string) string {
 	t.Helper()
 
@@ -1266,7 +1265,7 @@ func byNode(t *testing.T, fixture string) string {
 		t.Fatal(err)
 	}
 
-	node := func(digits string) (int, string) {
+	node := func(digits string) string {
 		i, err := strconv.Atoi(digits)
 		if err != nil || i >= len(p.topo.Nodes) {
 			t.Fatalf("%s: no node %s", fixture, digits)
@@ -1274,23 +1273,17 @@ func byNode(t *testing.T, fixture string) string {
 
 		fqid := p.topo.Nodes[i].Fqid
 		if _, rest, ok := strings.Cut(fqid, "."); ok {
-			return i, "<" + rest + ">"
+			return "<" + rest + ">"
 		}
 
-		return i, "<" + fqid + ">"
+		return "<" + fqid + ">"
 	}
 
-	nf := numberedAlias.ReplaceAllStringFunc(wiringNF(readTree(t, emitFixture(t, fixture))), func(m string) string {
-		i, name := node(numberedAlias.FindStringSubmatch(m)[1])
-
-		return "N" + name + strings.TrimPrefix(m, alias(i, p.topo.Nodes[i].Fqid))
-	})
-	nf = numberedHold.ReplaceAllStringFunc(nf, func(m string) string {
+	nf := numberedHold.ReplaceAllStringFunc(wiringNF(readTree(t, emitFixture(t, fixture))), func(m string) string {
 		out := "nodes_after"
 		var outSb1189 strings.Builder
 		for d := range strings.SplitSeq(strings.TrimPrefix(numberedHold.FindStringSubmatch(m)[1], "_"), "_") {
-			_, name := node(d)
-			outSb1189.WriteString(name)
+			outSb1189.WriteString(node(d))
 		}
 		out += outSb1189.String()
 
@@ -1299,9 +1292,8 @@ func byNode(t *testing.T, fixture string) string {
 
 	return numberedChannel.ReplaceAllStringFunc(nf, func(m string) string {
 		s := numberedChannel.FindStringSubmatch(m)
-		_, name := node(s[3])
 
-		return s[1] + s[2] + name + s[4]
+		return s[1] + s[2] + node(s[3]) + s[4]
 	})
 }
 
@@ -1323,11 +1315,11 @@ func TestEmitWaitsForPreflights(t *testing.T) {
 
 	want := []string{
 		"b<TOP_CHECK> = ENABLED(GATE(channel.of([[], [], [], []]), nodes, [node: 'TOP.TOP_CHECK', special: ''], []), [], [])",
-		"d<TOP_CHECK> = DONE(N<TOP_CHECK>.out.posted)",
+		"d<TOP_CHECK> = DONE(TOP_CHECK_MAIN.out.posted)",
 		"nodes_after<TOP_CHECK> = AFTER(nodes, d<TOP_CHECK>)",
 		"b<EMIT> = ENABLED(GATE(channel.of([[], [], [], []]), nodes_after<TOP_CHECK>, [node: 'TOP.EMIT', special: ''], []), [], [])",
 		"b<SUB.CHECK> = ENABLED(GATE(channel.of([[], [], [], []]), nodes_after<TOP_CHECK>, [node: 'TOP.SUB.CHECK', special: ''], []), [], [])",
-		"d<SUB.CHECK> = DONE(N<SUB.CHECK>.out.posted)",
+		"d<SUB.CHECK> = DONE(CHECK_MAIN.out.posted)",
 		"nodes_after<TOP_CHECK><SUB.CHECK> = AFTER(nodes_after<TOP_CHECK>, d<SUB.CHECK>)",
 		"b<SUB.WORK> = ENABLED(GATE(channel.of([[], [], [], []]), nodes_after<TOP_CHECK><SUB.CHECK>, [node: 'TOP.SUB.WORK', special: ''], []), [], [])",
 	}

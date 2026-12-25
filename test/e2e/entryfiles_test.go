@@ -59,14 +59,14 @@ func TestEntryFileGlobCharName(t *testing.T) {
 		params               func(t *testing.T, dir string) any
 		want                 string
 	}{
-		{"glob_beside_match", "entry_file", "N0_COUNT", func(t *testing.T, dir string) any {
+		{"glob_beside_match", "entry_file", "COUNT_MAIN", func(t *testing.T, dir string) any {
 			t.Helper()
 			writeTestFile(t, filepath.Join(dir, "s[1].txt"), "10\n")
 			writeTestFile(t, filepath.Join(dir, "s1.txt"), "999\n")
 
 			return map[string]string{"reads": "file://" + filepath.Join(dir, "s[1].txt")}
 		}, "entry input 'reads': the path contains '['"},
-		{"brace_in_array", "entry_filearr", "N0_COUNTARR", func(_ *testing.T, dir string) any {
+		{"brace_in_array", "entry_filearr", "COUNTARR_MAIN", func(_ *testing.T, dir string) any {
 			return map[string][]string{"reads": {"file://" + filepath.Join(dir, "a.txt"), "file://" + filepath.Join(dir, "t{a,b}.txt")}}
 		}, "entry input 'reads': the path contains '{'"},
 	}
