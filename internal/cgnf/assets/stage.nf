@@ -628,14 +628,23 @@ workflow FORK {
     out
 }
 
+// outerOf is the ordinals of a root's outer roots that a fork item named
+// name, posted by the producer's instance kp, is under, and the item's own:
+// per outer root, at its position in at, the producer's ordinal of it, or, at
+// -1, where the producer is not forked on it, the ordinal the item's name
+// carries before its own.
+def outerOf(List kp, String name, List at) {
+    def t = name.tokenize('@')[0].tokenize('.').collect { x -> x as int }
+    def named = t.iterator()
+    return [at.collect { a -> a >= 0 ? kp[a] : named.next() }, t[-1]]
+}
+
 // ELEMENTS is the forks of a stage-fed root its producer posted, the items
 // of forks/<dir>/ for each of dirs, one per fork: that of the first dir
 // that holds it, so a node that reads no element of the root takes the fork
-// without it, and none loses a fork the producer posted the other way. An
-// item gives, per outer root, at its position in at, the producer's ordinal
-// of it, or, at -1, where the producer is not forked on it, the ordinal the
-// item's name carries before its own. A map key's token follows the
-// ordinals after an @; an array fork's is its ordinal.
+// without it, and none loses a fork the producer posted the other way. A
+// map key's token follows an item's ordinals after an @; an array fork's is
+// its ordinal.
 workflow ELEMENTS {
     take:
     forks
@@ -650,24 +659,27 @@ workflow ELEMENTS {
         dirs.each { d -> by[d]?.each { e -> once.putIfAbsent(itemName(e), e) } }
         once.values().collect { e ->
             def name = itemName(e)
-            def t = name.tokenize('@')[0].tokenize('.').collect { x -> x as int }
-            def named = t.iterator()
-            [at.collect { a -> a >= 0 ? kp[a] : named.next() }, t[-1], e, keyed ? name.tokenize('@')[1] : t[-1].toString(), false]
+            def (outer, own) = outerOf(kp, name, at)
+            [outer, own, e, keyed ? name.tokenize('@')[1] : own.toString(), false]
         }
     }
     emit:
     out
 }
 
-// COUNTS is the count records of a root, its forks' indices under each fork
-// of its outer roots, as ELEMENTS gives them, keyed as a node's outs are:
-// [outer key, [record]].
+// COUNTS is the count records of a stage-fed root its producer posted, the
+// items of forks/<dir>/, its forks' indices under each fork of its outer
+// roots, keyed as a node's outs are: [outer key, [record]].
 workflow COUNTS {
     take:
-    records
+    forks
+    dir
+    at
 
     main:
-    out = records.map { o, _own, e, _t, _rec -> [o, [e]] }
+    out = forks.flatMap { kp, ds ->
+        ds.findAll { e -> itemParent(e) == dir }.collect { e -> [outerOf(kp, itemName(e), at)[0], [e]] }
+    }
     emit:
     out
 }

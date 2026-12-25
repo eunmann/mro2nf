@@ -367,9 +367,17 @@ func (p *project) zip(w *wiring, inst string, z cg.Zip, n cg.TopoNode, zr []stri
 // producer is forked on takes the producer's ordinal for it, any other the
 // ordinal the item's name carries.
 func (p *project) elements(w *wiring, r cg.TopoRoot, fqid string, dirs []string, keyed bool) string {
+	forks, at := p.postedForks(w, r, fqid)
+
+	return fmt.Sprintf("ELEMENTS(%s, %s, %s, %t)", forks, glist(dirs), at, keyed)
+}
+
+// postedForks is the channel of the forks fqid, a producer of r, posted, and
+// the positions of r's outer roots among those fqid is forked on.
+func (p *project) postedForks(w *wiring, r cg.TopoRoot, fqid string) (string, string) {
 	prod := p.index[fqid]
 
-	return fmt.Sprintf("ELEMENTS(%s, %s, %s, %t)", w.use(forksOf(prod)), glist(dirs), ilist(positions(p.topo.Nodes[prod].Roots, r.Outer)), keyed)
+	return w.use(forksOf(prod)), ilist(positions(p.topo.Nodes[prod].Roots, r.Outer))
 }
 
 // counts is the channel of root's count records (cg.CountNode), keyed by
@@ -379,7 +387,8 @@ func (p *project) counts(w *wiring, root string) string {
 
 	srcs := make([]string, len(r.Producers))
 	for x, prod := range r.Producers {
-		srcs[x] = p.elements(w, r, prod, []string{cg.CountNode(root)}, false)
+		forks, at := p.postedForks(w, r, prod)
+		srcs[x] = fmt.Sprintf("COUNTS(%s, %s, %s)", forks, gstr(cg.CountNode(root)), at)
 	}
 
 	src := srcs[0]
@@ -387,7 +396,7 @@ func (p *project) counts(w *wiring, root string) string {
 		src += ".mix(" + strings.Join(srcs[1:], ", ") + ")"
 	}
 
-	return "COUNTS(" + src + ")"
+	return src
 }
 
 // gate decides each of node i's instances, inst, enabled or disabled,

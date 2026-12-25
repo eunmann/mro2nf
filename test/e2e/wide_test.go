@@ -73,7 +73,10 @@ func TestSubworkflowsRun(t *testing.T) {
 // cellranger_shaped, which were 1,221 and 346 before #559: an edge more per dependency fails them. Publishing OUTS's
 // tree through the workflow outputs adds one, its flatMap (#580), and
 // pairing the pipelines' version PLAN finds with the meta every task
-// shares adds three, its combine and first, at any width (#625).
+// shares adds three, its combine and first, at any width (#625). A gather
+// that reads the count of the forks it merges, not their whole collection,
+// adds two, the count's channel and its gather: one in cellranger_shaped,
+// two in the wide pipeline.
 func TestLaunchEdges(t *testing.T) {
 	t.Parallel()
 
@@ -88,8 +91,8 @@ func TestLaunchEdges(t *testing.T) {
 		name, dir string
 		bound     int
 	}{
-		{"wide", dir, 955},
-		{"cellranger_shaped", filepath.Join(root, "testdata", "cellranger_shaped"), 272},
+		{"wide", dir, 959},
+		{"cellranger_shaped", filepath.Join(root, "testdata", "cellranger_shaped"), 274},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

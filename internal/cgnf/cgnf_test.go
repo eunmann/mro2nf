@@ -982,7 +982,7 @@ func TestEmitZipsByToken(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"keyed ? name.tokenize('@')[1] : t[-1].toString()",
+		"keyed ? name.tokenize('@')[1] : own.toString()",
 		"[k, fs, mine ? es + ([partnerAt(m, tk[tokens], absent)] - [null]) : es, tk]",
 	} {
 		if !strings.Contains(stageModule, want) {
@@ -1113,7 +1113,7 @@ func TestEmitReadsOutsAsTheyCome(t *testing.T) {
 
 	want := "u<GATED_ROW.TOT> = READ(b<GATED_ROW.TOT>.run, o<GATED_ROW.FLAG>_outs)\n" +
 		"    u<GATED_ROW.TOT> = READ(u<GATED_ROW.TOT>, GATHER(b<GATED_ROW.TOT>.run, o<GATED_ROW.USE>_outs, [0], [0], ['s']))\n" +
-		"    u<GATED_ROW.TOT> = READ(u<GATED_ROW.TOT>, GATHER(b<GATED_ROW.TOT>.run, COUNTS(ELEMENTS(o<ROWS>_forks, ['P.GATED_ROW.USE@count'], [-1], false)), [0], [0], null))\n" +
+		"    u<GATED_ROW.TOT> = READ(u<GATED_ROW.TOT>, GATHER(b<GATED_ROW.TOT>.run, COUNTS(o<ROWS>_forks, 'P.GATED_ROW.USE@count', [-1]), [0], [0], null))\n" +
 		"    n<GATED_ROW.TOT> = INPUT(u<GATED_ROW.TOT>, [['off'], null, null])"
 	if !strings.Contains(main, want) {
 		t.Errorf("row_reads' wiring lacks %q:\n%s", want, main)
@@ -1142,7 +1142,7 @@ func TestEmitStagesNoRow(t *testing.T) {
 		"i<ROW.USE> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<ROWS>_forks, ['P.ROW@fork', 'P.ROW'], [], false), [], false)\n" +
 			"    i<ROW.USE> = FORK(i<ROW.USE>, ELEMENTS(o<ROWS>_forks, ['P.ROW.USE', 'P.ROW.USE@fork'], [-1], false), [0], false)",
 		"i<ZIP_ROW.TWO> = ZIP(i<ZIP_ROW.TWO>, o<ROWS>_forks, [], 'P.ZIP_ROW.TWO@1@P.ROWS.gss', [0, 1], 'none', [])",
-		"COUNTS(ELEMENTS(o<ROWS>_forks, ['P.ROW.USE@count'], [-1], false))",
+		"COUNTS(o<ROWS>_forks, 'P.ROW.USE@count', [-1])",
 		"i<READ_ROW.EACH> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<ROWS>_forks, ['P.READ_ROW', 'P.READ_ROW@fork'], [], false), [], false)",
 	} {
 		if !strings.Contains(main, want) {
