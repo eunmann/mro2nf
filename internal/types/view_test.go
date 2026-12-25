@@ -43,6 +43,20 @@ struct InFiles(
 struct Deep(
     InFiles sub,
 )
+
+struct Pair(
+    txt    a,
+    string s,
+)
+
+struct Outer(
+    Pair   p,
+    string t,
+)
+
+struct Maps(
+    map<txt> p,
+)
 `
 
 // viewOf is the view of the output "r", declared decl, at path, taken as an
@@ -113,6 +127,18 @@ func TestPruneAndApplyView(t *testing.T) {
 			want: `[{"big":null,"name":"/n","sub":{"deep":"/d","n":1},"by":null}]`, files: []string{"/d"},
 		},
 		{name: "an undeclared key", decl: "Rec", as: "Names", value: `{"name":"/n","more":1}`, want: `{"name":"/n","more":1}`},
+		{
+			name: "a struct taken as a typed map", decl: "Pair[]", as: "map<txt>[]", value: `[{"a":"/a","s":"/s"},null]`,
+			want: `[{"a":"/a","s":"/s"},null]`, files: []string{"/a", "/s"},
+		},
+		{
+			name: "a member taken as a typed map", decl: "Outer", as: "Maps", value: `{"p":{"a":"/a","s":"/s"},"t":"/t"}`,
+			want: `{"p":{"a":"/a","s":"/s"},"t":"/t"}`, files: []string{"/a", "/s"},
+		},
+		{
+			name: "structs taken as maps of narrower ones", decl: "map<Rec>", as: "map<Names>", value: `{"k":` + recValue + `}`,
+			want: `{"k":{"big":null,"name":"/n","sub":null,"by":null}}`,
+		},
 		{name: "strings taken as files", decl: "Rec", as: "Files", value: recValue, want: recValue, files: []string{"/b", "/n", "/d", "/a", "/z"}},
 	}
 
@@ -186,6 +212,10 @@ func TestNarrows(t *testing.T) {
 		{"Rec[]", "txt[]", []string{"name"}, []string{"+ txt"}},
 		{"Rec[]", "txt[]", []string{"big"}, nil},
 		{"Rec", "InFiles", []string{"sub"}, nil},
+		{"Pair", "map<txt>", nil, []string{"+.s txt"}},
+		{"Pair[]", "map<txt>[]", nil, []string{"+.s txt"}},
+		{"Pair", "map<string>", nil, nil},
+		{"Outer", "Maps", nil, []string{"+.p.s txt"}},
 	} {
 		got, err := table.Narrows(viewOf(t, ast, tc.decl, tc.as, tc.path...))
 		if err != nil {

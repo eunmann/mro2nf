@@ -28,12 +28,18 @@ struct Narrow(
     txt    small,
 )
 
+struct Pair(
+    txt    typed,
+    string token,
+)
+
 stage MK(
     in  int      n,
     out Rec      rec,
     out Rec[]    recs,
     out map<Rec> keyed,
     out txt      plain,
+    out Pair[]   pairs,
     src py       "stages/mk",
 )
 
@@ -52,6 +58,12 @@ stage ECHO(
     in  string   label,
     out string   seen,
     src py     "stages/echo",
+)
+
+stage MAPS(
+    in  map<txt>[] maps,
+    out string     seen,
+    src py         "stages/maps",
 )
 
 stage WHOLE(
@@ -97,6 +109,8 @@ pipeline MEMBER_READS(
     out string    forks,
     out string    token,
     out string    gated,
+    out string    mapped,
+    out map<txt>[] maps,
 )
 {
     call MK(
@@ -171,6 +185,10 @@ pipeline MEMBER_READS(
         label  = null,
     )
 
+    call MAPS(
+        maps = MK.pairs,
+    )
+
     call FAIL as GATED(
         one = MK.rec.big,
     ) using (
@@ -194,6 +212,8 @@ pipeline MEMBER_READS(
         forks  = FORKS.seen,
         token  = TOKEN.seen,
         gated  = GATED.seen,
+        mapped = MAPS.seen,
+        maps   = MK.pairs,
     )
 
     retain (

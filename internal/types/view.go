@@ -82,8 +82,7 @@ func (t *Table) narrows(at string, typ, as syntax.Type) []string {
 		return nil
 	}
 
-	to, ok := as.(*syntax.StructType)
-	if !ok {
+	if !takesMembers(as) {
 		return nil
 	}
 
@@ -92,7 +91,7 @@ func (t *Table) narrows(at string, typ, as syntax.Type) []string {
 	for _, m := range from.Members {
 		at, typ := at+"."+m.Id, t.lookup.Get(m.Tname)
 
-		switch taken := t.member(to, m.Id); {
+		switch taken := t.memberAs(as, m.Id); {
 		case taken != nil:
 			out = append(out, t.narrows(at, typ, taken)...)
 		case isFileKind(typ.IsFile()):
@@ -101,6 +100,29 @@ func (t *Table) narrows(at string, typ, as syntax.Type) []string {
 	}
 
 	return out
+}
+
+// takesMembers reports whether a reader taking a struct as an as takes its
+// members as types as gives them (memberAs), as one taking it as an untyped
+// map does not.
+func takesMembers(as syntax.Type) bool {
+	switch as.(type) {
+	case *syntax.StructType, *syntax.TypedMapType:
+		return true
+	}
+
+	return false
+}
+
+// memberAs is the type a reader taking a struct as an as takes its member id
+// as: a typed map takes each member as its element, as Martian binds a struct
+// to one. It is nil for a member as lacks.
+func (t *Table) memberAs(as syntax.Type, id string) syntax.Type {
+	if m, ok := as.(*syntax.TypedMapType); ok {
+		return m.Elem
+	}
+
+	return t.member(as, id)
 }
 
 // member is the type of the member id of the struct typ, nil where typ is no
@@ -285,14 +307,14 @@ func (t *Table) keep(v any, typ, as syntax.Type) any {
 		return v
 	}
 
-	if _, ok := as.(*syntax.StructType); !ok {
+	if !takesMembers(as) {
 		return v
 	}
 
 	out := slices.Clone(o)
 
 	for i, m := range out {
-		from, to := t.member(typ, m.Key), t.member(as, m.Key)
+		from, to := t.member(typ, m.Key), t.memberAs(as, m.Key)
 
 		switch {
 		case from == nil:
