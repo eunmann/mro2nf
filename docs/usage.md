@@ -761,6 +761,8 @@ nextflow run main.nf -profile docker --mro2nf_image <image> \
 - An input under a root is read in place, not staged.
 - The run refuses a root PLAN sees no file under, and one that is, holds or
   links to a directory holding the work directory.
+- A link under a root that leads out of it reaches nothing in a container: name
+  the directory it leads into as a root too.
 - An `s3://` URI in a text file stays a string. A stage that opens files needs
   a path: on `awsbatch` write `/mnt/s3/<bucket>/<key>`.
 - `-resume` keys such a file on its path. Give changed data a new path, or run
@@ -899,6 +901,7 @@ with the fixed code. If tasks that succeeded run that code too, leave out
 | `a head-node path is not staged on this profile; pass an s3:// URI` | `awsbatch` and `healthomics` need inputs on S3 |
 | `is or holds the run's work dir` | pass a directory outside the work directory, or move `-work-dir` |
 | `name its directory in --mro2nf_input_roots` | a stage returned a path no task wrote ([Files a stage names but did not write](#files-a-stage-names-but-did-not-write)) |
+| `is a link to <path>, which reaches nothing this task sees` | name the directory the link leads into in `--mro2nf_input_roots` too |
 | `input root refused: <dir> holds no file a task sees` | mount the directory at that path in every task, or correct it |
 | `scheme '<scheme>' is not allowed` | pass a path or `s3://` URI, or `--mro2nf_allow_remote_inputs true` |
 | `bucket <bucket> is not mounted at /mnt/s3/<bucket>` | add the bucket to the stack's `mountBuckets`, or pass its `s3://` URI |

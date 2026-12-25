@@ -263,6 +263,10 @@ func (p *pipestance) place(leaf string) (string, error) {
 		return leaf, err
 	}
 
+	if err := refuseBlindLink(leaf); err != nil {
+		return "", err
+	}
+
 	var at string
 	if o.Linked {
 		at, err = p.copy(leaf, p.linked, linkedSource(leaf, o))
@@ -279,6 +283,23 @@ func (p *pipestance) place(leaf string) (string, error) {
 	}
 
 	return at, nil
+}
+
+// refuseBlindLink fails on a file leaf that is a link to a path this task
+// does not see, as a container sees none that a link under an input root
+// leads to outside the root.
+func refuseBlindLink(leaf string) error {
+	if _, err := os.Stat(leaf); !errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+
+	target, err := os.Readlink(leaf)
+	if err != nil {
+		return fmt.Errorf("pipeline outs: %w", err)
+	}
+
+	return fmt.Errorf("%w: %s is a link to %s, which reaches nothing this task sees; "+
+		"if the link lies under a dir of --mro2nf_input_roots, name the dir it leads into there too", errUnpublished, leaf, target)
 }
 
 // placeOwn returns the path in the pipestance of the stage's own file at
