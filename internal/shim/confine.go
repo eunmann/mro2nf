@@ -88,7 +88,7 @@ func (c *Confinement) Given(bundles Staged) *Confinement {
 // leaves reports whether the existing file or dir at the clean absolute path
 // abs stays the path it is (LeaveHostFiles).
 func (c *Confinement) leaves(abs string) (bool, error) {
-	if c == nil || c.strict || c.shared.IsZero() || withinAny(abs, c.work) || withinAny(abs, c.roots.except) {
+	if c == nil || c.strict || c.shared.IsZero() || withinAny(abs, c.work) {
 		return false, nil
 	}
 
@@ -96,18 +96,17 @@ func (c *Confinement) leaves(abs string) (bool, error) {
 		return false, err
 	}
 
-	// A path through a dir the run excepts by its real path lies in a task.
-	resolved, err := filepath.EvalSymlinks(abs)
-	if err != nil {
-		return false, fmt.Errorf("resolve %s: %w", abs, err)
-	}
-
-	if withinAny(resolved, c.roots.except) {
-		return false, nil
+	if in, err := c.inTask(abs); err != nil || in {
+		return false, err
 	}
 
 	if old, err := linksChangedBefore(abs, c.shared); err != nil || !old {
 		return false, err
+	}
+
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return false, fmt.Errorf("resolve %s: %w", abs, err)
 	}
 
 	old, seen := c.trees[resolved]
@@ -120,6 +119,22 @@ func (c *Confinement) leaves(abs string) (bool, error) {
 	}
 
 	return old, nil
+}
+
+// inTask reports whether the existing file or dir at the clean absolute path
+// abs lies, by that path or its real one, in a dir the run's roots except: a
+// task's work dir.
+func (c *Confinement) inTask(abs string) (bool, error) {
+	if withinAny(abs, c.roots.except) {
+		return true, nil
+	}
+
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return false, fmt.Errorf("resolve %s: %w", abs, err)
+	}
+
+	return withinAny(resolved, c.roots.except), nil
 }
 
 // treeChangedBefore reports whether the file at root, or each entry of the

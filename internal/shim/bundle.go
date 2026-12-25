@@ -598,7 +598,8 @@ func besideLeaf(abs string) (bool, error) {
 // confinement, or a stage output that is a symlink or lies outside its task,
 // such as the real path of an entry file its args name. One written beside
 // a staged input is the stage's own file in mrp's pipestance, though the
-// input's real path lies in its producer's task.
+// input's real path lies in its producer's task, and one in another task's
+// work dir, whose path reached this one as text, is that stage's.
 func (m leafMarker) linked(src, abs string) (bool, error) {
 	if m.conf == nil {
 		return true, nil
@@ -618,8 +619,13 @@ func (m leafMarker) linked(src, abs string) (bool, error) {
 	}
 
 	kind, err := m.conf.admit(src)
+	if err != nil || kind != leafOutside {
+		return kind == leafInput, err
+	}
 
-	return kind == leafInput || kind == leafOutside, err
+	inTask, err := m.conf.inTask(abs)
+
+	return !inTask, err
 }
 
 // stage copies, or links, the leaf at src, whose absolute path is abs, to
