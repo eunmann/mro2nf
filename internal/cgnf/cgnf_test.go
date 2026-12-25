@@ -858,11 +858,17 @@ func TestEmitStagesEntryFilesIntoTheirReaders(t *testing.T) {
 
 	for _, want := range []string{
 		"entry = ENTRY(PLAN.out.files, PLAN.out.leaves)",
-		"n<COUNTARR> = INPUT_ENTRY(b<COUNTARR>.run, entry, [], [])",
+		"n<COUNTARR> = INPUT_ENTRY(b<COUNTARR>.run, entry, [[]], [])",
 	} {
 		if !strings.Contains(arr, want) {
 			t.Errorf("entry_filearr's main.nf lacks %q:\n%s", want, arr)
 		}
+	}
+
+	// PLAN writes some forks of EACH.TWO and LIST the others.
+	mixed := byNode(t, "entry_mixed")
+	if want := "n<EACH.TWO> = INPUT_ENTRY(b<EACH.TWO>.run, entry, [[0, 1], [0]], [])"; !strings.Contains(mixed, want) {
+		t.Errorf("entry_mixed's main.nf lacks %q:\n%s", want, mixed)
 	}
 
 	plain := byNode(t, "diamond_min")
@@ -874,7 +880,7 @@ func TestEmitStagesEntryFilesIntoTheirReaders(t *testing.T) {
 		"val(leaves), path(entry, stageAs: 'entry/?/*', arity: '0..*')",
 		"cmd += ' -leaves leaves'",
 		"file(new String(f[1].decodeBase64(), 'UTF-8'), glob: false)",
-		"def ids = ef.files[v[4].node + ' ' + (v[1][at].join('.') ?: '-')] ?: []",
+		"def ids = at.findResult([]) { ps -> ef.files[v[4].node + ' ' + (v[1][ps].join('.') ?: '-')] }",
 		"inputOf(v, fields, ids, ids.collect { x -> ef.leaves[x] })",
 		"out = inst.map { v -> inputOf(v, fields, [], []) }",
 	} {

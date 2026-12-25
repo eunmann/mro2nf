@@ -524,7 +524,7 @@ workflow NODES {
     out
 }
 
-// ENTRY maps each node and fork of its entry-fed roots to the entry files
+// ENTRY maps each node and fork of the roots PLAN writes to the entry files
 // staged there, and each of those to its file(), which globs no name.
 workflow ENTRY {
     take:
@@ -534,7 +534,7 @@ workflow ENTRY {
     main:
     out = files.combine(leaves).map { fl, ll ->
         [
-            files: fl.readLines().collectEntries { l -> def f = l.tokenize(' '); [(f[0] + ' ' + f[1]): f[2].tokenize(',')] },
+            files: fl.readLines().collectEntries { l -> def f = l.tokenize(' '); [(f[0] + ' ' + f[1]): f[2] == '-' ? [] : f[2].tokenize(',')] },
             leaves: ll.readLines().collectEntries { l -> def f = l.tokenize(' '); [(f[0]): file(new String(f[1].decodeBase64(), 'UTF-8'), glob: false)] }
         ]
     }
@@ -1000,8 +1000,8 @@ workflow INPUT {
 }
 
 // INPUT_ENTRY is INPUT staging the entry files PLAN lists for the
-// instance's fork of its node's entry-fed roots, at positions at, and their
-// indices, which mre stage maps back to the run's values.
+// instance's fork of the roots at the first positions of at it lists any
+// for, and their indices, which mre stage maps back to the run's values.
 workflow INPUT_ENTRY {
     take:
     inst
@@ -1013,7 +1013,7 @@ workflow INPUT_ENTRY {
     out = inst.combine(entry).map { ve ->
         def v = ve.dropRight(1)
         def ef = ve[-1]
-        def ids = ef.files[v[4].node + ' ' + (v[1][at].join('.') ?: '-')] ?: []
+        def ids = at.findResult([]) { ps -> ef.files[v[4].node + ' ' + (v[1][ps].join('.') ?: '-')] }
         inputOf(v, fields, ids, ids.collect { x -> ef.leaves[x] })
     }
     emit:

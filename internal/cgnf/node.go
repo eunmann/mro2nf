@@ -193,21 +193,32 @@ func readAll(w *wiring, i int, reads []readArgs) (string, string) {
 // input is the channel of node i's enabled instances, run, as its process
 // takes them, with the outputs fields gives each read since they were last
 // keyed, each with the entry files it reads: those PLAN lists for its fork
-// of the node's entry-fed roots.
+// of the node's roots PLAN writes, or, where a stage writes that fork, of
+// those PLAN alone writes (cg.PlanFiles).
 func (p *project) input(w *wiring, n cg.TopoNode, run, fields string) string {
 	if !p.readers[n.Fqid] {
 		return fmt.Sprintf("INPUT(%s, %s)", run, fields)
 	}
 
-	var at []int
+	var fed, every []int
 
 	for x, r := range n.Roots {
-		if len(p.roots[r].Producers) == 0 {
-			at = append(at, x)
+		root := p.roots[r]
+		if len(root.Producers) == 0 {
+			fed = append(fed, x)
+		}
+
+		if len(root.Producers) == 0 || root.Entry {
+			every = append(every, x)
 		}
 	}
 
-	return fmt.Sprintf("INPUT_ENTRY(%s, %s, %s, %s)", run, w.use("entry"), ilist(at), fields)
+	at := ilist(fed)
+	if len(every) > len(fed) {
+		at = ilist(every) + ", " + at
+	}
+
+	return fmt.Sprintf("INPUT_ENTRY(%s, %s, [%s], %s)", run, w.use("entry"), at, fields)
 }
 
 // instances is the expression of node i's instances: root by root, each

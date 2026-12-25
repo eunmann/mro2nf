@@ -509,29 +509,56 @@ func VetEntryLeaf(l EntryLeaf, hostPaths, remote bool) error {
 }
 
 // PlanFiles are the entry file values an instance of a node stages: at
-// the fork of its entry-fed roots Key names (DottedKey), the indices into
-// the run's EntryLeaves its bindings read.
+// the fork of its roots Key names (DottedKey), the indices into the run's
+// EntryLeaves its bindings read. Key names those PLAN writes a fork of
+// (TopoRoot.planned), or, where a stage writes others, those it writes
+// every fork of: an instance no record of the first kind names, at a fork a
+// stage fixes, stages those of the second.
 type PlanFiles struct {
 	Key    string
 	Leaves []int
 }
 
-// entryFiles are, per fork of node n's entry-fed roots, the entry file
-// values st's bindings read there, in Martian's specialization of each
-// binding to the fork, so a map call over entry files stages only its own.
+// entryFiles are, per fork of node n's roots PLAN writes, the entry file
+// values st's bindings read there (PlanFiles), so a map call over entry
+// files stages only its own.
 func (g *Graph) entryFiles(st *syntax.CallGraphStage, n TopoNode, wt Topology, planned *plannedForks, leaves map[string]int) ([]PlanFiles, error) {
 	if len(leaves) == 0 {
 		return nil, nil
 	}
 
-	var roots []string
+	var fed, every []string
 
 	for _, r := range n.Roots {
-		if slices.ContainsFunc(wt.Roots, func(x TopoRoot) bool { return x.Fqid == r && len(x.Producers) == 0 }) {
-			roots = append(roots, r)
+		i := slices.IndexFunc(wt.Roots, func(x TopoRoot) bool { return x.Fqid == r })
+		if i < 0 || !wt.Roots[i].planned() {
+			continue
+		}
+
+		every = append(every, r)
+
+		if len(wt.Roots[i].Producers) == 0 {
+			fed = append(fed, r)
 		}
 	}
 
+	out, err := g.filesAt(st, fed, planned, leaves)
+	if err != nil || !slices.ContainsFunc(out, func(f PlanFiles) bool { return len(f.Leaves) > 0 }) {
+		return nil, err
+	}
+
+	if len(every) == len(fed) {
+		return slices.DeleteFunc(out, func(f PlanFiles) bool { return len(f.Leaves) == 0 }), nil
+	}
+
+	own, err := g.filesAt(st, every, planned.every, leaves)
+
+	return append(out, own...), err
+}
+
+// filesAt are the entry file values st's bindings read at each fork planned
+// for roots, in Martian's specialization of each binding to the fork.
+func (g *Graph) filesAt(st *syntax.CallGraphStage, roots []string, planned *plannedForks, leaves map[string]int) ([]PlanFiles, error) {
 	r := &resolver{g: g, st: emptyStore{}}
 
 	var out []PlanFiles
@@ -552,9 +579,7 @@ func (g *Graph) entryFiles(st *syntax.CallGraphStage, n TopoNode, wt Topology, p
 			}
 		}
 
-		if len(found) > 0 {
-			out = append(out, PlanFiles{Key: DottedKey(entryFork{ords: in.ords}.key(roots)), Leaves: slices.Sorted(maps.Keys(found))})
-		}
+		out = append(out, PlanFiles{Key: DottedKey(entryFork{ords: in.ords}.key(roots)), Leaves: slices.Sorted(maps.Keys(found))})
 	}
 
 	return out, nil

@@ -197,8 +197,9 @@ func (f *planFlags) vetLeaves(leaves []cg.EntryLeaf, mount shim.Mount) error {
 }
 
 // writeEntryFiles writes the run's entry file values a task stages, each by
-// its index, and per node and fork of its entry-fed roots, those its
-// instance there stages, and by the pipeline's fqid, those OUTS stages.
+// its index, and per node and fork of the roots PLAN writes, those its
+// instance there stages, "-" for none, and by the pipeline's fqid, those
+// OUTS stages.
 func (f *planFlags) writeEntryFiles(p cg.Plan) error {
 	var leaves, files strings.Builder
 
@@ -215,7 +216,7 @@ func (f *planFlags) writeEntryFiles(p cg.Plan) error {
 				ids[i] = strconv.Itoa(x)
 			}
 
-			fmt.Fprintf(&files, "%s %s %s\n", n.Fqid, orDash(pf.Key), strings.Join(ids, ","))
+			fmt.Fprintf(&files, "%s %s %s\n", n.Fqid, orDash(pf.Key), orDash(strings.Join(ids, ",")))
 		}
 	}
 
