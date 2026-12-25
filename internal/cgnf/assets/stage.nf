@@ -228,6 +228,9 @@ def mreStage(task, Map meta, phase, rest) {
     if (run.s3_mount) {
         cmd += " -s3-mount ${shq(run.s3_mount)}"
     }
+    if (run.input_roots) {
+        cmd += " -input-roots ${shq(run.input_roots)}"
+    }
     if (run.host_in_place) {
         cmd += ' -host-in-place'
     }
@@ -283,6 +286,18 @@ def checkMount(root) {
     def paths = ((volumes instanceof List) ? volumes : volumes.toString().tokenize(',')).collect { v -> v.toString().trim().tokenize(':') }.collect { v -> v.size() > 1 ? v[1] : v[0] }
     if (!paths.any { p -> root == p || root.startsWith(p + '/') }) {
         error("aws.batch.volumes does not mount ${root}, the value of mro2nf_s3_mount: pass --mro2nf_s3_mount or a -params-file, or set both in the -c config")
+    }
+}
+
+// checkInputRoots fails the run if roots, the value of mro2nf_input_roots,
+// names no dir a container can mount where every task finds it: the docker
+// and awsbatch profiles write each into the container's mount options. PLAN
+// checks that a task sees each.
+def checkInputRoots(roots) {
+    (roots ? roots.toString().split(':', -1).toList() : []).each { d ->
+        if (!(d ==~ '/[^,:\'"`$\\\\\\s*?\\[\\]{}\\x00-\\x1f\\x7f]+') || d.tokenize('/').any { p -> p in ['.', '..'] } || !d.tokenize('/')) {
+            error("mro2nf_input_roots names '${d}': pass absolute directories below /, separated by ':', without spaces, commas, quotes or characters a shell expands")
+        }
     }
 }
 

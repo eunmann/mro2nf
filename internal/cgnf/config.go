@@ -102,12 +102,15 @@ profiles {
     // is not root-owned; the task's shell expands $(id), and the image has no
     // home for that uid, so HOME is /tmp. containerOptions, not
     // docker.runOptions, so a -c docker.runOptions adds to the mapping.
+    // docker.runOptions mounts each --mro2nf_input_roots dir read-only at its
+    // own path, whatever a rootless Docker's -c config makes of the mapping.
     docker {
         process.executor = 'local'
         process.resourceLimits = [ cpus: nextflow.util.SysHelper.getAvailCpus(), memory: nextflow.util.SysHelper.getAvailMemory() * 0.9 ]
         params.mro2nf_local_jobs = true
         docker.enabled = true
         process.containerOptions = '-u $(id -u):$(id -g) -e HOME=/tmp'
+        docker.runOptions = (params.mro2nf_input_roots ?: '').tokenize(':').collect { d -> "--mount type=bind,source=${d},target=${d},readonly" }.join(' ')
         includeConfig 'conf/container.config'
     }
 
@@ -117,7 +120,8 @@ profiles {
     // publishes to S3. The submission and transfer limits keep a wide fan-out
     // from throttling the Batch and S3 APIs and re-run a Spot reclaim. The
     // deploy/awsbatch-cdk instances mount the input buckets at /mnt/s3; a
-    // --mro2nf_s3_mount naming another root binds that root instead. The poll
+    // --mro2nf_s3_mount naming another root binds that root instead, and each
+    // --mro2nf_input_roots dir is bound too. The poll
     // interval names $awsbatch because the local executor, which polls every
     // 100 ms, reads an unscoped executor.pollInterval too.
     awsbatch {
@@ -125,7 +129,7 @@ profiles {
         includeConfig 'conf/container.config'
         params.mro2nf_host_inputs = false
         params.mro2nf_s3_mount = '/mnt/s3'
-        aws.batch.volumes = "${params.mro2nf_s3_mount}:${params.mro2nf_s3_mount}:ro"
+        aws.batch.volumes = "${params.mro2nf_s3_mount}:${params.mro2nf_s3_mount}:ro" + (params.mro2nf_input_roots ?: '').tokenize(':').collect { d -> ",${d}:${d}:ro" }.join('')
         executor.submitRateLimit = '50/1sec'
         executor.queueSize = 1000
         executor.$awsbatch.pollInterval = '2 sec'

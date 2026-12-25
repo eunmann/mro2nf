@@ -1,0 +1,302 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+)
+
+// hostPathsMRO returns, as Cell Ranger's config parser does, paths a string
+// input's dir %q holds: a reference dir, a file in an array and one in a
+// struct, beside a file the stage writes; a later stage reads each, and
+// passes the reference on.
+const hostPathsMRO = `filetype txt;
+
+struct Sample(
+    txt    reads,
+    txt    own,
+    string name,
+)
+
+stage NAME_PATHS(
+    in  string dir,
+    out path   ref,
+    out txt[]  reads,
+    out Sample sample,
+    src py     "stages/name_paths",
+)
+
+stage READ(
+    in  path   ref,
+    in  txt[]  reads,
+    in  Sample sample,
+    out string seen,
+    out path   ref2,
+    src py     "stages/read",
+)
+
+pipeline HOST_PATHS(
+    in  string dir,
+    out string seen,
+    out path   ref,
+    out txt    own,
+)
+{
+    call NAME_PATHS(
+        dir = self.dir,
+    )
+
+    call READ(
+        ref    = NAME_PATHS.ref,
+        reads  = NAME_PATHS.reads,
+        sample = NAME_PATHS.sample,
+    )
+
+    return (
+        seen = READ.seen,
+        ref  = READ.ref2,
+        own  = NAME_PATHS.sample.own,
+    )
+}
+
+call HOST_PATHS(
+    dir = %q,
+)
+`
+
+const (
+	namePathsPy = `import os
+
+import martian
+
+
+def main(args, outs):
+    own = martian.make_path("own.txt")
+    with open(own, "w") as h:
+        h.write("the stage's own")
+    outs.ref = os.path.join(args.dir, "ref")
+    outs.reads = [os.path.join(args.dir, "reads", "r%d.txt" % i) for i in (1, 2)]
+    outs.sample = {"reads": outs.reads[0], "own": own, "name": "s"}
+`
+	readPathsPy = `import os
+
+
+def read(path):
+    with open(path) as h:
+        return h.read()
+
+
+def main(args, outs):
+    paths = [os.path.join(args.ref, "genome.fa")] + args.reads + [args.sample["reads"], args.sample["own"]]
+    outs.seen = "; ".join(read(p) for p in paths)
+    outs.ref2 = args.ref
+`
+)
+
+// hostPathsFixture writes the fixture and the inputs its stage names, and
+// returns the fixture's dir and the inputs'.
+func hostPathsFixture(t *testing.T) (string, string) {
+	t.Helper()
+
+	dir, in := filepath.Join(t.TempDir(), "code"), filepath.Join(t.TempDir(), "inputs")
+
+	for path, body := range map[string]string{
+		filepath.Join(in, "ref", "genome.fa"):                     "genome",
+		filepath.Join(in, "reads", "r1.txt"):                      "read 1",
+		filepath.Join(in, "reads", "r2.txt"):                      "read 2",
+		filepath.Join(dir, "pipeline.mro"):                        fmt.Sprintf(hostPathsMRO, in),
+		filepath.Join(dir, "stages", "name_paths", "__init__.py"): namePathsPy,
+		filepath.Join(dir, "stages", "read", "__init__.py"):       readPathsPy,
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		writeTestFile(t, path, body)
+	}
+
+	return dir, in
+}
+
+// TestMrpDiffNamedHostPaths: a file or dir a stage's outputs name and no
+// task wrote stays at its path where every task sees the host, as under mrp:
+// each reader's _args names it there, no task but OUTS, which publishes it,
+// holds a copy, and the run publishes what mrp does, from scratch dirs too.
+func TestMrpDiffNamedHostPaths(t *testing.T) {
+	t.Parallel()
+
+	requireTools(t, "nextflow", "java", "python3")
+
+	bin := martianBin(t)
+
+	shardSkip(t)
+
+	dir, in := hostPathsFixture(t)
+	tmp := t.TempDir()
+	runMrpAt(t, bin, dir, "pipeline.mro", tmp)
+
+	for _, cloud := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cloud=%t", cloud), func(t *testing.T) {
+			t.Parallel()
+
+			proj := transpileDir(t, dir)
+			args := mrpPoolArgs(t, proj)
+
+			if cloud {
+				writeCloudConfig(t, proj)
+				args = append(args, "-c", "cloud.config")
+			}
+
+			if err := runNextflow(t, proj, args...); err != nil {
+				t.Fatalf("nextflow: %v", err)
+			}
+
+			compareMrpToNextflow(t, "named_host_paths", tmp, proj)
+			assertOnlyOutsHolds(t, proj, "genome.fa", "r1.txt", "r2.txt")
+
+			if cloud {
+				return
+			}
+
+			compareStageABI(t, "named_host_paths", tmp, proj)
+
+			mrpArgs, err := filepath.Glob(filepath.Join(tmp, "mrp", "HOST_PATHS", "*", "fork0", "*", "_args"))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			nfArgs, err := filepath.Glob(filepath.Join(proj, "work", "*", "*", "*", "_args"))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			mrpPaths, nfPaths := pathsUnder(t, in, ran(mrpArgs, "_jobinfo")), pathsUnder(t, in, ran(nfArgs, mreStageFile))
+			if len(mrpPaths) == 0 {
+				t.Fatal("no _args of mrp's names a path below the inputs")
+			}
+
+			if d := cmp.Diff(mrpPaths, nfPaths); d != "" {
+				t.Errorf("the paths below the inputs the stages' _args name (-mrp +mro2nf):\n%s", d)
+			}
+		})
+	}
+}
+
+// assertOnlyOutsHolds requires no file below work/, but a link, named one of
+// names but in the dirs OUTS lays out and publishes from.
+func assertOnlyOutsHolds(t *testing.T, proj string, names ...string) {
+	t.Helper()
+
+	work := filepath.Join(proj, "work")
+
+	err := filepath.WalkDir(work, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() && slices.Contains(names, d.Name()) &&
+			!strings.Contains(path, "/external/") && !strings.Contains(path, "/pipestance/") {
+			t.Errorf("%s is a copy of a file its task was only given the path of", path)
+		}
+
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestDockerInputRoots: a container's stage that returns a path outside its
+// task fails, naming the param that lets it; --mro2nf_input_roots mounts the
+// dir into every container and the path stays the path, with no copy; and a
+// root no container sees fails PLAN.
+func TestDockerInputRoots(t *testing.T) {
+	t.Parallel()
+
+	requireDocker(t)
+
+	dir, in := hostPathsFixture(t)
+	image := pipelineImage(t, dir, "hostpaths")
+
+	run := func(t *testing.T, extra ...string) (string, error) {
+		t.Helper()
+
+		proj := transpileDir(t, dir)
+		writeCloudConfig(t, proj)
+		writeTestFile(t, filepath.Join(proj, "user.config"), dockerProfileConfig())
+
+		return proj, runNextflowAllowingFailedAttempts(t, proj, append([]string{"-profile", "docker", "-c", "user.config", "-c", "cloud.config", "--mro2nf_image", image}, extra...)...)
+	}
+
+	t.Run("unlisted", func(t *testing.T) {
+		t.Parallel()
+
+		proj, err := run(t, "-c", writeOverlay(t, t.TempDir(), "docker.runOptions = '"+readOnlyBind(in)+"'\n"))
+		if err == nil {
+			t.Fatal("a stage returned a path outside its task under the docker profile")
+		}
+
+		if log := readRunLog(t, proj); !strings.Contains(log, "outside the task work dir") || !strings.Contains(log, "--mro2nf_input_roots") {
+			t.Errorf("the run log does not name the refusal and the param:\n%s", log)
+		}
+	})
+
+	t.Run("listed", func(t *testing.T) {
+		t.Parallel()
+
+		proj, err := run(t, "--mro2nf_input_roots", in)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var got struct{ Seen string }
+
+		readJSON(t, filepath.Join(proj, "results", "pipeline_outs.json"), &got)
+
+		if want := "genome; read 1; read 2; read 1; the stage's own"; got.Seen != want {
+			t.Errorf("the reader saw %q, want %q", got.Seen, want)
+		}
+
+		assertFileContent(t, filepath.Join(proj, "results", "ref", "genome.fa"), "genome")
+		assertOnlyOutsHolds(t, proj, "genome.fa", "r1.txt", "r2.txt")
+	})
+
+	t.Run("missing", func(t *testing.T) {
+		t.Parallel()
+
+		empty := t.TempDir()
+
+		proj, err := run(t, "--mro2nf_input_roots", empty)
+		if err == nil {
+			t.Fatal("a run with an input root that holds nothing succeeded")
+		}
+
+		if log := readRunLog(t, proj); !strings.Contains(log, "input root refused: "+empty) {
+			t.Errorf("the run log does not name the root PLAN refused:\n%s", log)
+		}
+	})
+}
+
+// TestRunRefusesAnInputRoot: a value of mro2nf_input_roots no container
+// option can hold, or no dir below /, fails the run before any task.
+func TestRunRefusesAnInputRoot(t *testing.T) {
+	t.Parallel()
+
+	requireTools(t, "nextflow", "java", "python3")
+
+	proj := transpile(t, "diamond_min")
+
+	for _, roots := range []string{"/", "data", "/data::/ref", "/da ta", "/data,readonly", "/data/../etc"} {
+		if err := runNextflowAllowingFailedAttempts(t, proj, "--mro2nf_input_roots", roots); err == nil {
+			t.Errorf("%q: the run succeeded", roots)
+		}
+
+		if log := readRunLog(t, proj); !strings.Contains(log, "mro2nf_input_roots names '") || strings.Contains(log, "PLAN") {
+			t.Errorf("%q: the run log does not name the param, or PLAN started:\n%s", roots, log)
+		}
+	}
+}

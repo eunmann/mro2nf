@@ -179,7 +179,7 @@ whose inputs did not change.
 - A changed `--mro2nf_psid` or `--mro2nf_profile` re-runs every task;
   `--mro2nf_monitor`, every stage task and OUTS; an overrides file, the
   stages whose resources or profiles it changes and the tasks after them.
-- A changed `--mro2nf_mre` re-runs every task; `--mro2nf_mrjob`,
+- A changed `--mro2nf_mre` or `--mro2nf_input_roots` re-runs every task; `--mro2nf_mrjob`,
   `--mro2nf_adapters` or `--mro2nf_confine`, every stage task and OUTS.
 - An edited `.mro` that reads an output, or a struct member, no call read
   before re-runs the stage that returns it: its cached task did not post it.
@@ -404,7 +404,8 @@ loads it at launch; PLAN does the type checks.
 | `--mro2nf_overrides <file>` | none | `mrp`'s `--overrides` file ([below](#mrp---overrides)) |
 | `--mro2nf_monitor true` | `false` | `mrp`'s `--monitor`: `mrjob` kills a job over its memory request |
 | `--mro2nf_profile <mode>` | `disable` | `mrp`'s `--profile`: `cpu`, `line`, `mem`, `perf`, `pyflame` or `pyspy` profiles each job an overrides key does not ([below](#mrp---overrides)) |
-| `--mro2nf_confine true` | `false` | fail a task whose output resolves outside its work directory, instead of copying it in; the container profiles set it |
+| `--mro2nf_confine true` | `false` | fail a task whose output names a file outside its work directory; the container profiles set it |
+| `--mro2nf_input_roots <dir>[:<dir>...]` | none | read-only directories every task sees at the same path ([below](#files-a-stage-names-but-did-not-write)) |
 | `--mro2nf_image <image>` | none | the image every task runs in; the container profiles require it |
 | `--mro2nf_mre <path>` | `mre` on `PATH` | the `mre` the tasks run |
 | `--mro2nf_mrjob <path>` | the `mrjob` beside `mre` | the `mrjob` for `py` and `comp` stages |
@@ -418,9 +419,10 @@ another Martian runtime, such as a vendor bundle's. A boolean option alone
 (`--mro2nf_monitor`) means `true`.
 
 Under confinement, an output path that every task sees stays a path, as under
-`mrp`: one under the include path, a stage's code dir, an input read in place
-or the S3 mount. Any other path into the image, such as a library's data dir,
-fails the task where `mrp` keeps it. Unconfined, such a file is copied in.
+`mrp`: one under the include path, a stage's code dir, an input read in place,
+the S3 mount or an input root. Any other path into the image, such as a
+library's data dir, fails the task where `mrp` keeps it. Unconfined, such a
+path stays a path too.
 
 ### job_resources
 
@@ -648,7 +650,7 @@ path a stage returns is always published as null.
 
 | Input | `standard`, grid | `docker` | `awsbatch` | `healthomics` |
 |---|---|---|---|---|
-| absolute path | read in place | staged | refused, unless under `/mnt/s3` | refused |
+| absolute path | read in place | staged, or read in place under an input root | refused, unless under `/mnt/s3` or an input root | refused |
 | `s3://` URI | staged | staged | read in place if its bucket is mounted, else staged | staged |
 
 A stage given a path read in place sees that path, as under `mrp`. An output
@@ -658,6 +660,40 @@ of every input read in place, once. A stage
 given a staged file sees a path in its own task directory with the same name
 and content (divergence `staged-input-paths`). On the local and grid profiles,
 an input that is or holds the run's work directory is refused.
+
+### Files a stage names but did not write
+
+A stage may return a path it read from a text file, such as the FASTQ and
+reference directories of a config CSV. No task wrote those files and no input
+names them.
+
+| Profile | What happens to such a path |
+|---|---|
+| `standard`, grid | it stays the path, as under `mrp`; nothing is copied |
+| `docker` | the task fails, unless `--mro2nf_input_roots` holds the path |
+| `awsbatch` | as `docker`; a path under `/mnt/s3/<bucket>` also stays |
+| `healthomics` | the task fails: pass the files as inputs |
+
+```bash
+nextflow run main.nf -profile docker --mro2nf_image <image> \
+    --mro2nf_input_roots /data/fastqs:/refs/GRCh38
+```
+
+- Each root is an absolute path, separated by `:`. Name the narrowest
+  directories that hold the files: a stage may then return any path below them.
+- The `docker` profile mounts each root read-only at its own path, through
+  `docker.runOptions`; a `-c` config that sets `docker.runOptions` must mount
+  them too. `awsbatch` mounts them from the instance, where every instance must
+  hold them.
+- An input under a root is read in place, not staged.
+- PLAN refuses a root it sees no file under, or that holds the work directory.
+- An `s3://` URI in a text file stays a string. A stage that opens files needs
+  a path: on `awsbatch` write `/mnt/s3/<bucket>/<key>`.
+- `-resume` keys such a file on its path. Give changed data a new path, or run
+  without `-resume`.
+- A file the job itself wrote outside its work directory, such as in the
+  host's `/tmp`, is copied in on `standard` and the grid. An output that is the
+  stage's own symlink to a file outside is copied in too.
 
 ### Companion files
 
@@ -784,6 +820,8 @@ Then run the pipeline with `-resume`, which runs the failed task again itself.
 | `entry override of a split input must be {"split": [...]} or {"split": {...}}` | pass the split input in Martian's split form |
 | `a head-node path is not staged on this profile; pass an s3:// URI` | `awsbatch` and `healthomics` need inputs on S3 |
 | `is or holds the run's work dir` | pass a directory outside the work directory, or move `-work-dir` |
+| `name its directory in --mro2nf_input_roots` | a stage returned a path no task wrote ([Files a stage names but did not write](#files-a-stage-names-but-did-not-write)) |
+| `input root refused: <dir> holds no file a task sees` | mount the directory at that path in every task, or correct it |
 | `scheme '<scheme>' is not allowed` | pass a path or `s3://` URI, or `--mro2nf_allow_remote_inputs true` |
 | `bucket <bucket> is not mounted at /mnt/s3/<bucket>` | add the bucket to the stack's `mountBuckets`, or pass its `s3://` URI |
 | `a container profile runs every task in params.mro2nf_image` | pass `--mro2nf_image` |

@@ -105,6 +105,58 @@ func TestPlanStagesS3EntryFilesOfUnmountedBuckets(t *testing.T) {
 	}
 }
 
+// TestPlanVetsInputRoots: an entry file value under an input root is read in
+// place on a profile that sees no other head-node file, and staged by no
+// task. A value naming nothing there, or outside every root, a root this
+// task sees no file under, one that holds the run's work dir, by its given
+// or its real path, and one that is no absolute dir each fail the plan.
+func TestPlanVetsInputRoots(t *testing.T) {
+	root := s3Root(t)
+	reads := filepath.Join(root, "bucket", "reads.txt")
+	empty, link := t.TempDir(), filepath.Join(t.TempDir(), "link")
+
+	if err := os.Symlink(root, link); err != nil {
+		t.Fatal(err)
+	}
+
+	work, err := planEntryFile(t, reads, "-host-inputs=false", "-input-roots", empty+"/../:"+root)
+	if err != nil {
+		t.Fatalf("plan with reads under an input root: %v", err)
+	}
+
+	for _, record := range []string{"leaves", "files"} {
+		if got := readText(t, filepath.Join(work, record)); got != "" {
+			t.Errorf("the %s record holds %q, want nothing staged", record, got)
+		}
+	}
+
+	if call := planCall(t, work); !strings.Contains(call, `"`+reads+`"`) {
+		t.Errorf("the call names %s, want %s", call, reads)
+	}
+
+	runWork := filepath.Join(root, "work")
+	if err := os.Mkdir(runWork, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, tc := range map[string]struct {
+		value, roots, work, want string
+	}{
+		"no such file":         {filepath.Join(root, "none"), root, empty, "names no file under its input root"},
+		"outside every root":   {reads, filepath.Join(root, "bucket", "ref"), empty, "a head-node path is not staged on this profile"},
+		"an empty root":        {reads, root + ":" + empty, t.TempDir(), "holds no file a task sees"},
+		"a missing root":       {reads, filepath.Join(root, "none"), empty, "holds no file a task sees"},
+		"holds the work dir":   {reads, root, runWork, "is or holds the run's work dir"},
+		"links to the workdir": {reads, link, runWork, "is or holds the run's work dir"},
+		"the file system":      {reads, "/", empty, "must be an absolute path below /"},
+		"a relative root":      {reads, "data", empty, "must be an absolute path below /"},
+	} {
+		if _, err := planEntryFile(t, tc.value, "-host-inputs=false", "-input-roots", tc.roots, "-run-workdir", tc.work); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want an error holding %q", name, err, tc.want)
+		}
+	}
+}
+
 // assertStaged requires the plan in work to stage the entry file values
 // staged, each at its index, "" for one it does not stage, by the instances
 // files lists, each value named by its URI in the run's call.
@@ -174,7 +226,8 @@ touch "$meta/_complete"
 // path the stage writes into an output names the same file in every task;
 // and a stage that returns the path, under a strict confinement, posts it
 // as it is, with no copy of the tree in any bundle. A head-node path is
-// read in place under -host-in-place, as on the local and grid profiles.
+// read in place under -host-in-place, as on the local and grid profiles, and
+// one under an -input-roots dir on every profile.
 func TestStageKeepsPathsReadInPlace(t *testing.T) {
 	root := s3Root(t)
 	host := filepath.Join(t.TempDir(), "ref")
@@ -190,6 +243,7 @@ func TestStageKeepsPathsReadInPlace(t *testing.T) {
 	}{
 		{"mounted", "s3://bucket/ref", filepath.Join(root, "bucket", "ref"), []string{"-host-inputs=false"}, nil},
 		{"host", host, host, []string{"-host-in-place"}, []string{"-host-in-place"}},
+		{"input root", host, host, []string{"-host-inputs=false", "-input-roots", host}, []string{"-input-roots", host}},
 	}
 
 	for _, tc := range cases {

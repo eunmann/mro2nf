@@ -413,11 +413,11 @@ type leafMarker struct {
 
 // mark copies the file leaf to its own ordinal dir and returns its marker, or
 // the marker of its reference (reference), or returns leaf unchanged when it
-// is relative, one no reader reads (Opts.Reads), names no file or lies under
-// a root, where every task reads it,
-// so neither its tree is walked nor its origin recorded. mrp passes a
-// relative path as written, and each job resolves it against its own dir
-// (#665).
+// is relative, one no reader reads (Opts.Reads), names no file, or lies under
+// a root or is a host file its confinement leaves (LeaveHostFiles), where
+// every task reads it, so neither its tree is walked nor its origin recorded.
+// mrp passes a relative path as written, and each job resolves it against its
+// own dir (#665).
 func (m leafMarker) mark(leaf string) (string, error) {
 	src := strings.TrimPrefix(leaf, escapePrefix)
 	if !filepath.IsAbs(src) || m.reads != nil && !m.reads(src) {
@@ -436,17 +436,10 @@ func (m leafMarker) mark(leaf string) (string, error) {
 		return "", err
 	}
 
-	if held, err := m.roots.Holds(abs); err != nil || held {
+	stays, isDir, err := m.stays(src, abs)
+	if err != nil || stays {
 		return leaf, err
 	}
-
-	// Any other error is left to the copy, which reports it.
-	info, err := os.Stat(src)
-	if namesNothing(err) {
-		return leaf, nil
-	}
-
-	isDir := err == nil && info.IsDir()
 
 	marker, origin, err := m.identify(src, abs)
 	if err != nil || marker != "" {
@@ -470,6 +463,25 @@ func (m leafMarker) mark(leaf string) (string, error) {
 	m.marks[origin.Path] = Marker(rel, isDir)
 
 	return m.marks[origin.Path], nil
+}
+
+// stays reports whether the leaf at src, whose absolute path is abs, stays
+// the path it is: it lies under a root, names no file, or is a host file the
+// confinement leaves; and, of any other, whether it is a dir.
+func (m leafMarker) stays(src, abs string) (bool, bool, error) {
+	if held, err := m.roots.Holds(abs); err != nil || held {
+		return held, false, err
+	}
+
+	info, err := os.Stat(src)
+	if err != nil {
+		// Any other error is left to the copy, which reports it.
+		return namesNothing(err), false, nil
+	}
+
+	left, err := m.conf.leaves(abs)
+
+	return left, info.IsDir(), err
 }
 
 // identify is the marker of the leaf at src, whose absolute path is abs,

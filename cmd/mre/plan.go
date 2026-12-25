@@ -32,11 +32,13 @@ var (
 	errNoInput = errors.New("entry value for no input of")
 )
 
+const inputRootsUsage = "colon-separated read-only dirs every task sees at the same path, whose files an entry value or a stage output names as they are, with no copy"
+
 // planFlags are `mre plan`'s inputs and outputs.
 type planFlags struct {
 	entry, values, mropath, call, nodes, roots, leaves, files, work string
 	overrides, psid, s3Mount, runWork, codeMropath, pipelines       string
-	build, profile, launch                                          string
+	build, profile, launch, inputRoots                              string
 	hostInputs, hostInPlace, remoteInputs                           bool
 	local                                                           job.Pool
 }
@@ -62,6 +64,7 @@ func (f *planFlags) define(fs *flag.FlagSet) {
 	fs.StringVar(&f.launch, "launch-dir", "", "the dir the run was launched in, where this task can read it: a relative input that is a pipeline output is refused only when it names a file there")
 	fs.BoolVar(&f.remoteInputs, "remote-inputs", false, "an entry file value may name a URI of any scheme, not only s3")
 	fs.StringVar(&f.s3Mount, "s3-mount", "", "the root every task may mount input buckets under, read-only: an s3://<bucket>/<key> entry file value whose bucket is a directory there is <root>/<bucket>/<key>, which no task stages; any other is staged")
+	fs.StringVar(&f.inputRoots, "input-roots", "", inputRootsUsage)
 	fs.StringVar(&f.work, "work", ".", "scratch dir")
 	definePool(fs, &f.local)
 }
@@ -118,12 +121,22 @@ func runPlan(_ context.Context, argv []string) error {
 		return fmt.Errorf("plan: %w", err)
 	}
 
-	p, err := cg.MakePlan(src, inv, paths, f.work, cg.ReadInPlace{Mount: mount, Host: f.hostInPlace, Launch: f.launch})
+	inputs, err := shim.ParseInputRoots(f.inputRoots)
 	if err != nil {
 		return fmt.Errorf("plan: %w", err)
 	}
 
-	if err := f.vetLeaves(p.Leaves, mount); err != nil {
+	in := cg.ReadInPlace{Mount: mount, Inputs: inputs, Host: f.hostInPlace, Launch: f.launch}
+	if err := in.VetInputRoots(f.runWork); err != nil {
+		return fmt.Errorf("plan: %w", err)
+	}
+
+	p, err := cg.MakePlan(src, inv, paths, f.work, in)
+	if err != nil {
+		return fmt.Errorf("plan: %w", err)
+	}
+
+	if err := f.vetLeaves(p.Leaves, in); err != nil {
 		return err
 	}
 
@@ -172,16 +185,18 @@ func (f *planFlags) checkRun() error {
 }
 
 // vetLeaves refuses an entry file value the run may not read: one under
-// the mount the mount does not show, a head-node path where the tasks do
-// not see it or that holds the work dir, and a staged one the run may not
-// stage.
-func (f *planFlags) vetLeaves(leaves []cg.EntryLeaf, mount shim.Mount) error {
+// the mount the mount does not show or under an input root that names
+// nothing, a head-node path where the tasks do not see it or that holds the
+// work dir, and a staged one the run may not stage.
+func (f *planFlags) vetLeaves(leaves []cg.EntryLeaf, in cg.ReadInPlace) error {
 	for _, l := range leaves {
 		var vet error
 
 		switch {
-		case mount.Holds(l.Value):
-			vet = cg.VetMountedLeaf(l, mount)
+		case in.Mount.Holds(l.Value):
+			vet = cg.VetMountedLeaf(l, in.Mount)
+		case in.HoldsInput(l.Value):
+			vet = cg.VetRootLeaf(l)
 		case l.InPlace:
 			vet = cg.VetHostLeaf(l, f.hostInputs, f.runWork)
 		default:

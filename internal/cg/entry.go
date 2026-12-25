@@ -1,6 +1,7 @@
 package cg
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,8 @@ var (
 	ErrEntryFile = errors.New("entry file value refused")
 
 	errStagedEntry = errors.New("staged entry file")
+
+	errInputRoot = errors.New("input root refused")
 
 	// uriScheme is the prefix Nextflow's file() dispatches on: a value
 	// starting `<scheme>:/` names a filesystem provider; anything else,
@@ -51,20 +54,64 @@ type EntryLeaf struct {
 }
 
 // ReadInPlace is which entry file values every task of a run reads where
-// they are: a path under the S3 mount, and, where Host, any absolute path,
-// as on the profiles whose tasks run on the host's own filesystem. A
-// container profile's task sees only what it stages and mounts, so there
-// Host is false and a head-node path is staged. Launch is the dir the run
-// was launched in, where Host, else "".
+// they are: a path under the S3 mount or one of the input roots the launch
+// names (Inputs), and, where Host, any absolute path, as on the profiles
+// whose tasks run on the host's own filesystem. A container profile's task
+// sees only what it stages and mounts, so there Host is false and any other
+// head-node path is staged. Launch is the dir the run was launched in, where
+// Host, else "".
 type ReadInPlace struct {
 	Mount  shim.Mount
+	Inputs []shim.Mount
 	Host   bool
 	Launch string
 }
 
 // Holds reports whether every task reads value in place.
 func (r ReadInPlace) Holds(value string) bool {
-	return r.Mount.Holds(value) || r.Host && filepath.IsAbs(value)
+	return r.Mount.Holds(value) || r.Host && filepath.IsAbs(value) || r.HoldsInput(value)
+}
+
+// HoldsInput reports whether value lies under an input root.
+func (r ReadInPlace) HoldsInput(value string) bool {
+	return slices.ContainsFunc(r.Inputs, func(m shim.Mount) bool { return m.Holds(value) })
+}
+
+// VetInputRoots refuses an input root this task sees no files under, as no
+// other will, and one that holds the run's work dir, workDir, whose tasks'
+// outputs would then read as inputs. A container engine that mounts a dir its
+// host lacks may make it, empty.
+func (r ReadInPlace) VetInputRoots(workDir string) error {
+	for _, m := range r.Inputs {
+		if es, err := os.ReadDir(string(m)); err != nil || len(es) == 0 {
+			return fmt.Errorf("%w: %s holds no file a task sees (%w); mount it, read-only, at that path in every task", errInputRoot, m, cmp.Or(err, fs.ErrNotExist))
+		}
+
+		if !filepath.IsAbs(workDir) {
+			continue
+		}
+
+		held, err := holdsAny(shim.NewRoots(string(m)), workDir)
+		if err != nil {
+			return fmt.Errorf("input root %s: %w", m, err)
+		}
+
+		if held {
+			return fmt.Errorf("%w: %s is or holds the run's work dir %s", errInputRoot, m, workDir)
+		}
+	}
+
+	return nil
+}
+
+// VetRootLeaf refuses an entry file value under an input root that names
+// nothing there, which would fail a stage later and quietly.
+func VetRootLeaf(l EntryLeaf) error {
+	if _, err := os.Stat(l.Value); err != nil {
+		return fmt.Errorf("%w: entry input '%s' names no file under its input root: %w", ErrEntryFile, l.Input, unnamed(err))
+	}
+
+	return nil
 }
 
 // EntryLeaves are the file values of the run's entry inputs that name a
@@ -89,10 +136,10 @@ func (g *Graph) EntryLeaves() ([]EntryLeaf, error) {
 	return out, nil
 }
 
-// Roots are the read-only roots of the run's tasks: the S3 mount, each
-// entry file value in reads in place, and the pipeline's code, its include
-// path and its stages' code dirs, code, which every task finds at the paths
-// the project was transpiled from, on the host or in the image.
+// Roots are the read-only roots of the run's tasks: the S3 mount, the input
+// roots, each entry file value in reads in place, and the pipeline's code,
+// its include path and its stages' code dirs, code, which every task finds at
+// the paths the project was transpiled from, on the host or in the image.
 func (g *Graph) Roots(in ReadInPlace, code ...string) (shim.Roots, error) {
 	leaves, err := g.EntryLeaves()
 	if err != nil {
@@ -100,6 +147,9 @@ func (g *Graph) Roots(in ReadInPlace, code ...string) (shim.Roots, error) {
 	}
 
 	paths := []string{string(in.Mount)}
+	for _, m := range in.Inputs {
+		paths = append(paths, string(m))
+	}
 
 	for _, l := range leaves {
 		if in.Holds(l.Value) {

@@ -238,9 +238,17 @@ files and records with `mrp`'s modes.
 - **Shapes.** An object store keeps no empty directory or dangling link, and a
   link to a directory that holds it has no finite copy, so a bundle records
   them beside the leaf and each reader restores them.
-- **Confinement.** A stage output that resolves outside the task is copied in,
-  or, under `--mro2nf_confine` and on the container profiles, fails the task.
-  Paths into the pipeline's code and read-only input roots stay paths.
+- **Confinement.** A stage may name in its outputs a file it did not write and
+  was not given, such as a path it read from a config file. Where every task
+  sees the host's files, that file stays the path it is, as under `mrp`. One
+  the job wrote or linked itself, told by a change time after the job began, is
+  copied in, as it need not outlive the job. Under `--mro2nf_confine` and on
+  the container profiles either fails the task, since another task would not
+  see the path and copying would take in a file the run was not given.
+- **Read-only roots.** Paths into the pipeline's code, the S3 mount, an input
+  read in place and the dirs of `--mro2nf_input_roots` stay paths on every
+  profile. PLAN, itself a task, refuses an input root it sees no file under, so
+  a root one profile does not mount fails at the run's start.
 
 ## Martian code reused
 
