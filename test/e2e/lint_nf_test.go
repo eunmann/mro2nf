@@ -600,6 +600,15 @@ func requireNextflowLint(t *testing.T) {
 		t.Fatalf("generated nextflow.config declares no manifest.nextflowVersion floor:\n%s", cfg)
 	}
 
+	if v := nextflowVersion(t); slices.Compare(versionParts(t, v), versionParts(t, string(floor[1]))) < 0 {
+		t.Fatalf("nextflow %s is older than the engine floor %s", v, floor[1])
+	}
+}
+
+// nextflowVersion is the installed Nextflow's release number.
+func nextflowVersion(t *testing.T) string {
+	t.Helper()
+
 	out, err := exec.Command("nextflow", "-version").CombinedOutput()
 	if err != nil {
 		t.Fatalf("nextflow -version: %v\n%s", err, out)
@@ -610,9 +619,7 @@ func requireNextflowLint(t *testing.T) {
 		t.Fatalf("could not parse nextflow version from:\n%s", out)
 	}
 
-	if slices.Compare(versionParts(t, string(m[1])), versionParts(t, string(floor[1]))) < 0 {
-		t.Fatalf("nextflow %s is older than the engine floor %s", m[1], floor[1])
-	}
+	return string(m[1])
 }
 
 // versionParts is a dotted release number's parts, "26.04.7" as [26 4 7].

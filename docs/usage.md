@@ -12,7 +12,7 @@ Install mro2nf, transpile a Martian pipeline, and run it with Nextflow.
 | Need | For |
 |---|---|
 | Linux, amd64 or arm64 | everything: mro2nf ships and is tested on Linux only |
-| Nextflow 26.04.0 or later, on Java 17 to 26 | running a project (`curl -s https://get.nextflow.io \| bash`) |
+| Nextflow 26.04.0 or later, on Java 17 to 26; for local runs 26.10 or later, as an older one [can hang](#a-local-run-that-hangs) | running a project (`curl -s https://get.nextflow.io \| bash`) |
 | Python 3 | `py` stages on the `standard` and grid profiles |
 | Docker | the `docker` profile, and building images |
 | `zip` | `package.sh`, which packages a HealthOmics workflow |
@@ -863,6 +863,17 @@ Settings marked `-c` go in a config passed with `nextflow run -c <file>`.
 
 Nextflow prints the failed process, its exit status ([Retries](#retries)),
 the error the stage or `mre` wrote, and the task's work directory, and exits 1.
+
+### A local run that hangs
+
+On `standard` and `docker`, a Nextflow before 26.10 can stop with a task queued
+and none running, and wait forever. Its local executor loses track of cpus or
+memory a finished task gave back
+([nextflow-io/nextflow#7816](https://github.com/nextflow-io/nextflow/issues/7816)),
+so a job that needs most of the pool never starts. The run warns of it at launch.
+`.nextflow.log` then repeats `tasks in the submission queue` with no task running.
+Stop the run and launch it again with `-resume`; use Nextflow 26.10 or later to
+avoid it.
 
 ### A task's work directory
 

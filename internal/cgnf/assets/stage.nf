@@ -217,8 +217,14 @@ def memoryOf(setting) {
 // running at once share, the local executor's cpus and memory. A -c config
 // is read after the profile that sets both, so one that sets the clamp
 // leaves the pool the host's, which the run warns of; and one that sets the
-// params cores and mem sets neither, which fails the run.
+// params cores and mem sets neither, which fails the run. Before 26.10 the
+// local executor can lose track of cpus and memory a finished task gave back
+// (nextflow-io/nextflow#7816), and a job that needs them then waits forever:
+// no setting avoids it while tasks share a pool, so the run warns.
 def checkPool(Boolean local, cores, mem) {
+    if (local && nextflow.version.matches('<26.10.0')) {
+        log.warn("Nextflow ${nextflow.version} can hang a local run, with a task queued and none running (nextflow-io/nextflow#7816): use 26.10 or later, or stop a hung run and -resume it")
+    }
     def conf = nextflow.Global.session.config
     def lim = conf.navigate('process.resourceLimits')
     if (!local || !(lim instanceof Map) || !lim.cpus || !lim.memory) {
