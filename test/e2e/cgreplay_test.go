@@ -1298,9 +1298,11 @@ func (rp *cgReplay) normJob(raw []byte, meta string) string {
 }
 
 // checkJobInfo requires both jobs' _jobinfo to hold the same keys, and the
-// same values of jobInfoStable.
+// same values of jobInfoStable, but for the Martian version, which names the
+// build of the mrp that ran, a tagged one or one that embeds none.
 func (rp *cgReplay) checkJobInfo(job, ours, theirs string) {
 	o, m := rp.readJobInfo(ours), rp.readJobInfo(theirs)
+	o["version"], m["version"] = rp.anyMartian(ours, o["version"]), rp.anyMartian(theirs, m["version"])
 
 	if g, w := sortedKeys(o), sortedKeys(m); !slices.Equal(g, w) {
 		rp.t.Errorf("%s: _jobinfo keys differ from mrp's (-mrp +mre stage):\n%s", job, cmp.Diff(w, g))
@@ -1311,6 +1313,28 @@ func (rp *cgReplay) checkJobInfo(job, ours, theirs string) {
 			rp.t.Errorf("%s: _jobinfo %s differs from mrp's (-mrp +mre stage):\n%s", job, k, cmp.Diff(w, g))
 		}
 	}
+}
+
+// anyMartian is version, the version record of the _jobinfo in meta, with its
+// Martian version, which it must hold, blanked.
+func (rp *cgReplay) anyMartian(meta string, version json.RawMessage) json.RawMessage {
+	var v map[string]string
+	if err := json.Unmarshal(version, &v); err != nil {
+		rp.t.Fatalf("decode the version in %s/_jobinfo: %v", meta, err)
+	}
+
+	if v["martian"] == "" {
+		rp.t.Errorf("%s/_jobinfo names no Martian version: %s", meta, version)
+	}
+
+	v["martian"] = ""
+
+	raw, err := json.Marshal(v)
+	if err != nil {
+		rp.t.Fatal(err)
+	}
+
+	return raw
 }
 
 func (rp *cgReplay) readJobInfo(meta string) map[string]json.RawMessage {
