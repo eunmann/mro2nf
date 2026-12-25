@@ -40,7 +40,7 @@ func (p *project) workflows() (map[string]string, error) {
 
 	var b strings.Builder
 
-	b.WriteString("include { shq ; code ; ordered ; bundlesOf ; refBundles ; skeletons ; bundleLocations ; recordsOf ; published ; callStaged ; pool ; checkPath ; checkMount ; changed ; OUTS ; CALL ; NODES ; ENTRY ; ENTRY_FORKS ; " + wiringWorkflows + " } from './stage.nf'\n")
+	b.WriteString("include { shq ; code ; ordered ; bundlesOf ; refBundles ; skeletons ; bundleLocations ; recordsOf ; published ; callStaged ; pool ; checkPath ; checkMount ; changed ; OUTS ; HELD ; CALL ; NODES ; ENTRY ; ENTRY_FORKS ; " + wiringWorkflows + " } from './stage.nf'\n")
 	writeIncludes(&b, root, nodes, "./stage.nf", "./"+subworkflowDir+"/")
 	b.WriteString("\n")
 	b.WriteString(p.paramsBlock())
@@ -81,9 +81,9 @@ func addModules(files map[string]string, s *scope, nodes []*wiring) {
 		b.WriteString("    main:\n")
 		writeUnits(&b, u.sub, nodes)
 
-		emits := u.sub.emits
-		if len(u.sub.published) > 0 {
-			emits = append(slices.Clone(emits), publishedChannel)
+		emits := slices.Clone(u.sub.emits)
+		for _, m := range u.sub.mixes {
+			emits = append(emits, m.channel)
 		}
 
 		if len(emits) > 0 {
@@ -114,8 +114,7 @@ func writeIncludes(b *strings.Builder, s *scope, nodes []*wiring, stage, subs st
 }
 
 // writeUnits writes the statements of s's units, a node's wiring or a
-// sub-workflow's call and the channels it emits, and s's published
-// statement.
+// sub-workflow's call and the channels it emits, and s's mixes.
 func writeUnits(b *strings.Builder, s *scope, nodes []*wiring) {
 	for _, u := range s.units {
 		if u.sub == nil {
@@ -127,7 +126,9 @@ func writeUnits(b *strings.Builder, s *scope, nodes []*wiring) {
 		writeLines(b, u.sub.call())
 	}
 
-	writeLines(b, s.published)
+	for _, m := range s.mixes {
+		writeLines(b, []string{m.line})
+	}
 }
 
 func writeLines(b *strings.Builder, lines []string) {

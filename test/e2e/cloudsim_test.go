@@ -213,9 +213,14 @@ func taskDirs(t *testing.T, proj string) map[string][]string {
 	return dirs
 }
 
-// filesBelow are the names of the files below dir, in walk order.
+// filesBelow are the names of the files below dir, in walk order, none if
+// dir is missing.
 func filesBelow(t *testing.T, dir string) []string {
 	t.Helper()
+
+	if !fileExists(dir) {
+		return nil
+	}
 
 	var names []string
 

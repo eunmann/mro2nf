@@ -126,6 +126,7 @@ func checkBounds(t *testing.T, p wide.Pipeline) {
 	checkFlat(t, bodies)
 	checkWiring(t, bodies)
 	checkPublished(t, bodies, len(p.Rs)+1)
+	checkRuns(t, bodies)
 }
 
 // checkFlat checks that only the entry workflow calls sub-workflows, in
@@ -409,8 +410,55 @@ func checkPublished(t *testing.T, bodies []workflowBody, n int) {
 	}
 
 	entry := slices.IndexFunc(bodies, func(b workflowBody) bool { return b.name == "{" })
-	if entry < 0 || !slices.Contains(bodies[entry].main, "outs_in = "+publishedChannel+".toList().map { xs -> ordered(xs) }") {
-		t.Errorf("OUTS does not read the entry workflow's published mix")
+	if entry < 0 || !slices.Contains(bodies[entry].main, "outs_in = HELD("+publishedChannel+".toList().map { xs -> ordered(xs) }, "+runsChannel+")") {
+		t.Errorf("OUTS does not read the entry workflow's published mix once its nodes are done")
+	}
+}
+
+var (
+	runTaken  = regexp.MustCompile(`\b[ns](\d+)\b`)
+	runPosted = regexp.MustCompile(`\bN(\d+)_\w+\.out\.posted`)
+	runsSub   = regexp.MustCompile(`\b(W\d+)\.out\.` + runsChannel)
+)
+
+// checkRuns checks that OUTS waits for every one of the project's nodes,
+// whether the pipeline outs read it or not: each workflow mixes, once each,
+// the instances every node it wires takes and posts, and the mix of every
+// workflow it calls.
+func checkRuns(t *testing.T, bodies []workflowBody) {
+	t.Helper()
+
+	for _, b := range bodies {
+		main := strings.Join(b.main, "\n")
+		mixes := slices.DeleteFunc(slices.Clone(b.main), func(l string) bool { return !strings.HasPrefix(l, runsChannel+" = ") })
+
+		if len(mixes) != 1 {
+			t.Errorf("%s: workflow %s mixes its nodes' runs in %d statements, want 1", b.file, b.name, len(mixes))
+
+			continue
+		}
+
+		for _, m := range strings.Split(mixes[0], ".mix(")[1:] {
+			if k := strings.Count(m, ",") + 1; k > maxTakes {
+				t.Errorf("%s: workflow %s mixes %d sources at once (max %d)", b.file, b.name, k, maxTakes)
+			}
+		}
+
+		wired, called := map[string]int{}, map[string]int{}
+		countMatches(wired, regexp.MustCompile(`(?m)^b(\d+) = ENABLED\(`), main)
+		countMatches(called, regexp.MustCompile(`(?m)^(W\d+)\(`), main)
+
+		for what, c := range map[string]struct {
+			re   *regexp.Regexp
+			want map[string]int
+		}{"taken": {runTaken, wired}, "posted": {runPosted, wired}, "sub-workflows'": {runsSub, called}} {
+			got := map[string]int{}
+			countMatches(got, c.re, mixes[0])
+
+			if d := cmp.Diff(c.want, got); d != "" {
+				t.Errorf("%s: workflow %s's mix of the runs %s (-want +got):\n%s", b.file, b.name, what, d)
+			}
+		}
 	}
 }
 

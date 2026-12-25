@@ -587,6 +587,46 @@ workflow PUBLISHED {
     out
 }
 
+// HELD is OUTS's items once every node is done, so a run that fails
+// publishes nothing, whichever stage fails and when. runs holds each
+// instance a node's first task took, which leads with its meta, and each its
+// posting task posted, which leads with its key; it ends once every task
+// has, and a disabled instance is in neither. A failed task ends its
+// channels too, so an instance taken and not posted holds the items for
+// good: of a run that is ending, whose failure Nextflow reports, or of one
+// told to ignore failures (errorStrategy 'ignore'), which fails here. It is
+// a value, as OUTS's other inputs are, so the one task is named OUTS.
+workflow HELD {
+    take:
+    items
+    runs
+
+    main:
+    lost = runs.reduce(0) { n, v -> v[0] instanceof Map ? n + 1 : n - 1 }
+    out = items.map { xs -> [xs] }.combine(lost).first { v -> finished(v[1]) }.map { xs, _n -> xs }
+    emit:
+    out
+}
+
+// finished is whether every instance a run took posted, n being how many
+// did not. A run that Nextflow does not end for it fails here.
+def finished(Integer n) {
+    if (n != 0 && !ending()) {
+        error("${n} stage instances failed and their failures were ignored, so the run publishes nothing: fix them and run again with -resume")
+    }
+    return n == 0
+}
+
+// ending is whether Nextflow is ending the run for a failed task. It ends
+// the task's channels just before it says so, so this waits a moment.
+def ending() {
+    def session = nextflow.Global.session
+    return (0..50).any { i ->
+        sleep(i ? 100 : 0)
+        session.isAborted() || session.isCancelled()
+    }
+}
+
 // The node wiring. main.nf runs each node's instances through these, one
 // call per step with the node's static data, so its own lines stay few and
 // no generated method grows with the node's wiring. An instance is [key,

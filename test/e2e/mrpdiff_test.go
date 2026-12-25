@@ -815,6 +815,9 @@ var mrpOutcomeCases = []mrpOutcomeCase{
 	{name: "missing_struct_key", mrp: failedIn(failError, "UP")},
 	// #314: a failing preflight runs alone; its siblings would fail too.
 	{name: "preflight_fail", mrp: failedIn(failAssert, "CHECK")},
+	// A stage the pipeline does not return fails after the one it returns
+	// (TestFailedRunPublishesNothing).
+	{name: "fail_unreturned", mrp: failedIn(failAssert, "QC")},
 	{name: "bad_out_type", mrp: failedIn(failError, "BAD")},
 	// A split returning a chunk resource key of the wrong JSON type fails the
 	// split (#275): a number __special, a string __mem_gb or __threads.

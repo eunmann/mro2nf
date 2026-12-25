@@ -284,7 +284,8 @@ func TestEmitOrdersGathers(t *testing.T) {
 	for _, c := range []struct{ fixture, main, want string }{
 		{"split_test", split, "j<SUM_SQUARES> = JOIN(x<SUM_SQUARES>, N<SUM_SQUARES>_MN.out.chunk)\n    N<SUM_SQUARES>_JN(j<SUM_SQUARES>)"},
 		{"fork_mid", gather, "u<SUMALL> = READ(b<SUMALL>.run, GATHER(b<SUMALL>.run, o<SCALE>_outs, [], [], ['scaled']))\n    n<SUMALL> = INPUT(u<SUMALL>, [null])"},
-		{"split_test", split, "    outs_pub = channel.empty().mix(PUBLISHED(o<SUM_SQUARES>_outs, 0, ['sum']))\n    outs_in = outs_pub.toList().map { xs -> ordered(xs) }"},
+		{"split_test", split, "    outs_pub = channel.empty().mix(PUBLISHED(o<SUM_SQUARES>_outs, 0, ['sum']))\n"},
+		{"split_test", split, "    outs_in = HELD(outs_pub.toList().map { xs -> ordered(xs) }, node_runs)\n"},
 	} {
 		if !strings.Contains(c.main, c.want) {
 			t.Errorf("%s's main.nf lacks %q:\n%s", c.fixture, c.want, c.main)

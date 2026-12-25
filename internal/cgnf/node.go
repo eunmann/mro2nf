@@ -11,11 +11,12 @@ import (
 )
 
 // wiring is a run of workflow statements: its lines, the stage module
-// aliases they call, and the channels they define and read, which tie it
-// to the runs before and after it.
+// aliases they call, the channels they define and read, which tie it to the
+// runs before and after it, and a node's sources of runsChannel.
 type wiring struct {
 	lines, incs []string
 	uses, defs  []string
+	runs        []string
 }
 
 func (w *wiring) linef(format string, args ...any) {
@@ -96,16 +97,18 @@ func (p *project) node(i int, n cg.TopoNode) (*wiring, error) {
 	proc := alias(i, n.Fqid)
 	in := p.input(w, n, run, fields)
 
-	sources := fmt.Sprintf("SOURCES(n%d)", i)
+	taken, sources := fmt.Sprintf("n%d", i), fmt.Sprintf("SOURCES(n%d)", i)
 	if n.Split {
 		splitTriad(w, i, proc, in)
 		proc += "_JN"
-		sources = fmt.Sprintf("JOIN_SOURCES(j%d)", i)
+		taken, sources = fmt.Sprintf("s%d", i), fmt.Sprintf("JOIN_SOURCES(j%d)", i)
 	} else {
 		w.incs = append(w.incs, "STAGE as "+proc)
 		w.linef("n%d = %s", i, in)
 		w.linef("%s(n%d)", proc, i)
 	}
+
+	w.runs = []string{taken, proc + ".out.posted"}
 
 	if holds := p.holdsAt(i); len(holds) > 0 {
 		done := w.def(doneOf(i))

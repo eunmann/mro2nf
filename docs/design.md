@@ -140,7 +140,9 @@ count, and fails the run if the count differs.
 skeletons of the bundles the pipeline outs read: paths and records, no file
 bytes. It runs Martian's `Pipestance.PostProcess` over them, writes
 `pipeline_outs.json` and a manifest, and the workflow outputs copy each file
-once, from the task that wrote it.
+once, from the task that wrote it. It is held (`HELD` in `stage.nf`) until
+every instance any node took has posted, whether the outs read that node or
+not, so a failed run publishes nothing, as `mrp` writes no `outs/`.
 
 **Cache keys.** Every stage task keys on the run's call, its node's spec digest
 and resources, the mro2nf build, its staged inputs and value records, and the
