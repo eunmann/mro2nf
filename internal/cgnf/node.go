@@ -497,13 +497,22 @@ func limitsArg(n cg.TopoNode, rp cg.ReadPattern) string {
 const allFields = "null"
 
 // fieldsArg is the fields argument of a step that takes the outputs
-// fields, every output where fields is nil.
+// fields, every output where fields is nil: the name of each, which its value
+// record goes by, and where that is no dir's name, the one its dir has.
 func fieldsArg(fields []string) string {
 	if fields == nil {
 		return allFields
 	}
 
-	return glist(fields)
+	names := slices.Clone(fields)
+
+	for _, f := range fields {
+		if dir := cg.PathName(f); dir != f {
+			names = append(names, dir)
+		}
+	}
+
+	return glist(names)
 }
 
 // splitTriad runs split node i's instances, in: its split, a main per

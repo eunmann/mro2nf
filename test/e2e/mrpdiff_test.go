@@ -422,6 +422,8 @@ var mrpDiffCases = []mrpDiffCase{
 	{name: "split_chunk_file"},
 	// A path into a job's tmp dir, which mrp removes once the job is done.
 	{name: "tmp_dir_out", cloud: true},
+	// Partner elements and an output whose names no file can have.
+	{name: "long_names", cloud: true},
 	// A chunk def over a file input of the stage itself: its main reads the
 	// split's file, from the split's bundle and from a copy of it.
 	{name: "chunk_overrides_input", cloud: true},

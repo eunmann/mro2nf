@@ -825,7 +825,7 @@ func (rp *cgReplay) selected(pi postedInstance, fields []string) []string {
 	}
 
 	return slices.DeleteFunc(append(dirs, rp.records(pi.outsValues)...), func(item string) bool {
-		return fields != nil && !slices.Contains(fields, itemName(item))
+		return fields != nil && !slices.ContainsFunc(fields, func(f string) bool { return itemName(item) == f || itemName(item) == cg.PathName(f) })
 	})
 }
 
