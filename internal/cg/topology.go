@@ -429,8 +429,7 @@ func (g *Graph) elementwise(st *syntax.CallGraphStage) error {
 }
 
 // walkSplits calls visit on every split in e, but, of what a split visit
-// returns false for takes its elements from (splitSourceOf), only on those in
-// the gates.
+// returns false for takes its elements from, only on those in the gates.
 func walkSplits(e syntax.Exp, visit func(*syntax.SplitExp) bool) {
 	switch x := e.(type) {
 	case *syntax.SplitExp:
@@ -440,10 +439,7 @@ func walkSplits(e syntax.Exp, visit func(*syntax.SplitExp) bool) {
 			return
 		}
 
-		src, _ := splitSourceOf(x.Value)
-		for _, gate := range src.gates {
-			walkSplits(gate, visit)
-		}
+		walkGates(x.Value, visit)
 	case *syntax.ArrayExp:
 		for _, v := range x.Value {
 			walkSplits(v, visit)
@@ -457,6 +453,25 @@ func walkSplits(e syntax.Exp, visit func(*syntax.SplitExp) bool) {
 	case *syntax.DisabledExp:
 		walkSplits(x.Disabled, visit)
 		walkSplits(x.Value, visit)
+	}
+}
+
+// walkGates is walkSplits of the gates around the collections of e.
+func walkGates(e syntax.Exp, visit func(*syntax.SplitExp) bool) {
+	switch x := e.(type) {
+	case *syntax.SplitExp:
+		walkGates(x.Value, visit)
+	case *syntax.ArrayExp:
+		for _, v := range x.Value {
+			walkGates(v, visit)
+		}
+	case *syntax.MapExp:
+		for _, v := range x.Value {
+			walkGates(v, visit)
+		}
+	case *syntax.DisabledExp:
+		walkSplits(x.Disabled, visit)
+		walkGates(x.Value, visit)
 	}
 }
 

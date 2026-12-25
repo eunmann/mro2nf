@@ -385,6 +385,25 @@ call P()
 	}
 }
 
+// TestTopologyRowLiteral: a fork of a call over the rows of a literal of
+// stage outputs reads its own element of the output its outermost fork takes.
+func TestTopologyRowLiteral(t *testing.T) {
+	const root = "ROW_LITERAL.TABLE.ROW.TWO"
+
+	at := func(ord int) []ReadPattern {
+		return []ReadPattern{{When: map[string][]int{"ROW_LITERAL.TABLE": {ord}}}}
+	}
+	want := []Zip{
+		{Root: root, Outer: []string{"ROW_LITERAL.TABLE.ROW"}, Node: "ROW_LITERAL.A", Output: "fss", Patterns: at(1)},
+		{Root: root, Outer: []string{"ROW_LITERAL.TABLE.ROW"}, Node: "ROW_LITERAL.B", Output: "fss", Patterns: at(0)},
+	}
+
+	two := nodeOf(t, fixtureTopology(t, "row_literal"), root)
+	if d := cmp.Diff(want, two.Zips); d != "" || len(two.Reads) > 0 {
+		t.Errorf("TWO's zips (-want +got):\n%s\nreads %v, want none", d, two.Reads)
+	}
+}
+
 // TestTopologyRows: an inner fork's node reads only its own elements, and a
 // gather's the count and the gathered outs; of a deep row the partner names
 // both calls that chose it.

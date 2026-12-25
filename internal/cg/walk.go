@@ -303,20 +303,40 @@ func (w *bindingWalk) element(r forked, v syntax.Exp, ctx []splitCtx) {
 		return
 	}
 
+	if !w.partner(r, v, ctx) {
+		w.collection(r, v, ctx)
+	}
+}
+
+// partner visits v, the collection r's split forks at one element of a
+// literal, where it is a stage output, or a row of one, r's split is a
+// partner of: only its gates. It is false for any other.
+func (w *bindingWalk) partner(r forked, v syntax.Exp, ctx []splitCtx) bool {
 	p, ok := w.reader.element(&syntax.SplitExp{Value: v, Call: r.root.Call(), Type: r.typ, Source: r.root.Split().Source})
 	if !ok {
-		w.collection(r, v, ctx)
-
-		return
+		return false
 	}
 
 	if w.zip != nil {
 		w.zip(p, ctx)
 	}
 
-	if d, ok := v.(*syntax.DisabledExp); ok {
-		w.gate(d.Disabled, ctx)
+	src, _ := splitSourceOf(v)
+	for _, gate := range src.gates {
+		w.gate(gate, ctx)
 	}
+
+	return true
+}
+
+// rowOf is the row of v the splits over outers, the innermost root's first,
+// choose.
+func rowOf(v syntax.Exp, outers []forked) syntax.Exp {
+	for _, o := range slices.Backward(outers) {
+		v = &syntax.SplitExp{Value: v, Call: o.root.Call(), Type: o.typ, Source: o.root.Split().Source}
+	}
+
+	return v
 }
 
 // nested visits v, what the splits over the reader roots outers fork, the
@@ -326,6 +346,10 @@ func (w *bindingWalk) nested(r forked, outers []forked, v syntax.Exp, ctx []spli
 	if len(outers) == 0 {
 		w.element(r, v, ctx)
 
+		return
+	}
+
+	if _, ok := splitSourceOf(v); ok && w.reader.element != nil && w.partner(r, rowOf(v, outers), ctx) {
 		return
 	}
 

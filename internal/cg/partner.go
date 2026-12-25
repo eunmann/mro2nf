@@ -68,7 +68,7 @@ func (g *Graph) elementSplits(st *syntax.CallGraphStage, e syntax.Exp, visit fun
 	walkSplits(e, func(sp *syntax.SplitExp) bool {
 		visit(sp)
 
-		return !g.servedSplit(st, sp)
+		return !g.servedSplit(st, sp) && !g.servedLiteral(st, sp)
 	})
 }
 
@@ -84,6 +84,54 @@ func (g *Graph) servedSplit(st *syntax.CallGraphStage, sp *syntax.SplitExp) bool
 	r := rootOn(st, sp.Call)
 
 	return ok && r != nil && g.ownSource(r, src)
+}
+
+// servedLiteral reports whether staged elements serve sp, a split of the
+// rows of a literal's collections, at every element of the literal that
+// reads a stage: each is a partner of the row (bindingWalk.nested).
+func (g *Graph) servedLiteral(st *syntax.CallGraphStage, sp *syntax.SplitExp) bool {
+	rows := false
+
+	var served func(v syntax.Exp, outers []*syntax.SplitExp) bool
+
+	each := func(v syntax.Exp, outers []*syntax.SplitExp) bool {
+		return served(v, outers[:len(outers)-1])
+	}
+
+	served = func(v syntax.Exp, outers []*syntax.SplitExp) bool {
+		switch x := v.(type) {
+		case *syntax.SplitExp:
+			return served(x.Value, append(slices.Clip(outers), x))
+		case *syntax.ArrayExp:
+			if len(outers) > 0 {
+				return !slices.ContainsFunc(x.Value, func(e syntax.Exp) bool { return !each(e, outers) })
+			}
+		case *syntax.MapExp:
+			if len(outers) > 0 {
+				return !slices.ContainsFunc(slices.Collect(maps.Values(x.Value)), func(e syntax.Exp) bool { return !each(e, outers) })
+			}
+		}
+
+		if len(v.FindRefs()) == 0 {
+			return true
+		}
+
+		rows = rows || len(outers) > 0
+
+		for _, o := range slices.Backward(outers) {
+			row := *o
+			row.Value = v
+			v = &row
+		}
+
+		at := *sp
+		at.Value = v
+		_, ok := g.partnerOf(st, &at)
+
+		return ok
+	}
+
+	return served(sp.Value, nil) && rows
 }
 
 // splitSource is the stage output a split takes its elements from: ref,

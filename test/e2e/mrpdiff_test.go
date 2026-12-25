@@ -715,8 +715,10 @@ var mrpDiffCases = []mrpDiffCase{
 	// not stage is no file.
 	{name: "row_reads", cloud: true},
 	// A row zipped with a sibling map call's outs over the same row, whose
-	// forks the rows' stage fixes.
+	// forks the rows' stage fixes; and the rows of a literal's outputs zipped
+	// with one stage's, each fork staging its own element alone.
 	{name: "row_siblings", cloud: true},
+	{name: "row_literal", cloud: true},
 	// Readers of a struct output's members beside readers of the whole, each
 	// staging the files its members hold; and forks that read one output at
 	// their own index and others at every one.
