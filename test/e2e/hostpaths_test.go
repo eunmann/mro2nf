@@ -196,13 +196,16 @@ func TestMrpDiffNamedHostPaths(t *testing.T) {
 
 	shardSkip(t)
 
-	dir, in := hostPathsFixture(t, true)
-	tmp := t.TempDir()
-	runMrpAt(t, bin, dir, "pipeline.mro", tmp)
-
 	for _, cloud := range []bool{false, true} {
 		t.Run(fmt.Sprintf("cloud=%t", cloud), func(t *testing.T) {
 			t.Parallel()
+
+			// Inputs of its own: OUTS hard-links those it publishes, which
+			// changes their change time, by which another run beside it would
+			// take them for its stage's and copy them.
+			dir, in := hostPathsFixture(t, true)
+			tmp := t.TempDir()
+			runMrpAt(t, bin, dir, "pipeline.mro", tmp)
 
 			proj := transpileDir(t, dir)
 			args := mrpPoolArgs(t, proj)
