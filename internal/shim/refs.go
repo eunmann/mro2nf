@@ -84,15 +84,15 @@ func (s Staged) Leaves() (Refs, error) {
 	return r, nil
 }
 
-// Own is s with the leaves of the bundles in dir, a dir of bundles the task
-// wrote, by the path it names dir by: a bundle the task writes after names
-// a leaf of the same origin by reference to the bundle it lies in, so its
-// file is written, and uploaded from an object-store work dir, once. A
-// post's fork and partner elements name the files of its outs this way.
-func (s Staged) Own(dir string) (Staged, error) {
-	ordinals, err := ordinalsBelow(dir)
+// Own is s with the leaves of the bundle the task wrote at bundle, by that
+// path: a bundle the task writes after names a leaf of the same origin by
+// reference to the bundle it lies in, so its file is written, and uploaded
+// from an object-store work dir, once. A post's outs items name the files
+// they share this way, and its fork and partner elements those of its outs.
+func (s Staged) Own(bundle string) (Staged, error) {
+	ordinals, err := ordinalsIn(bundle)
 	if err != nil {
-		return Staged{}, fmt.Errorf("own leaves %s: %w", dir, err)
+		return Staged{}, fmt.Errorf("own leaves %s: %w", bundle, err)
 	}
 
 	own := maps.Clone(s.own)
@@ -115,8 +115,7 @@ func (s Staged) Own(dir string) (Staged, error) {
 		}
 
 		if _, ok := own[o.record()]; !ok {
-			bundle := filepath.Base(filepath.Dir(filepath.Dir(ordinal)))
-			own[o.record()] = Ref{Item: path.Join(filepath.ToSlash(dir), bundle), Ordinal: path.Join(bundleFiles, filepath.Base(ordinal))}
+			own[o.record()] = Ref{Item: filepath.ToSlash(bundle), Ordinal: path.Join(bundleFiles, filepath.Base(ordinal))}
 		}
 	}
 

@@ -69,13 +69,13 @@ func (g *Graph) cgFork(fork mrcore.ForkId) (Fork, bool) {
 	return out, true
 }
 
-func (c coreStore) Outs(st *syntax.CallGraphStage, fork mrcore.ForkId) (core.LazyArgumentMap, error) {
+func (c coreStore) Outs(st *syntax.CallGraphStage, fork mrcore.ForkId, path string, t syntax.Type) (core.LazyArgumentMap, error) {
 	f, err := stageFork(st, fork)
 	if err != nil {
 		return nil, err
 	}
 
-	return c.r.st.outs(st, f)
+	return c.r.st.outs(st, f, path, t)
 }
 
 func (c coreStore) Indices(root *syntax.CallGraphStage, fork mrcore.ForkId) ([]syntax.CollectionIndex, bool) {

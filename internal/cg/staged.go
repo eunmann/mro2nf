@@ -19,34 +19,80 @@ const elementField = "value"
 // stagedStore serves the instance outs bundles, fork elements, partner
 // elements and counts one task staged, and those it got as value records, each
 // identified by its own record, their leaves named by reference among the
-// leaves it staged by reference, refs. An instance's outs may come as one
-// bundle, or field by field (Post's Fields and Values) as bundles and value
-// records, which merge, or, for the instance a task posts, whole as its job
-// wrote them (addOuts), their leaves the job's own paths.
+// leaves it staged by reference, refs. An instance's outs come as the outs
+// items its post wrote (items, by the instance and then the item's name), or
+// whole: one bundle, or, for the instance a task posts, as its job wrote
+// them (addOuts), their leaves the job's own paths.
 type stagedStore struct {
 	g           *Graph
 	refs        shim.Refs
-	outsDirs    map[string][]string
-	outsValues  map[string]core.LazyArgumentMap
+	items       map[string]map[string]*stagedOuts
+	whole       map[string]core.LazyArgumentMap
 	forks       map[string][]Fork
 	elements    map[string]elementItem
 	partners    map[string]elementItem
 	absent      map[string]*bool
 	counts      map[string][]syntax.CollectionIndex
 	stagedElems []Element
-	cache       map[string]core.LazyArgumentMap
 }
 
-// elementItem is where a fork or partner element's value is: the bundle dir
-// the task staged, or the value its value record carried.
+// stagedOuts is an outs item a task staged, refs the leaves its bundle names
+// by reference, and its payload once read.
+type stagedOuts struct {
+	elementItem
+
+	refs    shim.Refs
+	payload core.LazyArgumentMap
+}
+
+// outs is the item's payload: its output alone, under the output's id.
+func (it *stagedOuts) outs(id string) (core.LazyArgumentMap, error) {
+	if it.payload != nil {
+		return it.payload, nil
+	}
+
+	if it.value != nil {
+		it.payload = core.LazyArgumentMap{id: it.value}
+
+		return it.payload, nil
+	}
+
+	payload, err := readPayload(it.refs, it.dir)
+	if err != nil {
+		return nil, err
+	}
+
+	it.payload = payload
+
+	return payload, nil
+}
+
+// readPayload is the payload of the bundle at dir, its leaves named by
+// reference among refs.
+func readPayload(refs shim.Refs, dir string) (core.LazyArgumentMap, error) {
+	raw, err := refs.ReadBundle(dir)
+	if err != nil {
+		return nil, fmt.Errorf("staged item: %w", err)
+	}
+
+	var payload core.LazyArgumentMap
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil, fmt.Errorf("decode staged item %s: %w", dir, err)
+	}
+
+	return payload, nil
+}
+
+// elementItem is where a staged item's value is: the bundle dir the task
+// staged, or the value its value record carried.
 type elementItem struct {
 	dir   string
 	value json.RawMessage
 }
 
-// read is the element's value, its leaves named by reference among refs,
-// and false for a dir that holds no bundle: a fork element of a root no
-// stage feeds, whose collection is in the call graph.
+// read is a fork or partner element's value, its leaves named by reference
+// among refs, and false for a dir that holds no bundle: a fork element of a
+// root no stage feeds, whose collection is in the call graph.
 func (it elementItem) read(refs shim.Refs) (json.RawMessage, bool, error) {
 	if it.value != nil {
 		return it.value, true, nil
@@ -56,14 +102,9 @@ func (it elementItem) read(refs shim.Refs) (json.RawMessage, bool, error) {
 		return nil, false, nil
 	}
 
-	raw, err := refs.ReadBundle(it.dir)
+	payload, err := readPayload(refs, it.dir)
 	if err != nil {
-		return nil, false, fmt.Errorf("element %s: %w", it.dir, err)
-	}
-
-	var payload map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		return nil, false, fmt.Errorf("decode element %s: %w", it.dir, err)
+		return nil, false, err
 	}
 
 	v, ok := payload[elementField]
@@ -79,16 +120,15 @@ func stagedKey(fqid string, f Fork) string { return fqid + "\x00" + f.key() }
 // holds items as its subdirectories.
 func (g *Graph) stage(dirs, values []string, refs shim.Refs, recs ...Element) (*stagedStore, error) {
 	s := &stagedStore{
-		g:          g,
-		refs:       refs,
-		outsDirs:   map[string][]string{},
-		outsValues: map[string]core.LazyArgumentMap{},
-		forks:      map[string][]Fork{},
-		elements:   map[string]elementItem{},
-		partners:   map[string]elementItem{},
-		absent:     map[string]*bool{},
-		counts:     map[string][]syntax.CollectionIndex{},
-		cache:      map[string]core.LazyArgumentMap{},
+		g:        g,
+		refs:     refs,
+		items:    map[string]map[string]*stagedOuts{},
+		whole:    map[string]core.LazyArgumentMap{},
+		forks:    map[string][]Fork{},
+		elements: map[string]elementItem{},
+		partners: map[string]elementItem{},
+		absent:   map[string]*bool{},
+		counts:   map[string][]syntax.CollectionIndex{},
 	}
 
 	for _, el := range recs {
@@ -113,10 +153,27 @@ func (g *Graph) stage(dirs, values []string, refs shim.Refs, recs ...Element) (*
 // addOuts indexes outs as the whole outs of the instance in.
 func (s *stagedStore) addOuts(in Instance, outs core.LazyArgumentMap) {
 	k := s.addInstance(in)
-	s.outsValues[k] = maps.Clone(outs)
+	s.whole[k] = maps.Clone(outs)
 
-	if s.outsValues[k] == nil {
-		s.outsValues[k] = core.LazyArgumentMap{}
+	if s.whole[k] == nil {
+		s.whole[k] = core.LazyArgumentMap{}
+	}
+}
+
+// addItem indexes the outs item named name of the instance in.
+func (s *stagedStore) addItem(in Instance, name string, it *stagedOuts) {
+	s.items[s.addInstance(in)][name] = it
+}
+
+// addAll indexes the outs of each instance of node from's task staged.
+func (s *stagedStore) addAll(from *stagedStore, node string) {
+	for _, f := range from.forks[node] {
+		k := s.addInstance(Instance{Node: node, Fork: f})
+		maps.Copy(s.items[k], from.items[k])
+
+		if outs, ok := from.whole[k]; ok {
+			s.whole[k] = outs
+		}
 	}
 }
 
@@ -125,8 +182,8 @@ func (s *stagedStore) addOuts(in Instance, outs core.LazyArgumentMap) {
 func (s *stagedStore) addInstance(in Instance) string {
 	k := stagedKey(in.Node, in.Fork)
 
-	_, dirs := s.outsDirs[k]
-	if _, values := s.outsValues[k]; !dirs && !values {
+	if s.items[k] == nil {
+		s.items[k] = map[string]*stagedOuts{}
 		s.forks[in.Node] = append(s.forks[in.Node], in.Fork)
 	}
 
@@ -155,13 +212,23 @@ func (s *stagedStore) addTree(dir string) error {
 func (s *stagedStore) add(dir string) error {
 	switch itemKind(dir) {
 	case instanceFile:
-		in, err := s.g.readInstance(dir)
+		in, name, err := s.g.readInstance(dir)
 		if err != nil {
 			return err
 		}
 
-		k := s.addInstance(in)
-		s.outsDirs[k] = append(s.outsDirs[k], dir)
+		if name != "" {
+			s.addItem(in, name, &stagedOuts{dir: dir, refs: s.refs})
+
+			return nil
+		}
+
+		outs, err := readPayload(s.refs, dir)
+		if err != nil {
+			return err
+		}
+
+		s.addOuts(in, outs)
 	case elementFile:
 		el, err := s.g.ReadElement(dir)
 		if err != nil {
@@ -191,66 +258,55 @@ func (s *stagedStore) addElement(el Element, it elementItem) {
 	s.stagedElems = append(s.stagedElems, el)
 }
 
-func (s *stagedStore) outs(st *syntax.CallGraphStage, f Fork) (core.LazyArgumentMap, error) {
+// outs serves a read from the whole outs, or from the items it reads
+// (itemsOf), each of which the task must have staged: a read of what no post
+// wrote for it fails. A stage without outputs has the same empty outs at
+// every instance, which no item carries.
+func (s *stagedStore) outs(st *syntax.CallGraphStage, f Fork, path string, t syntax.Type) (core.LazyArgumentMap, error) {
 	k := stagedKey(st.Fqid, f)
-	if m, ok := s.cache[k]; ok {
+	if m, ok := s.whole[k]; ok {
 		return m, nil
 	}
 
-	dirs, ok := s.outsDirs[k]
-	values, valued := s.outsValues[k]
-
-	switch {
-	case !ok && !valued && !hasOutputs(st):
-		return core.LazyArgumentMap{}, nil
-	case !ok && !valued:
-		return nil, fmt.Errorf("outs of %s at fork %s: %w", st.Fqid, f, ErrNotStaged)
+	items, err := s.g.itemsOf(st, path, t)
+	if err != nil {
+		return nil, err
 	}
 
-	m := maps.Clone(values)
-	if m == nil {
-		m = core.LazyArgumentMap{}
-	}
+	out := core.LazyArgumentMap{}
 
-	for _, dir := range dirs {
-		raw, err := s.refs.ReadBundle(dir)
+	for _, want := range items {
+		it, ok := s.items[k][want.name]
+		if !ok {
+			return nil, fmt.Errorf("outs item %s of %s at fork %s: %w", want.name, st.Fqid, f, ErrNotStaged)
+		}
+
+		payload, err := it.outs(want.view.Param.Id)
 		if err != nil {
-			return nil, fmt.Errorf("staged outs of %s: %w", st.Fqid, err)
+			return nil, fmt.Errorf("outs of %s: %w", st.Fqid, err)
 		}
 
-		var part core.LazyArgumentMap
-		if err := json.Unmarshal(raw, &part); err != nil {
-			return nil, fmt.Errorf("decode staged outs of %s: %w", st.Fqid, err)
-		}
-
-		maps.Copy(m, part)
+		maps.Copy(out, payload)
 	}
 
-	s.cache[k] = m
-
-	return m, nil
+	return out, nil
 }
 
-// outsItems are the staged instance outs bundles.
+// outsItems are the bundles of the staged outs items.
 func (s *stagedStore) outsItems() []string {
 	var out []string
 
-	for _, dirs := range s.outsDirs {
-		out = append(out, dirs...)
+	for _, items := range s.items {
+		for _, it := range items {
+			if it.dir != "" {
+				out = append(out, it.dir)
+			}
+		}
 	}
 
 	slices.Sort(out)
 
 	return out
-}
-
-// hasOutputs reports whether st declares outputs. A stage without any has
-// the same empty outs at every instance, which no bundle carries when its
-// outs are posted field by field.
-func hasOutputs(st *syntax.CallGraphStage) bool {
-	ps := st.Callable().GetOutParams()
-
-	return ps != nil && len(ps.List) > 0
 }
 
 // agrees reports whether f and outer give every root they share the same
@@ -282,7 +338,7 @@ func (s *stagedStore) element(root *syntax.CallGraphStage, f Fork) (json.RawMess
 // emptyStore is a task with nothing staged: what the call graph alone fixes.
 type emptyStore struct{}
 
-func (emptyStore) outs(st *syntax.CallGraphStage, f Fork) (core.LazyArgumentMap, error) {
+func (emptyStore) outs(st *syntax.CallGraphStage, f Fork, _ string, _ syntax.Type) (core.LazyArgumentMap, error) {
 	return nil, fmt.Errorf("outs of %s at fork %s: %w", st.Fqid, f, ErrNotStaged)
 }
 

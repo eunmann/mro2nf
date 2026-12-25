@@ -572,7 +572,7 @@ func (node *Node) matchForks(fork ForkId) []*Fork {
 func (f *Fork) resolveRef(binding *syntax.RefExp, t syntax.Type,
 	decId string,
 	readSize int64) (bool, json.Marshaler, error) {
-	args, err := f.outs()
+	args, err := f.outs(binding.OutputId, t)
 	if err != nil {
 		if errors.Is(err, ErrNotStaged) {
 			f.node.top.unstaged = append(f.node.top.unstaged, err)

@@ -126,10 +126,17 @@ the gates each gating stage posted: those of its own fork, or of the fork its
 own is aligned with where a map call splits another's flags. A disabled
 instance runs no task and reads as null downstream, as in Martian's call graph.
 
-**Reads.** An instance gets only the outputs its `_args` read. An output whose
-type holds no file and whose JSON is at most 4 KiB
+**Reads.** An instance gets only what its `_args` read of each upstream: an
+output, or the member of a struct output a reference such as `X.o.member`
+names, at any depth and through arrays, maps and forks
+([`internal/cg/items.go`](../internal/cg/items.go)). Each such item is posted
+on its own, so a reader of one file of a struct stages that file. An item that
+holds no file and whose JSON is at most 4 KiB
 ([`cg.MaxValueBytes`](../internal/cg/values.go)) travels as a value record in
-the channel. Any other is a staged bundle.
+the channel. Any other is a staged bundle. A `string` a reader takes as a file,
+or a struct taken as one with fewer files, is an item of its own, with the
+files that reader takes. All items of a post travel in one channel, so they add
+no edge to Nextflow's graph; the reader's `READ` picks them by name.
 
 **Rows.** A map call over a row of a stage's nested output (`map call USE(f =
 split self.fs)` within a map call over `split ROWS.fss`) reads its element of
@@ -205,10 +212,10 @@ compiles the call graph once and runs three steps:
    Each job is granted resources as `mrp` grants them in the profile's jobmode
    ([`Runtime.Resources`](../internal/job/resources.go)).
 3. **Post** (a join, or a stage that does not split). It validates the outputs
-   with Martian's `ValidateOutputs` and writes, one by one, only the outputs a
-   reader reads, the fork elements of each root the stage feeds, each with
-   only the files the types its readers take it as hold, and the instances its
-   outputs disable ([`internal/cg/post.go`](../internal/cg/post.go)).
+   with Martian's `ValidateOutputs` and writes, one by one, only the outputs
+   and members of outputs a reader reads, the fork elements of each root the
+   stage feeds, each with only the files the types its readers take it as hold,
+   and the instances its outputs disable ([`internal/cg/post.go`](../internal/cg/post.go)).
 
 ## Moving files
 

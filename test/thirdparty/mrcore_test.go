@@ -54,7 +54,7 @@ func mrcoreAdapted() map[string]adaptation {
 		"getArrayElement":                {"539a94960148", "an index past the end wraps ErrNoElement"},
 		"(*Node).matchFork":              {"c0be1c4b22f7", "a determined fork id is the fork; others match within a scoped view"},
 		"(*Node).matchForks":             {"596d3607f7e7", "matches within a scoped view"},
-		"(*Fork).resolveRef":             {"cae47d99b2d6", "reads the store; an unstaged read is not ready; Path's arrays as this package's"},
+		"(*Fork).resolveRef":             {"cae47d99b2d6", "reads from the store what the reference reads of the outs; an unstaged read is not ready; Path's arrays as this package's"},
 		"(*Fork).expandForkPart":         {"14753b3a0a8b", "the fork's disabled flag in place of its metadata state; ranges over the indices a task staged in place of the collection (staged)"},
 		"(ForkId).getUnmatchedForkParts": {"0a69e70c5e22", "the bound node's forks scoped to the fork (view)"},
 		"(*Fork).expandForkFromRef":      {"446b9708d4b2", "the bound node's forks scoped to the fork (view)"},

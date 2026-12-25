@@ -713,6 +713,11 @@ var mrpDiffCases = []mrpDiffCase{
 	// from a scratch dir too, where an element or a row a task reads and did
 	// not stage is no file.
 	{name: "row_reads", cloud: true},
+	// Readers of a struct output's members beside readers of the whole, each
+	// staging the files its members hold; and forks that read one output at
+	// their own index and others at every one.
+	{name: "member_reads", cloud: true},
+	{name: "item_patterns", cloud: true},
 	// The entry input's collection of a literal is empty, the stage's not.
 	{name: "entry_mixed"},
 	// #601: a map call over a mapped sub-pipeline's merged outs, each fork

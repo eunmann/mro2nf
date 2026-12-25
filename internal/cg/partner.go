@@ -49,11 +49,11 @@ type partner struct {
 // enclosing it: none for a split of a stage output, and for an element of a
 // literal a map call around st forks, the forks it is at.
 func (g *Graph) zipsOf(st *syntax.CallGraphStage, visit func(p partner, ctx []splitCtx)) {
-	w := bindingWalk{g: g, reader: g.readerSplitsOf(st), visit: func(*syntax.RefExp, []splitCtx) {}, zip: visit}
+	w := bindingWalk{g: g, reader: g.readerSplitsOf(st), visit: func(readRef, []splitCtx) {}, zip: visit}
 
 	for _, e := range g.typedBindings(st) {
 		w.exp(e, nil)
-		g.elementSplits(st, e, func(sp *syntax.SplitExp) {
+		g.elementSplits(st, e.exp, func(sp *syntax.SplitExp) {
 			if p, ok := g.partnerOf(st, sp); ok {
 				visit(p, nil)
 			}

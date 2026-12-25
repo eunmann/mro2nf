@@ -54,9 +54,10 @@ type PostSpec struct {
 	// as values, whose records ForkValues receives, space-separated (item).
 	// ForkRefs receives the references of their bundles (shim.RefRecords).
 	Forks, ForkValues, ForkRefs string
-	// Fields is the dir that receives one stamped bundle per output, named
-	// by it, so a consumer stages only the outputs it reads, but for the
-	// outputs carried as values, whose records Values receives,
+	// Fields is the dir that receives one stamped bundle per outs item, an
+	// output or the member of one a reader reads (postedItems), named by it,
+	// so a consumer stages only the files of what it reads, but for the
+	// items carried as values, whose records Values receives,
 	// space-separated (valueRecord). FieldRefs receives the references of
 	// the bundles (shim.RefRecords).
 	Fields, Values, FieldRefs string
@@ -65,8 +66,8 @@ type PostSpec struct {
 	Gates string
 }
 
-// Post checks the instance's outs as mrp does, and writes the outs field
-// by field, then each fork of every root this stage feeds and each element
+// Post checks the instance's outs as mrp does, and writes the outs item
+// by item, then each fork of every root this stage feeds and each element
 // of every output a partner reads as a dir under Forks or as a value
 // record in ForkValues (item), plus each such output's absent record as a
 // value record, and, when asked, the gates the outs set. An element names
@@ -81,11 +82,12 @@ func (g *Graph) Post(spec PostSpec) error {
 		return err
 	}
 
-	if err := g.writeFields(spec.Instance, s, spec); err != nil {
+	staged, err := g.writeFields(s, spec)
+	if err != nil {
 		return err
 	}
 
-	if err := g.writeForks(spec, s); err != nil {
+	if err := g.writeForks(spec, s, staged); err != nil {
 		return err
 	}
 
@@ -157,32 +159,16 @@ func (g *Graph) addGateOuts(s *stagedStore, spec PostSpec) error {
 	}
 
 	for _, id := range nodes {
-		st, err := g.Stage(id)
-		if err != nil {
-			return err
-		}
-
-		for _, f := range up.forks[id] {
-			outs, err := up.outs(st, f)
-			if err != nil {
-				return fmt.Errorf("post gates: %w", err)
-			}
-
-			s.addOuts(Instance{Node: id, Fork: f}, outs)
-		}
+		s.addAll(up, id)
 	}
 
 	return nil
 }
 
 // writeForks writes the posted instance's fork and partner elements, each
-// file the outs bundles under spec's Fields hold named by reference.
-func (g *Graph) writeForks(spec PostSpec, s *stagedStore) error {
-	staged, err := spec.Staged.Own(spec.Fields)
-	if err != nil {
-		return fmt.Errorf("post forks: %w", err)
-	}
-
+// file of a bundle in staged, the outs bundles under spec's Fields among
+// them, named by reference.
+func (g *Graph) writeForks(spec PostSpec, s *stagedStore, staged shim.Staged) error {
 	var recs, refs []string
 
 	w := forkWriter{r: &resolver{g: g, st: s}, node: spec.Instance.Node, dir: spec.Forks, tbl: g.Table(), opts: spec.Opts, staged: staged, values: true, recs: &recs, refs: &refs, rows: map[string]indexed{}}
@@ -249,7 +235,7 @@ func (g *Graph) sortedRoots() []*syntax.CallGraphStage {
 // as at mrp's default enforcement level. mrp's --strict mode is not
 // supported.
 func (r *resolver) verifyOutput(st *syntax.CallGraphStage, fork Fork) error {
-	outs, err := r.st.outs(st, fork)
+	outs, err := r.st.outs(st, fork, "", nil)
 	if err != nil {
 		return err
 	}

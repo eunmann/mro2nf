@@ -104,7 +104,7 @@ func (f *fixture) outs(node string, fork Fork, outs string) string {
 	}
 
 	// Resolution never reads an instance's fork counts.
-	if err := writeInstance(dir, Instance{Node: node, Fork: fork, Lens: make([]int, len(fork))}); err != nil {
+	if err := writeInstance(dir, Instance{Node: node, Fork: fork, Lens: make([]int, len(fork))}, ""); err != nil {
 		f.t.Fatal(err)
 	}
 
@@ -196,7 +196,7 @@ func (f *fixture) post(outs string) string {
 func postedSpec(tb testing.TB, g *Graph, outs, forks string) PostSpec {
 	tb.Helper()
 
-	in, err := g.readInstance(outs)
+	in, _, err := g.readInstance(outs)
 	if err != nil {
 		tb.Fatal(err)
 	}

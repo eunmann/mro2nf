@@ -72,9 +72,9 @@ func (g *Graph) indexCounted() map[string]bool {
 	out := map[string]bool{}
 
 	for _, st := range g.stages {
-		reads, _ := g.nodeReads(st)
-		for _, r := range reads {
-			if root, ok := CountRoot(r.Node); ok {
+		items, _ := g.stageReads(st)
+		for node := range items {
+			if root, ok := CountRoot(node); ok {
 				out[root] = true
 			}
 		}

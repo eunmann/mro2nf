@@ -58,6 +58,16 @@ type stagingAudit struct {
 	resolved map[string]int
 
 	elements, elementsRead map[string]bool
+
+	// items are the outs items the driver gives the instance, and itemsRead
+	// those its resolution reads, each once per instance of its node
+	// (itemAt).
+	items, itemsRead map[string]bool
+}
+
+// itemAt names the outs item name of node's instance at f.
+func itemAt(node, name string, f Fork) string {
+	return node + " " + name + " at " + f.String()
 }
 
 // postedOuts are one instance's posted outs: its fork, its outputs' bundle
@@ -245,12 +255,10 @@ func (s *standIn) read(reads []Read) ([]string, []string) {
 // fork, whose ordinal of each root ords holds, of each node reads names
 // (internal/cgnf node.go read): the named outputs of every instance of it
 // that agrees with fork on the roots they share and that one of the read's
-// patterns matches (matches); and how many such instances of each node it
-// was given.
-func (s *standIn) readAt(reads []Read, fork Fork, ords map[string]int) ([]string, []string, map[string]int) {
-	var dirs, values []string
-
-	given := map[string]int{}
+// patterns matches (matches).
+func (s *standIn) readAt(reads []Read, fork Fork, ords map[string]int) givenOuts {
+	out := givenOuts{instances: map[string]int{}, items: map[string]bool{}}
+	seen := map[string]bool{}
 
 	for _, r := range reads {
 		for _, p := range s.posted[r.Node] {
@@ -258,23 +266,39 @@ func (s *standIn) readAt(reads []Read, fork Fork, ords map[string]int) ([]string
 				continue
 			}
 
-			given[r.Node]++
+			if at := itemAt(r.Node, "", p.fork); !seen[at] {
+				seen[at] = true
+				out.instances[r.Node]++
+			}
 
 			for _, d := range p.fields {
 				if r.Fields == nil || slices.Contains(r.Fields, filepath.Base(d)) {
-					dirs = append(dirs, d)
+					out.dirs = append(out.dirs, d)
 				}
 			}
 
 			for _, v := range p.values {
 				if field, _, _ := strings.Cut(v, ":"); r.Fields == nil || slices.Contains(r.Fields, field) {
-					values = append(values, v)
+					out.values = append(out.values, v)
 				}
+			}
+
+			for _, name := range r.Fields {
+				out.items[itemAt(r.Node, name, p.fork)] = true
 			}
 		}
 	}
 
-	return dirs, values, given
+	return out
+}
+
+// givenOuts are the items of the outs the driver gives an instance, how
+// many instances of each node they are of, and each item it asks of each
+// (itemAt).
+type givenOuts struct {
+	dirs, values []string
+	instances    map[string]int
+	items        map[string]bool
 }
 
 // matches reports whether the pattern p gives the reader instance at fork,
@@ -376,7 +400,8 @@ func (s *standIn) args(n TopoNode, elems []elemItem) (Instance, ArgsSpec) {
 		ords[own.Root.Fqid] = e.el.Position
 	}
 
-	items, values, given := s.readAt(n.Reads, fork, ords)
+	given := s.readAt(n.Reads, fork, ords)
+	items := given.dirs
 
 	elements := map[string]bool{}
 
@@ -408,7 +433,7 @@ func (s *standIn) args(n TopoNode, elems []elemItem) (Instance, ArgsSpec) {
 	}
 
 	dirs, elemValues := staging(items)
-	spec := ArgsSpec{Node: n.Fqid, In: []string{s.staged(dirs)}, Values: append(values, elemValues...), Forks: recs, Out: s.next("args")}
+	spec := ArgsSpec{Node: n.Fqid, In: []string{s.staged(dirs)}, Values: append(given.values, elemValues...), Forks: recs, Out: s.next("args")}
 
 	in, _, err := s.g.WriteArgs(spec)
 	if err != nil {
@@ -417,18 +442,23 @@ func (s *standIn) args(n TopoNode, elems []elemItem) (Instance, ArgsSpec) {
 
 	if s.audit != nil && !in.Disabled {
 		resolved, read := s.resolvedReads(spec)
-		s.audit(stagingAudit{node: n, fork: fork, ords: ords, given: given, resolved: resolved, elements: elements, elementsRead: read})
+		s.audit(stagingAudit{
+			node: n, fork: fork, ords: ords, given: given.instances, resolved: resolved,
+			elements: elements, elementsRead: read.elements, items: given.items, itemsRead: read.items,
+		})
 	}
 
 	return in, spec
 }
 
 // recordingStore records the instances whose outs, and counts, a
-// resolution reads, and the roots and partner dirs it reads an element of.
+// resolution reads, the items of those outs (itemAt), and the roots and
+// partner dirs it reads an element of.
 type recordingStore struct {
-	store
+	*stagedStore
 
 	read     map[string]map[string]bool
+	items    map[string]bool
 	elements map[string]bool
 }
 
@@ -440,34 +470,43 @@ func (r *recordingStore) record(node string, f Fork) {
 	r.read[node][f.key()] = true
 }
 
-func (r *recordingStore) outs(st *syntax.CallGraphStage, f Fork) (core.LazyArgumentMap, error) {
+func (r *recordingStore) outs(st *syntax.CallGraphStage, f Fork, path string, t syntax.Type) (core.LazyArgumentMap, error) {
 	r.record(st.Fqid, f)
 
-	return r.store.outs(st, f)
+	items, err := r.g.itemsOf(st, path, t)
+	for _, it := range items {
+		r.items[itemAt(st.Fqid, it.name, f)] = true
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	return r.stagedStore.outs(st, f, path, t)
 }
 
 func (r *recordingStore) count(root *syntax.CallGraphStage, outer Fork) ([]syntax.CollectionIndex, bool) {
 	r.record(CountNode(root.Fqid), outer)
 
-	return r.store.count(root, outer)
+	return r.stagedStore.count(root, outer)
 }
 
 func (r *recordingStore) element(root *syntax.CallGraphStage, f Fork) (json.RawMessage, bool, error) {
 	r.elements[root.Fqid] = true
 
-	return r.store.element(root, f)
+	return r.stagedStore.element(root, f)
 }
 
 func (r *recordingStore) partner(root *syntax.CallGraphStage, ref *syntax.RefExp, path []syntax.CollectionIndex) (json.RawMessage, bool, error) {
 	r.elements[PartnerDir(root.Fqid, ref.Id, ref.OutputId, len(path)-1)] = true
 
-	return r.store.partner(root, ref, path)
+	return r.stagedStore.partner(root, ref, path)
 }
 
 // resolvedReads resolves the instance spec stages as WriteArgs does, its
 // disabled state and then its args, and returns how many instances of each
-// node it read the outs of, and the elements it read (recordingStore).
-func (s *standIn) resolvedReads(spec ArgsSpec) (map[string]int, map[string]bool) {
+// node it read the outs of, and what it read of them.
+func (s *standIn) resolvedReads(spec ArgsSpec) (map[string]int, *recordingStore) {
 	s.t.Helper()
 
 	st, err := s.g.Stage(spec.Node)
@@ -485,7 +524,7 @@ func (s *standIn) resolvedReads(spec ArgsSpec) (map[string]int, map[string]bool)
 		s.t.Fatal(err)
 	}
 
-	rec := &recordingStore{store: staged, read: map[string]map[string]bool{}, elements: map[string]bool{}}
+	rec := &recordingStore{stagedStore: staged, read: map[string]map[string]bool{}, items: map[string]bool{}, elements: map[string]bool{}}
 	r := &resolver{g: s.g, st: rec}
 
 	if off, err := r.disabled(st, fork, lens); err == nil && !off {
@@ -499,7 +538,7 @@ func (s *standIn) resolvedReads(spec ArgsSpec) (map[string]int, map[string]bool)
 		out[node] = len(forks)
 	}
 
-	return out, rec.elements
+	return out, rec
 }
 
 // partner is what the driver gives of z to the instance at fork: the

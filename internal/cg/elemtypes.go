@@ -68,6 +68,17 @@ func (g *Graph) leaves(raw json.RawMessage, v any, t elementType) (func(string) 
 	return func(leaf string) bool { return read[leaf] }, nil
 }
 
+// views are the types readers take an element of type t as, where they are
+// not its own.
+func (t elementType) views() []types.View {
+	out := make([]types.View, len(t.reads))
+	for i, r := range t.reads {
+		out[i] = types.View{Param: t.params[0], As: r}
+	}
+
+	return out
+}
+
 func addStrings(v any, to map[string]bool) {
 	switch x := v.(type) {
 	case string:
@@ -83,20 +94,26 @@ func addStrings(v any, to map[string]bool) {
 	}
 }
 
+// boundExp is an expression and the type its reader takes it as.
+type boundExp struct {
+	exp syntax.Exp
+	typ syntax.Type
+}
+
 // typedBindings are st's bindings, each split made a collection of the type
 // st's input reads there: a split keeps the type of the call it was written
 // on, which a call within a mapped pipeline may narrow.
-func (g *Graph) typedBindings(st *syntax.CallGraphStage) []syntax.Exp {
+func (g *Graph) typedBindings(st *syntax.CallGraphStage) []boundExp {
 	in := st.ResolvedInputs()
-	out := make([]syntax.Exp, 0, len(in)+len(st.Disabled()))
+	out := make([]boundExp, 0, len(in)+len(st.Disabled()))
 
 	for _, k := range slices.Sorted(maps.Keys(in)) {
-		out = append(out, g.retype(in[k].Exp, in[k].Type))
+		out = append(out, boundExp{g.retype(in[k].Exp, in[k].Type), in[k].Type})
 	}
 
 	flag := g.types.Get(syntax.TypeId{Tname: syntax.KindBool})
 	for _, d := range st.Disabled() {
-		out = append(out, g.retype(d, flag))
+		out = append(out, boundExp{g.retype(d, flag), flag})
 	}
 
 	return out
@@ -160,19 +177,8 @@ func (g *Graph) retypeSplit(x *syntax.SplitExp, t syntax.Type) *syntax.SplitExp 
 }
 
 // elementOf is the type of an element of a collection of type t, nil when
-// t is no collection. Martian's ArrayType.ElementType is the innermost type
-// whatever the dimension, so an element of a T[][] is a T[] only one
-// dimension down.
-func (g *Graph) elementOf(t syntax.Type) syntax.Type {
-	switch ct := t.(type) {
-	case *syntax.ArrayType:
-		return g.types.GetArray(ct.Elem, ct.Dim-1)
-	case *syntax.TypedMapType:
-		return ct.Elem
-	}
-
-	return nil
-}
+// t is no collection (types.Table.Elem).
+func (g *Graph) elementOf(t syntax.Type) syntax.Type { return g.Table().Elem(t) }
 
 // memberOf is the type of the value at key k of a struct or typed map of
 // type t, nil when t is neither.
@@ -220,7 +226,7 @@ func (g *Graph) indexOwnReads() (ownReads, error) {
 		st := g.stages[fqid]
 
 		for _, e := range g.typedBindings(st) {
-			g.elementSplits(st, e, func(sp *syntax.SplitExp) {
+			g.elementSplits(st, e.exp, func(sp *syntax.SplitExp) {
 				r := rootOn(st, sp.Call)
 				if r == nil || !g.readsOwn(r, sp) {
 					return
@@ -355,7 +361,7 @@ func (g *Graph) elementType(ref *syntax.RefExp, depth int, reads []syntax.Type) 
 // leaves that reads holds as the writer's opts say or named by reference.
 func (w forkWriter) bundle(dir string, v any, typ elementType, reads func(string) bool) error {
 	opts := w.opts
-	opts.Reads, opts.ReadAs = reads, typ.params[1:]
+	opts.Reads, opts.ReadAs = reads, typ.views()
 
 	refs, err := shim.WriteItem(dir, map[string]any{elementField: v}, typ.params[:1], w.tbl, opts, w.staged)
 	if err != nil {

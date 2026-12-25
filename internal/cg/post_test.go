@@ -300,7 +300,7 @@ func stageFileOuts(t *testing.T, f *fixture, n int) string {
 		t.Fatal(err)
 	}
 
-	if err := writeInstance(gen, Instance{Node: "FBS.GEN"}); err != nil {
+	if err := writeInstance(gen, Instance{Node: "FBS.GEN"}, ""); err != nil {
 		t.Fatal(err)
 	}
 

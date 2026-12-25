@@ -29,8 +29,9 @@ var (
 // store serves the upstream values one task staged.
 type store interface {
 	// outs returns the outs stage st wrote at fork f (f has one part per
-	// root of st), or an error wrapping ErrNotStaged.
-	outs(st *syntax.CallGraphStage, f Fork) (core.LazyArgumentMap, error)
+	// root of st), at least what a reference to path, taken as a t, reads of
+	// them, or an error wrapping ErrNotStaged.
+	outs(st *syntax.CallGraphStage, f Fork, path string, t syntax.Type) (core.LazyArgumentMap, error)
 	// element returns the staged fork element of root at f, the fork of
 	// root's outer roots plus root's own part: its element of root's own
 	// source. It is false when no element is staged or it carries no value.
@@ -137,7 +138,7 @@ func (r *resolver) resolveRef(e *syntax.RefExp, t syntax.Type, fork Fork) (json.
 		return nil, fmt.Errorf("ref %s.%s: %w", e.Id, e.OutputId, err)
 	}
 
-	outs, err := r.st.outs(up, uf)
+	outs, err := r.st.outs(up, uf, e.OutputId, t)
 	if err != nil {
 		return nil, fmt.Errorf("ref %s.%s: %w", e.Id, e.OutputId, err)
 	}

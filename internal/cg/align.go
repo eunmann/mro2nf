@@ -29,21 +29,38 @@ type ReadPattern struct {
 // a split over a map call's outs into a literal of its forks, or a merge of
 // them, in their order), and every fork otherwise; it does so only at that
 // element where the split's elements do not all read the node (When).
+//
+// A key names what of a node's instances the patterns are of: the node, or
+// one outs item of it.
 type readPatterns struct {
 	g      *Graph
 	reader syntax.ForkRootList
-	by     map[string]*aligner
+	by     map[readKey]*aligner
 }
 
+// readKey names an outs item of a node, or, with none, the node.
+type readKey struct{ node, item string }
+
 func (g *Graph) readPatternsOf(st *syntax.CallGraphStage) *readPatterns {
-	return &readPatterns{g: g, reader: st.ForkRoots(), by: map[string]*aligner{}}
+	return &readPatterns{g: g, reader: st.ForkRoots(), by: map[readKey]*aligner{}}
+}
+
+// items records that ref reads the items named of its node, each of them at
+// the instances ref does: an instance that reads one member at its own fork
+// and another at every fork stages the first of one instance alone.
+func (p *readPatterns) items(ref *syntax.RefExp, names []string, ctx []splitCtx) {
+	if up, err := p.g.Stage(ref.Id); err == nil {
+		for _, name := range names {
+			p.at(readKey{up.Fqid, name}, up.ForkRoots(), ref, ctx)
+		}
+	}
 }
 
 func (p *readPatterns) ref(ref *syntax.RefExp, ctx []splitCtx) {
 	// Where the node is no stage, the reader reads every instance of it
 	// under the roots they share.
 	if up, err := p.g.Stage(ref.Id); err == nil {
-		p.at(up.Fqid, up.ForkRoots(), ref, ctx)
+		p.at(readKey{node: up.Fqid}, up.ForkRoots(), ref, ctx)
 	}
 }
 
@@ -51,15 +68,15 @@ func (p *readPatterns) ref(ref *syntax.RefExp, ctx []splitCtx) {
 // reference to the collection root's forks come from, made: each fork of
 // root's outer roots is an instance of the node, at ref's indices of them.
 func (p *readPatterns) count(root *syntax.CallGraphStage, ref *syntax.RefExp, ctx []splitCtx) {
-	p.at(CountNode(root.Fqid), p.g.outerRoots(root), ref, ctx)
+	p.at(readKey{node: CountNode(root.Fqid)}, p.g.outerRoots(root), ref, ctx)
 }
 
-// at records a reference to a node forked on roots.
-func (p *readPatterns) at(node string, roots syntax.ForkRootList, ref *syntax.RefExp, ctx []splitCtx) {
-	a, ok := p.by[node]
+// at records a reference to what k names of a node forked on roots.
+func (p *readPatterns) at(k readKey, roots syntax.ForkRootList, ref *syntax.RefExp, ctx []splitCtx) {
+	a, ok := p.by[k]
 	if !ok {
 		a = p.aligner(roots)
-		p.by[node] = a
+		p.by[k] = a
 	}
 
 	a.ref(ref, ctx)
@@ -85,11 +102,76 @@ func (p *readPatterns) aligner(roots syntax.ForkRootList) *aligner {
 // of are the read patterns of node, nil where the reader reads every
 // instance of it under the roots they share.
 func (p *readPatterns) of(node string) []ReadPattern {
-	if a := p.by[node]; a != nil {
+	return p.ofItem(node, "")
+}
+
+// ofItem is of one outs item of node, or, with none, of node.
+func (p *readPatterns) ofItem(node, item string) []ReadPattern {
+	if a := p.by[readKey{node, item}]; a != nil {
 		return a.patterns()
 	}
 
 	return nil
+}
+
+// itemPatterns are the read patterns of each outs item a reader reads, by
+// node: of a node read by no item name (Read.Fields nil), of the item "".
+type itemPatterns map[string]map[string][]ReadPattern
+
+func patternsOf(reads []Read) itemPatterns {
+	out := itemPatterns{}
+
+	for _, r := range reads {
+		if out[r.Node] == nil {
+			out[r.Node] = map[string][]ReadPattern{}
+		}
+
+		if r.Fields == nil {
+			out[r.Node][""] = r.Patterns
+		}
+
+		for _, item := range r.Fields {
+			out[r.Node][item] = r.Patterns
+		}
+	}
+
+	return out
+}
+
+// reads lists p by node, the items of one that share their patterns as one
+// read: each read of a node is one more join, and one alone would give each
+// instance every item at the instances any of them is read at.
+func (p itemPatterns) reads() []Read {
+	out := make([]Read, 0, len(p))
+
+	for _, node := range slices.Sorted(maps.Keys(p)) {
+		from := len(out)
+
+		for _, item := range slices.Sorted(maps.Keys(p[node])) {
+			ps := p[node][item]
+			if item == "" {
+				out = append(out, Read{Node: node, Patterns: ps})
+
+				continue
+			}
+
+			same := slices.IndexFunc(out[from:], func(r Read) bool { return r.Fields != nil && slices.EqualFunc(r.Patterns, ps, samePattern) })
+			if same < 0 {
+				out = append(out, Read{Node: node, Fields: []string{item}, Patterns: ps})
+
+				continue
+			}
+
+			r := &out[from+same]
+			r.Fields = append(r.Fields, item)
+		}
+
+		if len(p[node]) == 0 {
+			out = append(out, Read{Node: node, Fields: []string{}})
+		}
+	}
+
+	return out
 }
 
 // occurrence is one reference to up and the splits enclosing it.

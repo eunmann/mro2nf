@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/martian-lang/martian/martian/syntax"
@@ -68,7 +69,7 @@ func TestStandInStagesOnlyWhatItReads(t *testing.T) {
 						t.Fatal(err)
 					}
 
-					gated := gatedValueReads(st)
+					gated := gatedValueReads(g, st)
 					maps.Copy(gated, countGates(g, a.given))
 					found = append(found, overstaged(name, a, gated)...)
 
@@ -107,7 +108,8 @@ func noteUnread(unread map[string]bool, name string, a stagingAudit) {
 	}
 }
 
-// overstaged are the reads of the audited instance that give it more
+// overstaged are the reads of the audited instance that give it an outs item
+// its resolution does not read, but of a node gated reads, or more
 // instances of a node than its resolution reads, or, of a node gated
 // reads, than one where it reads none: a disable-wrapped value whose gate
 // holds it off at run time reads none of the one instance the driver gives
@@ -125,6 +127,12 @@ func overstaged(name string, a stagingAudit, gated map[string]bool) []string {
 
 		if a.given[node] > allowed {
 			out = append(out, fmt.Sprintf("%s: %s at %s is given %d instances of %s and reads %d", name, a.node.Fqid, a.fork, a.given[node], node, a.resolved[node]))
+		}
+	}
+
+	for _, it := range slices.Sorted(maps.Keys(a.items)) {
+		if node, _, _ := strings.Cut(it, " "); !a.itemsRead[it] && !gated[node] {
+			out = append(out, fmt.Sprintf("%s: %s at %s is given %s and does not read it", name, a.node.Fqid, a.fork, it))
 		}
 	}
 
@@ -152,7 +160,7 @@ func countGates(g *Graph, given map[string]int) map[string]bool {
 
 // gatedValueReads are the nodes st's bindings read within a disable-wrapped
 // value.
-func gatedValueReads(st *syntax.CallGraphStage) map[string]bool {
+func gatedValueReads(g *Graph, st *syntax.CallGraphStage) map[string]bool {
 	out := map[string]bool{}
 
 	var walk func(e syntax.Exp)
@@ -180,8 +188,8 @@ func gatedValueReads(st *syntax.CallGraphStage) map[string]bool {
 		}
 	}
 
-	for _, e := range bindings(st) {
-		walk(e)
+	for _, e := range g.typedBindings(st) {
+		walk(e.exp)
 	}
 
 	return out

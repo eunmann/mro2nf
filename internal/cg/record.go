@@ -40,10 +40,13 @@ type Instance struct {
 	Disabled bool
 }
 
+// instanceJSON is an instance as a record names it. Item, in the stamp of a
+// posted outs bundle, is the outs item the bundle holds.
 type instanceJSON struct {
 	Node string     `json:"node"`
 	Fork []partJSON `json:"fork"`
 	Lens []int      `json:"lens"`
+	Item string     `json:"item,omitempty"`
 }
 
 // Element is one fork of a runtime fork root: its fork (the root's outer
@@ -62,19 +65,20 @@ type elementJSON struct {
 	Position int        `json:"position"`
 }
 
-// readInstance reads the instance stamp in dir, an outs bundle.
-func (g *Graph) readInstance(dir string) (Instance, error) {
+// readInstance reads the instance stamp in dir, an outs bundle, and the outs
+// item it holds, "" for the whole outs.
+func (g *Graph) readInstance(dir string) (Instance, string, error) {
 	var rec instanceJSON
 	if err := fileio.ReadJSON(filepath.Join(dir, instanceFile), &rec); err != nil {
-		return Instance{}, fmt.Errorf("instance stamp: %w", err)
+		return Instance{}, "", fmt.Errorf("instance stamp: %w", err)
 	}
 
 	in, err := g.instance(rec)
 	if err != nil {
-		return Instance{}, fmt.Errorf("instance stamp in %s: %w", dir, err)
+		return Instance{}, "", fmt.Errorf("instance stamp in %s: %w", dir, err)
 	}
 
-	return in, nil
+	return in, rec.Item, nil
 }
 
 // instance is the instance rec stamps.
@@ -99,8 +103,11 @@ func (in Instance) encode() instanceJSON {
 	return instanceJSON{Node: in.Node, Fork: in.Fork.encode(), Lens: orEmpty(in.Lens)}
 }
 
-func writeInstance(dir string, in Instance) error {
-	if err := fileio.WriteJSON(filepath.Join(dir, instanceFile), in.encode()); err != nil {
+func writeInstance(dir string, in Instance, item string) error {
+	rec := in.encode()
+	rec.Item = item
+
+	if err := fileio.WriteJSON(filepath.Join(dir, instanceFile), rec); err != nil {
 		return fmt.Errorf("instance stamp: %w", err)
 	}
 
@@ -116,10 +123,11 @@ type taskJSON struct {
 	At  string `json:"at"`
 }
 
-// stampPosted stamps the posted outs bundle dir with its instance and the
-// task posting it, which runs in the dir its stage ran in.
-func stampPosted(dir string, in Instance) error {
-	if err := writeInstance(dir, in); err != nil {
+// stampPosted stamps the posted outs bundle dir with its instance, the outs
+// item it holds and the task posting it, which runs in the dir its stage ran
+// in.
+func stampPosted(dir string, in Instance, item string) error {
+	if err := writeInstance(dir, in, item); err != nil {
 		return err
 	}
 

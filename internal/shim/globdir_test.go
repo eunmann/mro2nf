@@ -57,7 +57,7 @@ func mustOwn(t *testing.T, r refTask, dir string) []shim.Ref {
 
 	write(filepath.Join(dir, "first"), shim.Staged{})
 
-	staged, err := shim.Staged{}.Own(dir)
+	staged, err := shim.Staged{}.Own(filepath.Join(dir, "first"))
 	if err != nil {
 		t.Fatal(err)
 	}

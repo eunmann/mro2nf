@@ -36,7 +36,7 @@ func storeKey(st *syntax.CallGraphStage, fork ForkId) string {
 	return st.Fqid + "|" + strings.Join(ix, ",")
 }
 
-func (s fakeStore) Outs(st *syntax.CallGraphStage, fork ForkId) (LazyArgumentMap, error) {
+func (s fakeStore) Outs(st *syntax.CallGraphStage, fork ForkId, _ string, _ syntax.Type) (LazyArgumentMap, error) {
 	raw, ok := s.outs[storeKey(st, fork)]
 	if !ok {
 		return nil, fmt.Errorf("%w: %s", ErrNotStaged, storeKey(st, fork))

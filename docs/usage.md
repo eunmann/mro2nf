@@ -181,6 +181,8 @@ whose inputs did not change.
   stages whose resources or profiles it changes and the tasks after them.
 - A changed `--mro2nf_mre` re-runs every task; `--mro2nf_mrjob`,
   `--mro2nf_adapters` or `--mro2nf_confine`, every stage task and OUTS.
+- An edited `.mro` that reads an output, or a struct member, no call read
+  before re-runs the stage that returns it: its cached task did not post it.
 - A `-c` change to `cpus` or `memory` re-runs nothing.
 - An input read in place is keyed on its path; a staged input on its path,
   size and modification time (a directory's own, not its files'). Give

@@ -1,0 +1,207 @@
+# Readers of members of struct outputs, beside readers of the whole: in a
+# struct, a struct within it, an array, a map, and through the forks of a map
+# call, by stages, a split stage, a gate, a retain and the pipeline outs. Each
+# reader stages the files its members hold and none of their siblings', and a
+# member that holds none is a value. TOKEN's path is a string its reader
+# takes as a file.
+filetype txt;
+
+struct Inner(
+    txt deep,
+    txt deep_big,
+    int n,
+)
+
+struct Rec(
+    txt      big,
+    txt      small,
+    string   name,
+    bool     skip,
+    string   token,
+    Inner    inner,
+    txt[]    list,
+    map<txt> by,
+)
+
+struct Narrow(
+    string name,
+    txt    small,
+)
+
+stage MK(
+    in  int      n,
+    out Rec      rec,
+    out Rec[]    recs,
+    out map<Rec> keyed,
+    out txt      plain,
+    src py       "stages/mk",
+)
+
+stage REC(
+    in  int x,
+    out Rec rec,
+    src py  "stages/rec",
+)
+
+stage ECHO(
+    in  int      n,
+    in  string[] names,
+    in  txt      one,
+    in  txt[]    many,
+    in  map<txt> named,
+    in  string   label,
+    out string   seen,
+    src py     "stages/echo",
+)
+
+stage WHOLE(
+    in  Rec    rec,
+    in  Narrow narrow,
+    out string seen,
+    src py     "stages/echo",
+)
+
+stage PART(
+    in  txt    small,
+    in  txt[]  many,
+    out string seen,
+    out txt    copy,
+    src py     "stages/part",
+) split (
+    in  txt    chunk,
+    out string piece,
+)
+
+stage FAIL(
+    in  txt    one,
+    out string seen,
+    src py     "stages/fail",
+)
+
+pipeline MEMBER_READS(
+    in  int       n,
+    in  int[]     xs,
+    out txt       small,
+    out txt[]     smalls,
+    out Inner     inner,
+    out map<txt>  keyed,
+    out txt[]     forked,
+    out string[]  names,
+    out string    name,
+    out string    deep,
+    out string    many,
+    out string    whole,
+    out string    part,
+    out txt       copy,
+    out string[]  each,
+    out string    forks,
+    out string    token,
+    out string    gated,
+)
+{
+    call MK(
+        n = self.n,
+    )
+
+    map call REC(
+        x = split self.xs,
+    )
+
+    call ECHO as NAME(
+        n      = null,
+        names  = null,
+        one    = null,
+        many   = null,
+        named  = null,
+        label  = MK.rec.name,
+    )
+
+    call ECHO as DEEP(
+        n      = MK.rec.inner.n,
+        names  = null,
+        one    = MK.rec.inner.deep,
+        many   = MK.rec.list,
+        named  = MK.rec.by,
+        label  = MK.rec.name,
+    )
+
+    call ECHO as MANY(
+        n      = null,
+        names  = MK.recs.name,
+        one    = MK.plain,
+        many   = MK.recs.small,
+        named  = MK.keyed.small,
+        label  = null,
+    )
+
+    call WHOLE(
+        rec    = MK.rec,
+        narrow = MK.rec,
+    )
+
+    call PART(
+        small = MK.rec.small,
+        many  = MK.recs.inner.deep,
+    )
+
+    map call ECHO as EACH(
+        n      = null,
+        names  = MK.recs.name,
+        one    = split MK.recs.small,
+        many   = null,
+        named  = null,
+        label  = split MK.recs.name,
+    )
+
+    call ECHO as FORKS(
+        n      = null,
+        names  = REC.rec.name,
+        one    = null,
+        many   = REC.rec.inner.deep,
+        named  = null,
+        label  = null,
+    )
+
+    call ECHO as TOKEN(
+        n      = null,
+        names  = null,
+        one    = MK.rec.token,
+        many   = null,
+        named  = null,
+        label  = null,
+    )
+
+    call FAIL as GATED(
+        one = MK.rec.big,
+    ) using (
+        disabled = MK.rec.skip,
+    )
+
+    return (
+        small  = MK.rec.small,
+        smalls = MK.recs.small,
+        inner  = MK.rec.inner,
+        keyed  = MK.keyed.small,
+        forked = REC.rec.small,
+        names  = REC.rec.name,
+        name   = NAME.seen,
+        deep   = DEEP.seen,
+        many   = MANY.seen,
+        whole  = WHOLE.seen,
+        part   = PART.seen,
+        copy   = PART.copy,
+        each   = EACH.seen,
+        forks  = FORKS.seen,
+        token  = TOKEN.seen,
+        gated  = GATED.seen,
+    )
+
+    retain (
+        MK.recs,
+    )
+}
+
+call MEMBER_READS(
+    n  = 3,
+    xs = [7, 8],
+)

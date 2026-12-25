@@ -238,9 +238,10 @@ def mreStage(task, Map meta, phase, rest) {
 }
 
 // postFlags name where a task that posts its instance's outs writes them,
-// one bundle per output, and the fork and partner elements they set, one
-// dir per element, or for each with no file leaf and small JSON a value
-// record; the files those dirs name by reference; and the gates they set.
+// one bundle per output, or member of one, a reader reads, and the fork and
+// partner elements they set, one dir per element, or for each with no file
+// leaf and small JSON a value record; the files those dirs name by
+// reference; and the gates they set.
 // The task emits them as one tuple, posted: [key, outs dirs, outs value
 // records, outs refs, fork dirs, fork value records, fork refs, gates]. An
 // output a node's readers do not consume still costs Nextflow's DAG an

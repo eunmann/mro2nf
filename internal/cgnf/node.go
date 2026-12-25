@@ -66,7 +66,7 @@ func entryRoot(w *wiring, root string) string {
 // invocation's node is not forked on run at one fork only (ALIASES); its
 // gates, which the
 // driver evaluates once its preflights are done so a disabled instance
-// runs no task; the outs its enabled instances stage, field by field; its
+// runs no task; the outs its enabled instances stage, item by item; its
 // process call; its outputs, each file one names by reference resolved
 // against what its posting task staged, and a disabled instance standing
 // in with none; and, of a preflight, PLAN's records held until it is done.
