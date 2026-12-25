@@ -312,13 +312,16 @@ func walkPublishedRel(path, rel string, linked bool, rootMeta []string, visit fu
 // with its inputs copied in, as on an object-store work dir. overrides names
 // an mrp --overrides file in the fixture's dir, which both runs are launched
 // with. overwrites marks a stage that writes over its input, so mrp's
-// finished pipestance holds that file as no producer wrote it.
+// finished pipestance holds that file as no producer wrote it. launch, where
+// set, is the params file that launches the project of the fixture's
+// pipeline.mro with the values mro's invocation has.
 type mrpDiffCase struct {
 	name       string
 	mro        string
 	cloud      bool
 	overrides  string
 	overwrites bool
+	launch     string
 	// reattachPanics marks a case mrp runs, but panics on when it attaches
 	// to the finished pipestance anew: it reads a gate before it restores
 	// the forks of the gate's stage (core/fork.go getDisabledSource).
@@ -328,6 +331,9 @@ type mrpDiffCase struct {
 	// (post_outer_fork, where none does).
 	unresolved []string
 }
+
+// launchParams names, in a project, the params file of a case's launch.
+const launchParams = "params.json"
 
 // benchCase reports whether the case is a bench/ fixture's.
 func (tc mrpDiffCase) benchCase() bool {
@@ -354,11 +360,31 @@ func (tc mrpDiffCase) label() string {
 	return tc.name + ":" + strings.TrimSuffix(tc.mro, ".mro")
 }
 
+// project is the case's transpiled project, with its params file.
+func (tc mrpDiffCase) project(t *testing.T) string {
+	t.Helper()
+
+	dir, mro := tc.source()
+	if tc.launch == "" {
+		return transpileMRO(t, dir, mro)
+	}
+
+	proj := transpileMRO(t, dir, "pipeline.mro")
+	writeTestFile(t, filepath.Join(proj, launchParams), tc.launch)
+
+	return proj
+}
+
 // flags are the case's launch flags of mrp and of Nextflow.
 func (tc mrpDiffCase) flags() ([]string, []string) {
 	dir, _ := tc.source()
+	mrp, nf := overridesFlags(dir, tc.overrides)
 
-	return overridesFlags(dir, tc.overrides)
+	if tc.launch != "" {
+		nf = append(nf, "-params-file", launchParams)
+	}
+
+	return mrp, nf
 }
 
 // overridesFlags are the flags that launch mrp, and a transpiled project,
@@ -738,9 +764,17 @@ var mrpDiffCases = []mrpDiffCase{
 	// Calls that take different members of one row, whose files two of the
 	// row's elements share.
 	{name: "row_members", cloud: true},
+	{name: "row_zip_gated", cloud: true},
+	{name: "row_gate_nested", cloud: true},
+	{name: "gathered_unsplit", cloud: true},
 	// A mapped stage's elements handed on by a sub-pipeline mapped over them,
 	// gathered by a stage and by the pipeline outs.
 	{name: "gathered_elements", cloud: true},
+	// Rows whose files a launch value or two leaves a call none of, own and
+	// zipped, transpiled with neither set.
+	{name: "fewer_members", cloud: true},
+	{name: "fewer_members", mro: "override_no_a.mro", launch: `{"no_a": true}`, cloud: true},
+	{name: "fewer_members", mro: "override_neither.mro", launch: `{"no_a": true, "no_b": true}`, cloud: true},
 	// Calls one gate disables with the stage whose outs they split; and calls
 	// a gate disables over a row one fork of a mapped stage returned.
 	{name: "gated_split_source", cloud: true},
@@ -1089,7 +1123,7 @@ func runMrpDiffCase(t *testing.T, bin string, tc mrpDiffCase) {
 		t.Run("cloud", func(t *testing.T) {
 			t.Parallel()
 
-			proj := transpileMRO(t, dir, mro)
+			proj := tc.project(t)
 			writeCloudConfig(t, proj)
 
 			if err := runNextflow(t, proj, append([]string{"-c", "cloud.config"}, nfFlags...)...); err != nil {
@@ -1107,8 +1141,7 @@ func runMrpDiffCase(t *testing.T, bin string, tc mrpDiffCase) {
 func diffNextflow(t *testing.T, tc mrpDiffCase, tmp string) string {
 	t.Helper()
 
-	dir, mro := tc.source()
-	proj := transpileMRO(t, dir, mro)
+	proj := tc.project(t)
 	_, nfFlags := tc.flags()
 
 	if err := runNextflow(t, proj, append(mrpPoolArgs(t, proj), nfFlags...)...); err != nil {

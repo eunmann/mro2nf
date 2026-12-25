@@ -52,7 +52,7 @@ func (f *planFlags) define(fs *flag.FlagSet) {
 	fs.StringVar(&f.profile, "profile", "", "the run's mrp --profile, which must disable profiling or name a profile")
 	fs.StringVar(&f.psid, "psid", "", "the pipestance id, whose fqnames the overrides walk, as mrp requires it: letters, digits, '-' and '_'")
 	fs.StringVar(&f.call, "call", "call", "file to write the run's call into, base64 of the gzip of the call as mrp's invocation generator builds it")
-	fs.StringVar(&f.nodes, "nodes", "nodes", "file to write one line per witness node into: fqid digest off disabled-keys cpus mem-gb overrides collapsed-roots disabled-key-roots")
+	fs.StringVar(&f.nodes, "nodes", "nodes", "file to write one line per witness node into: fqid digest off disabled-keys cpus mem-gb overrides collapsed-roots disabled-key-roots vmem-gb element-dirs")
 	fs.StringVar(&f.roots, "roots", "roots", "file to write one line per fork of every entry-fed fork root into: root key record index-token")
 	fs.StringVar(&f.leaves, "leaves", "leaves", "file to write one line per entry file value a task stages into: index base64-value")
 	fs.StringVar(&f.files, "files", "files", "file to write one line per instance group that stages entry files into: fqid fork-key indices")
@@ -329,7 +329,7 @@ func (f *planFlags) write(p cg.Plan, rt job.Runtime) error {
 			return err
 		}
 
-		fmt.Fprintf(&nodes, "%s %s %s %s %s %s %s %s\n", n.Fqid, orDash(n.Digest), off, at, res, positions(n.Collapse), positions(n.OffRoots), vmem)
+		fmt.Fprintf(&nodes, "%s %s %s %s %s %s %s %s %s\n", n.Fqid, orDash(n.Digest), off, at, res, positions(n.Collapse), positions(n.OffRoots), vmem, takes(n.Takes))
 	}
 
 	if err := writeText(f.nodes, nodes.String()); err != nil {
@@ -358,13 +358,26 @@ func (f *planFlags) writeRoots(roots map[string][]cg.PlanFork) error {
 	return writeText(f.roots, forks.String())
 }
 
+// takes is dirs, a node's PlanNode.Takes, as its record holds them: what
+// each dir's elements are of, then the dir.
+func takes(dirs map[string]string) string {
+	ofs := slices.Sorted(maps.Keys(dirs))
+	out := make([]string, len(ofs))
+
+	for i, of := range ofs {
+		out[i] = of + "," + dirs[of]
+	}
+
+	return orDash(strings.Join(out, ","))
+}
+
 // nodeResources is node n's record of its resources under the run's
 // overrides: the cpus and memory in GB its first task, its split or its
 // one main, is scheduled with, and the overrides file that gives its jobs
 // what the run's gives them (Runtime.Override), which every task of the
 // node hands mre stage, and whose split writes its chunks' and join's into
 // the resources table they are scheduled by; and, apart, the first task's
-// vmem in GB, which ends the node's line.
+// vmem in GB.
 func nodeResources(rt job.Runtime, n cg.PlanNode) (string, string, error) {
 	st := job.Stage{Fqid: n.Fqid, Using: job.Using(n.Stage), Split: n.Stage.Split}
 	res := rt.Resources(st, st.Phases()[0], nil)

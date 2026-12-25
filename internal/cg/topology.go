@@ -34,8 +34,8 @@ type Topology struct {
 // root's forks come from, each staged as the one partner element at its
 // index. Elements are the fork elements it reads, each of one of its roots,
 // holding the members it takes of them: of any other root it gets the fork
-// alone (BareDir). Of two of one root, which it reads in different
-// invocations, it takes the first the run's posts write.
+// alone (BareDir). Which members it takes are the invocation's, so of a run
+// they are PLAN's to give (PlanNode.Takes).
 // Preflights are the preflight stages every instance of it waits for, each
 // at every fork. Collapsible is whether an invocation's entry can fork it
 // on fewer of its roots (Source.Witness), where it runs once per fork of
@@ -58,8 +58,8 @@ type TopoNode struct {
 // which Node's post writes element by element (partner). Outer are the
 // node's roots whose forks chose the row of the output it splits, the
 // outermost collection's first, none for the output itself. Members names
-// the members the node takes of the elements (Elements), and Others those it takes in other invocations: it takes the first the
-// run's posts write. Patterns, where set, limit it to the node's instances
+// the members the node takes of the elements in the invocation, as Elements
+// does. Patterns, where set, limit it to the node's instances
 // that read the output: those at the elements that name it of a literal of
 // stage outputs.
 type Zip struct {
@@ -68,60 +68,24 @@ type Zip struct {
 	Node     string        `json:"node"`
 	Output   string        `json:"output"`
 	Members  string        `json:"members,omitempty"`
-	Others   []string      `json:"others,omitempty"`
 	Patterns []ReadPattern `json:"patterns,omitempty"`
 }
 
 // Dir names the dir of the partner elements z reads (PartnerDir).
-func (z Zip) Dir() string { return z.elements()[0].Dir() }
-
-// Dirs are Dir and those of Others.
-func (z Zip) Dirs() []string {
-	return dirsOf(z.elements())
-}
-
-func dirsOf(es []Elements) []string {
-	out := make([]string, len(es))
-	for i, e := range es {
-		out[i] = e.Dir()
-	}
-
-	return out
-}
+func (z Zip) Dir() string { return Elements{Of: z.Partner(), Members: z.Members}.Dir() }
 
 // Path are the node's roots at whose indices z reads its element, the
 // outermost collection's first.
 func (z Zip) Path() []string { return append(slices.Clone(z.Outer), z.Root) }
 
-// elements are the elements z reads, those of Members and then of Others.
-func (z Zip) elements() []Elements {
-	out := make([]Elements, 1, 1+len(z.Others))
-	out[0] = Elements{Of: z.name(), Members: z.Members}
-
-	for _, m := range z.Others {
-		out = append(out, Elements{Of: z.name(), Members: m})
-	}
-
-	return out
-}
-
-func (z Zip) name() string { return partnerName(z.Root, z.Node, z.Output, len(z.Outer)) }
+// Partner names the elements z reads, whichever members of them
+// (partnerName).
+func (z Zip) Partner() string { return partnerName(z.Root, z.Node, z.Output, len(z.Outer)) }
 
 // same reports whether z and o are of the same elements read at the same
 // indices, whatever instances read them, and whichever members of them.
 func (z Zip) same(o Zip) bool {
-	return z.name() == o.name() && slices.Equal(z.Outer, o.Outer)
-}
-
-// or is z with the members o, one of the same elements, reads too.
-func (z Zip) or(o Zip) Zip {
-	for _, m := range append([]string{o.Members}, o.Others...) {
-		if m != z.Members && !slices.Contains(z.Others, m) {
-			z.Others = append(slices.Clip(z.Others), m)
-		}
-	}
-
-	return z
+	return z.Partner() == o.Partner() && slices.Equal(z.Outer, o.Outer)
 }
 
 // Gate is a stage whose outs a disable binding of a node reads. Each fork
@@ -865,9 +829,9 @@ func (t Topology) Covers(r Topology) error {
 }
 
 // withVariant is t with what v, another invocation's topology, holds that t
-// lacks: the fork elements and the reads of each node v runs at some fork
-// and t holds, and the reads of the pipeline outs, a read of a node t's
-// reader reads too widened to v's fields and instances; whether v forks a node on fewer of its roots
+// lacks: the reads of each node v runs at some fork and t holds, and the
+// reads of the pipeline outs, a read of a node t's reader reads too widened
+// to v's fields and instances; whether v forks a node on fewer of its roots
 // (Collapsible); and of each root stages fix the forks of in t, whether PLAN
 // writes any of v's (Entry).
 func (t Topology) withVariant(v Topology) Topology {
@@ -894,22 +858,6 @@ func (t Topology) withVariant(v Topology) Topology {
 
 		n := &t.Nodes[x]
 		n.Reads = mergeReads(n.Reads, vn.Reads, sh)
-		n.Elements = slices.Clone(n.Elements)
-
-		for _, e := range vn.Elements {
-			if !slices.Contains(n.Elements, e) {
-				n.Elements = append(n.Elements, e)
-			}
-		}
-
-		n.Zips = slices.Clone(n.Zips)
-
-		for y, z := range n.Zips {
-			if i := slices.IndexFunc(vn.Zips, z.same); i >= 0 {
-				n.Zips[y] = z.or(vn.Zips[i])
-			}
-		}
-
 		n.Collapsible = n.Collapsible || (len(vn.Roots) < len(n.Roots) && subset(n.Roots, vn.Roots))
 	}
 
@@ -1026,7 +974,7 @@ func (t Topology) coverNodes(rs []TopoNode, sh shape) ([]error, map[string]bool)
 
 	var errs []error
 
-	live, posted := map[string]bool{}, elementsPosted(rs)
+	live := map[string]bool{}
 
 	for _, rn := range rs {
 		n, ok := nodes[rn.Fqid]
@@ -1039,10 +987,8 @@ func (t Topology) coverNodes(rs []TopoNode, sh shape) ([]error, map[string]bool)
 			errs = append(errs, fmt.Errorf("%w: %s is stage %s forked on %v, not %s forked on %v", errUncovered, rn.Fqid, rn.Stage, rn.Roots, n.Stage, n.Roots))
 		case !readsCovered(n.Reads, rn.Reads, sh) || !gatesCovered(n.Gates, rn.Gates, sh):
 			errs = append(errs, fmt.Errorf("%w: %s reads %v and is gated by %v, beyond %v and %v", errUncovered, rn.Fqid, rn.Reads, rn.Gates, n.Reads, n.Gates))
-		case !zipsCovered(n.Zips, rn.Zips, sh, posted) || !subset(n.Preflights, rn.Preflights):
+		case !zipsCovered(n.Zips, rn.Zips, sh) || !subset(n.Preflights, rn.Preflights):
 			errs = append(errs, fmt.Errorf("%w: %s zips %v and waits for %v, beyond %v and %v", errUncovered, rn.Fqid, rn.Zips, rn.Preflights, n.Zips, n.Preflights))
-		case !elementsCovered(n.Elements, rn.Elements, posted):
-			errs = append(errs, fmt.Errorf("%w: %s reads the elements of %v, beyond %v", errUncovered, rn.Fqid, rn.Elements, n.Elements))
 		}
 
 		for _, root := range rn.Roots {
@@ -1051,40 +997,6 @@ func (t Topology) coverNodes(rs []TopoNode, sh shape) ([]error, map[string]bool)
 	}
 
 	return errs, live
-}
-
-// elementsPosted are the dirs of the elements the posts of a run of nodes
-// write.
-func elementsPosted(nodes []TopoNode) map[string]bool {
-	posted := map[string]bool{}
-
-	for _, n := range nodes {
-		for _, e := range n.Elements {
-			posted[e.Dir()] = true
-		}
-
-		for _, z := range n.Zips {
-			posted[z.Dir()] = true
-		}
-	}
-
-	return posted
-}
-
-// elementsCovered reports whether a node that takes the first of have of
-// each root that the run posts takes those of want.
-func elementsCovered(have, want []Elements, posted map[string]bool) bool {
-	return !slices.ContainsFunc(want, func(w Elements) bool {
-		return !takes(slices.DeleteFunc(slices.Clone(have), func(h Elements) bool { return h.Of != w.Of }), posted, w)
-	})
-}
-
-// takes reports whether the first of have in posted, the elements a node
-// takes, hold what it reads of those of want.
-func takes(have []Elements, posted map[string]bool, want Elements) bool {
-	i := slices.IndexFunc(have, func(h Elements) bool { return posted[h.Dir()] })
-
-	return i >= 0 && have[i].hold(want)
 }
 
 // runs reports whether the project runs r, an invocation's node, as its
@@ -1116,11 +1028,11 @@ func readsCovered(have, want []Read, sh shape) bool {
 	return true
 }
 
-// zipsCovered is readsCovered of zips, in a run that posts the dirs posted.
-func zipsCovered(have, want []Zip, sh shape, posted map[string]bool) bool {
+// zipsCovered is readsCovered of zips, whichever members want takes.
+func zipsCovered(have, want []Zip, sh shape) bool {
 	return !slices.ContainsFunc(want, func(w Zip) bool {
 		return !slices.ContainsFunc(have, func(h Zip) bool {
-			return h.same(w) && takes(h.elements(), posted, w.elements()[0]) && sh.patternsCovered(h.Patterns, w.Patterns, w.Node)
+			return h.same(w) && sh.patternsCovered(h.Patterns, w.Patterns, w.Node)
 		})
 	})
 }

@@ -350,24 +350,6 @@ func positions(roots, xs []string) []int {
 	return out
 }
 
-// allElements are root's fork elements any node reads, in the order of their
-// dirs.
-func (p *project) allElements(root string) []cg.Elements {
-	var out []cg.Elements
-
-	for _, n := range p.topo.Nodes {
-		for _, e := range n.Elements {
-			if e.Of == root && !slices.Contains(out, e) {
-				out = append(out, e)
-			}
-		}
-	}
-
-	slices.SortFunc(out, func(a, b cg.Elements) int { return strings.Compare(a.Dir(), b.Dir()) })
-
-	return out
-}
-
 // forkOn extends node n's instances, inst, by one of its roots. An
 // entry-fed root's forks are PLAN's records, passed as values; a stage-fed
 // root's are the element items its producers posted, each those of its own
@@ -377,16 +359,9 @@ func (p *project) allElements(root string) []cg.Elements {
 func (p *project) forkOn(w *wiring, inst string, n cg.TopoNode, root string, zr []string) string {
 	r := p.roots[root]
 
-	dirs := cg.ElementDirs(n.Elements, root)
-	for _, d := range []string{cg.BareDir(root), root} {
-		if !slices.Contains(dirs, d) {
-			dirs = append(dirs, d)
-		}
-	}
-
 	srcs := make([]string, 0, len(r.Producers)+1)
 	for _, prod := range r.Producers {
-		srcs = append(srcs, p.elements(w, r, prod, dirs, r.Keyed))
+		srcs = append(srcs, p.elements(w, r, prod, n.Fqid))
 	}
 
 	if len(r.Producers) == 0 || r.Entry {
@@ -412,18 +387,18 @@ func (p *project) zip(w *wiring, inst string, z cg.Zip, n cg.TopoNode, zr []stri
 		limits[x] = limitsArg(n, rp)
 	}
 
-	return fmt.Sprintf("ZIP(%s, %s, %s, %s, %s, %s, [%s])", inst, w.use(forksOf(q)), ilist(positions(n.Roots, p.topo.Nodes[q].Roots)),
-		glist(z.Dirs()), ilist(positions(zr, z.Path())), gstr(cg.AbsentName), strings.Join(limits, ", "))
+	return fmt.Sprintf("ZIP(%s, %s, %s, %s, %s, %s, %s, %s, [%s])", inst, w.use(forksOf(q)), w.use("nodes"), ilist(positions(n.Roots, p.topo.Nodes[q].Roots)),
+		gstr(n.Fqid), gstr(z.Partner()), ilist(positions(zr, z.Path())), gstr(cg.AbsentName), strings.Join(limits, ", "))
 }
 
-// elements is the channel of the fork items of r its producer fqid posted
-// in dirs, one per fork, of the first dir that holds it: an outer root the
+// elements is the channel of the fork items of r its producer fqid posted,
+// one per fork, as node reads them, any where node is none: an outer root the
 // producer is forked on takes the producer's ordinal for it, any other the
 // ordinal the item's name carries.
-func (p *project) elements(w *wiring, r cg.TopoRoot, fqid string, dirs []string, keyed bool) string {
+func (p *project) elements(w *wiring, r cg.TopoRoot, fqid, node string) string {
 	forks, at := p.postedForks(w, r, fqid)
 
-	return fmt.Sprintf("ELEMENTS(%s, %s, %s, %t)", forks, glist(dirs), at, keyed)
+	return fmt.Sprintf("ELEMENTS(%s, %s, %s, %s, %s, %t)", forks, w.use("nodes"), gstr(node), gstr(r.Fqid), at, r.Keyed)
 }
 
 // postedForks is the channel of the forks fqid, a producer of r, posted, and
@@ -458,14 +433,12 @@ func (p *project) rows(w *wiring, r cg.TopoRoot) string {
 	inst := seed
 
 	for _, o := range r.Outer {
-		w.linef("f%d = %s", at, p.forkOn(w, inst, cg.TopoNode{Roots: r.Outer, Elements: p.allElements(o)}, o, r.Rows))
+		w.linef("f%d = %s", at, p.forkOn(w, inst, cg.TopoNode{Roots: r.Outer}, o, r.Rows))
 		inst = fmt.Sprintf("f%d", at)
 	}
 
-	dirs := append([]string{cg.CountNode(r.Fqid), cg.BareDir(r.Fqid)}, cg.ElementDirs(p.allElements(r.Fqid), r.Fqid)...)
-
-	w.linef("%s = ROWS(%s, %s, %s, %s, %s)", w.def(name), inst, w.use(forksOf(prod)), ilist(positions(r.Outer, p.topo.Nodes[prod].Roots)),
-		glist(dirs), gstr(r.Fqid))
+	w.linef("%s = ROWS(%s, %s, %s, %s)", w.def(name), inst, w.use(forksOf(prod)), ilist(positions(r.Outer, p.topo.Nodes[prod].Roots)),
+		gstr(r.Fqid))
 
 	return name
 }

@@ -9,6 +9,11 @@ import (
 // (NAME_MAX).
 const maxPathName = 255
 
+// hashBytes of a shortened name's hash leave it room for a stage's fqid, of
+// at most 222 bytes, and someMembers: the driver finds a root's elements by
+// that start (stage.nf's rootItem), whatever members follow.
+const hashBytes = 14
+
 // PathName is name, made of a .mro's identifiers, as the name of a dir: name
 // itself where a file system takes it, or its start and a hash of all of it.
 // It depends on name alone, so no other call of the pipeline changes it, and
@@ -21,7 +26,7 @@ func PathName(name string) string {
 	}
 
 	sum := sha256.Sum256([]byte(name))
-	hash := "-" + hex.EncodeToString(sum[:16])
+	hash := "-" + hex.EncodeToString(sum[:hashBytes])
 
 	return name[:maxPathName-len(hash)] + hash
 }

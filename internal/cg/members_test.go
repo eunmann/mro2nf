@@ -1,7 +1,7 @@
 package cg
 
 import (
-	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -99,13 +99,8 @@ func TestElementsPerMembersRead(t *testing.T) {
 		for reader, want := range map[string]string{"P.Q.EACH": "@of-id", "P.Q.WHOLE": "", "P.Q.HEAD": "@of-head+id"} {
 			n := nodeOf(t, topo, reader)
 
-			dirs := dirsOf(n.Elements)
-			for _, z := range n.Zips {
-				dirs = append(dirs, z.Dir())
-			}
-
-			if !slices.Contains(dirs, dir+want) {
-				t.Errorf("zipped %v: %s reads the elements %v, want %s", zipped, reader, dirs, dir+want)
+			if got := n.takes(); got[dir] != dir+want {
+				t.Errorf("zipped %v: %s takes the elements %v, want %s", zipped, reader, got, dir+want)
 			}
 		}
 	}
@@ -172,30 +167,10 @@ call P()
 			}
 
 			seen[dir] = true
-		}
-	}
-}
 
-// TestElementsHold: elements hold what a node reads of others of the same
-// members or of fewer, but a string the whole element carries as text is not
-// the file a node takes it as.
-func TestElementsHold(t *testing.T) {
-	for _, tc := range []struct {
-		have, want string
-		holds      bool
-	}{
-		{"", "", true},
-		{"", "id", true},
-		{"", "name=f", false},
-		{"id", "", false},
-		{"id+n.x", "n.x", true},
-		{"id", "id+n.x", false},
-		{"name", "name=f", false},
-		{"0123", "0123", true},
-		{"0123", "id", false},
-	} {
-		if got := (Elements{Members: tc.have}).hold(Elements{Members: tc.want}); got != tc.holds {
-			t.Errorf("members %q hold %q = %v", tc.have, tc.want, got)
+			if m != "" && len(of) <= len(fqid) && !strings.HasPrefix(dir, of+someMembers) {
+				t.Errorf("the dir %s of members of %s does not start with %s", dir, of, of+someMembers)
+			}
 		}
 	}
 }
@@ -265,41 +240,46 @@ func withoutFirst(mro func(string) string) func(string) string {
 	}
 }
 
-// TestCoversTheElementsPosted: an invocation whose node reads other files of
-// an element than the project gives it is not covered: the driver would find
-// no such element, or one that lacks a file. Of two the project knows, it
-// takes the first the invocation's posts write.
-func TestCoversTheElementsPosted(t *testing.T) {
-	elementsOf := func(members ...string) []Elements {
-		out := make([]Elements, len(members))
-		for i, m := range members {
-			out[i] = Elements{Of: "P.Q", Members: m}
-		}
+// TestPlanTakesTheMembersRead: a run whose launch values leave a node fewer
+// members of its element than any value alone does is PLAN's to run, and its
+// record names the elements this invocation's posts write.
+func TestPlanTakesTheMembersRead(t *testing.T) {
+	dir := filepath.Join("..", "..", "testdata", "fewer_members")
 
-		return out
-	}
-	topo := func(first string, more ...string) Topology {
-		return Topology{
-			Nodes: []TopoNode{
-				{Fqid: "P.A", Stage: "A", Roots: []string{"P.Q"}, Elements: elementsOf(append([]string{first}, more...)...)},
-				{Fqid: "P.B", Stage: "B", Roots: []string{"P.Q"}, Elements: elementsOf("f")},
-			},
-			Roots: []TopoRoot{{Fqid: "P.Q", Producers: []string{"P.S"}}},
-		}
+	mro, err := os.ReadFile(filepath.Join(dir, "pipeline.mro"))
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	for _, tc := range []struct {
-		project, run Topology
-		covered      bool
-	}{
-		{topo(""), topo(""), true},
-		{topo(""), topo("id"), false},
-		{topo("", "id"), topo("id"), true},
-		{topo("f", "id"), topo("id"), false},
-		{topo("f+id", "f"), topo("f"), true},
+	source := func(noA, noB string) Source {
+		src, err := readSource(strings.NewReplacer("no_a = false", "no_a = "+noA, "no_b = false", "no_b = "+noB).Replace(string(mro)), "pipeline.mro", []string{dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return src
+	}
+
+	const own, zipped = "FEWER_MEMBERS.EACH", "FEWER_MEMBERS.ZIPPED@FEWER_MEMBERS.OTHER.recs"
+
+	for _, tc := range []struct{ noA, noB, members string }{
+		{"false", "false", ""},
+		{"true", "false", "@of-b+id"},
+		{"false", "true", "@of-a+id"},
+		{"true", "true", "@of-id"},
 	} {
-		if err := tc.project.Covers(tc.run); (err == nil) != tc.covered || err != nil && !errors.Is(err, errUncovered) {
-			t.Errorf("%v runs %v: %v, want covered %v", tc.project.Nodes[0].Elements, tc.run.Nodes[0].Elements, err, tc.covered)
+		for _, project := range []Source{source("false", "false"), source("true", "true")} {
+			p, err := MakePlan(project, source(tc.noA, tc.noB).Invocation, []string{dir}, t.TempDir(), ReadInPlace{Host: true})
+			if err != nil {
+				t.Fatalf("no_a = %s, no_b = %s: %v", tc.noA, tc.noB, err)
+			}
+
+			for node, dir := range map[string]string{"FEWER_MEMBERS.EACH.USE": own, "FEWER_MEMBERS.ZIPPED.EACH.USE": zipped} {
+				i := slices.IndexFunc(p.Nodes, func(n PlanNode) bool { return n.Fqid == node })
+				if d := cmp.Diff(map[string]string{dir: dir + tc.members}, p.Nodes[i].Takes); d != "" {
+					t.Errorf("no_a = %s, no_b = %s: elements %s takes (-want +got):\n%s", tc.noA, tc.noB, node, d)
+				}
+			}
 		}
 	}
 }

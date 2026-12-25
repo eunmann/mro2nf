@@ -687,8 +687,7 @@ func (g *Graph) addOuter(root *syntax.CallGraphStage, before syntax.ForkRootList
 		return
 	}
 
-	deps := map[*syntax.CallStm]bool{}
-	splitCalls(sp.Value, deps)
+	deps := forkCalls(sp)
 
 	for _, o := range before {
 		if deps[o.Call()] && !slices.ContainsFunc(g.outer[root.Fqid], func(c *syntax.CallGraphStage) bool { return c.Fqid == o.Fqid }) {
@@ -698,11 +697,25 @@ func (g *Graph) addOuter(root *syntax.CallGraphStage, before syntax.ForkRootList
 }
 
 // outerRoots are the map calls root's fork set varies with, outermost
-// first: those its split source is forked on, none when the source's length
-// is known. A root's fork elements are keyed by these and root alone,
+// first: those its split is forked on (forkCalls), none when the source's
+// length is known. A root's fork elements are keyed by these and root alone,
 // whatever else a stage forked on root is forked on.
 func (g *Graph) outerRoots(root *syntax.CallGraphStage) syntax.ForkRootList {
 	return g.outer[root.Fqid]
+}
+
+// forkCalls are the map calls the fork set of sp's call varies with: those
+// its value is forked on and those its source is, which is the collection of
+// another argument where sp's own may be disabled.
+func forkCalls(sp *syntax.SplitExp) map[*syntax.CallStm]bool {
+	calls := map[*syntax.CallStm]bool{}
+	splitCalls(sp.Value, calls)
+
+	if src, ok := sp.Source.(syntax.Exp); ok {
+		splitCalls(src, calls)
+	}
+
+	return calls
 }
 
 // splitCalls adds the map calls e is forked on to out, as Martian's
@@ -751,17 +764,58 @@ func ungated(e syntax.Exp) syntax.Exp {
 	return e
 }
 
+// refIDs are the stages whose outs e takes values from, or a split in it its
+// forks, less those that only fix the forks it reads another at.
 func refIDs(e syntax.Exp) []string {
-	seen := map[string]bool{}
-
 	var out []string
 
-	for _, r := range e.FindRefs() {
-		if !seen[r.Id] {
-			seen[r.Id] = true
-			out = append(out, r.Id)
+	eachRef(e, func(id string) {
+		if !slices.Contains(out, id) {
+			out = append(out, id)
 		}
-	}
+	})
 
 	return out
+}
+
+// eachRef calls fn with the stage of each reference FindRefs finds in e but
+// for those of the sources a reference's fork indices name, and a merge's fork
+// node, whose forks it gathers its value over.
+func eachRef(e syntax.Exp, fn func(id string)) {
+	switch x := e.(type) {
+	case *syntax.RefExp:
+		fn(x.Id)
+	case *syntax.ArrayExp:
+		for _, v := range x.Value {
+			eachRef(v, fn)
+		}
+	case *syntax.MapExp:
+		for _, k := range slices.Sorted(maps.Keys(x.Value)) {
+			eachRef(x.Value[k], fn)
+		}
+	case *syntax.DisabledExp:
+		eachRef(x.Disabled, fn)
+		eachRef(x.Value, fn)
+	case *syntax.MergeExp:
+		eachRef(x.Value, fn)
+	case *syntax.SplitExp:
+		eachRef(x.Value, fn)
+		sourceRef(x.Source, fn)
+	}
+}
+
+// sourceRef is eachRef of the source of a split's forks.
+func sourceRef(src syntax.MapCallSource, fn func(id string)) {
+	switch x := src.(type) {
+	case *syntax.MapCallSet:
+		switch m := x.Master.(type) {
+		case *syntax.RefExp:
+			fn(m.Id)
+		case *syntax.BoundReference:
+			fn(m.Exp.Id)
+		}
+	case *syntax.ArrayExp, *syntax.MapExp:
+	case syntax.Exp:
+		eachRef(x, fn)
+	}
 }

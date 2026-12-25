@@ -47,23 +47,20 @@ func (e Elements) Dir() string {
 	return PathName(e.Of + someMembers + e.Members)
 }
 
-// ElementDirs are the dirs of those of es that are root's fork elements.
-func ElementDirs(es []Elements, root string) []string {
-	return dirsOf(slices.DeleteFunc(slices.Clone(es), func(e Elements) bool { return e.Of != root }))
-}
+// takes are the dirs of the elements n reads, its roots' and its zips', each
+// by what they are of (Elements.Of).
+func (n TopoNode) takes() map[string]string {
+	out := make(map[string]string, len(n.Elements)+len(n.Zips))
 
-// hold reports whether e holds what a node reads of those of want, of the
-// same elements: they are of the same members, or more.
-func (e Elements) hold(want Elements) bool {
-	if e.Members == want.Members {
-		return true
+	for _, e := range n.Elements {
+		out[e.Of] = e.Dir()
 	}
 
-	if e.Members == "" {
-		return !strings.Contains(want.Members, asFile)
+	for _, z := range n.Zips {
+		out[z.Partner()] = z.Dir()
 	}
 
-	return want.Members != "" && subset(strings.Split(e.Members, "+"), strings.Split(want.Members, "+"))
+	return out
 }
 
 // elementRead is one set of members nodes take of the elements of an output:

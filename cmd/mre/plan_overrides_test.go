@@ -20,8 +20,8 @@ func planResources(t *testing.T, work string) map[string]string {
 
 	for line := range strings.SplitSeq(strings.TrimSpace(readText(t, filepath.Join(work, "nodes"))), "\n") {
 		f := strings.Fields(line)
-		if len(f) != 10 {
-			t.Fatalf("nodes line %q: want fqid, digest, off, disabled keys, cpus, memory, overrides, collapsed roots, disabled key roots and vmem", line)
+		if len(f) != 11 {
+			t.Fatalf("nodes line %q: want fqid, digest, off, disabled keys, cpus, memory, overrides, collapsed roots, disabled key roots, vmem and element dirs", line)
 		}
 
 		out[f[0]] = strings.Join([]string{f[4], f[5], f[9], f[6]}, " ")

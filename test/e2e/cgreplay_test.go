@@ -364,7 +364,15 @@ type rootFork struct {
 // entry fixes any, PLAN: each with its element where the node reads it, of
 // elements, its Elements, else without, where its feeder posted it so.
 func (rp *cgReplay) rootForks(r cg.TopoRoot, elements []cg.Elements) []rootFork {
-	dirs := append(cg.ElementDirs(elements, r.Fqid), cg.BareDir(r.Fqid), r.Fqid)
+	var dirs []string
+
+	for _, e := range elements {
+		if e.Of == r.Fqid {
+			dirs = append(dirs, e.Dir())
+		}
+	}
+
+	dirs = append(dirs, cg.BareDir(r.Fqid), r.Fqid)
 
 	var out []rootFork
 
@@ -925,14 +933,8 @@ func (rp *cgReplay) zips(n cg.TopoNode, in replayInstance) []string {
 
 			byName := map[string]string{}
 
-			for _, dir := range z.Dirs() {
-				if len(byName) > 0 {
-					break
-				}
-
-				for _, item := range rp.postedItems(pi.forks, pi.forkValues, dir) {
-					byName[itemName(item)] = item
-				}
+			for _, item := range rp.postedItems(pi.forks, pi.forkValues, z.Dir()) {
+				byName[itemName(item)] = item
 			}
 
 			names := []string{strings.Join(path, ".")}
@@ -1152,8 +1154,8 @@ func (rp *cgReplay) readNodeOverrides(work string) {
 
 	for line := range strings.SplitSeq(text, "\n") {
 		f := strings.Split(line, " ")
-		if len(f) != 10 {
-			rp.t.Fatalf("nodes line %q: want fqid, digest, off, disabled keys, cpus, memory, overrides, collapsed roots, disabled key roots and vmem", line)
+		if len(f) != 11 {
+			rp.t.Fatalf("nodes line %q: want fqid, digest, off, disabled keys, cpus, memory, overrides, collapsed roots, disabled key roots, vmem and element dirs", line)
 		}
 
 		if f[6] != "-" {

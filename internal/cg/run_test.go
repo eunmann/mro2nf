@@ -214,7 +214,7 @@ func (s *standIn) count(root, item string) {
 func (s *standIn) forks(n TopoNode, root string) []elemItem {
 	dirs := []string{root, BareDir(root)}
 
-	for _, d := range slices.Backward(ElementDirs(n.Elements, root)) {
+	if d, ok := n.takes()[root]; ok {
 		dirs = append(dirs, d)
 	}
 
@@ -410,7 +410,7 @@ func (s *standIn) args(n TopoNode, elems []elemItem) (Instance, ArgsSpec) {
 	for _, z := range n.Zips {
 		got := s.partner(z, fork, ords)
 		items = append(items, got...)
-		elements[Elements{Of: z.name()}.Dir()] = len(got) > 0
+		elements[Elements{Of: z.Partner()}.Dir()] = len(got) > 0
 	}
 
 	for x, e := range elems {
@@ -563,12 +563,7 @@ func (s *standIn) partner(z Zip, fork Fork, ords map[string]int) []string {
 		return nil
 	}
 
-	i := slices.IndexFunc(z.Dirs(), func(d string) bool { return s.partners[d] != nil })
-	if i < 0 {
-		return nil
-	}
-
-	for _, p := range s.partners[z.Dirs()[i]] {
+	for _, p := range s.partners[z.Dir()] {
 		if !agrees(p.fork, fork) {
 			continue
 		}

@@ -1,0 +1,89 @@
+# A gate read two map calls deep, where the inner one splits the outer one's
+# row: the stage that returns the row fixes the gate's fork, not its value.
+
+stage ROWS(
+    out int[][] rows,
+    src py      "stages/rows",
+)
+
+stage PLAN(
+    in  int   id,
+    out int[] values,
+    out bool  skip,
+    src py    "stages/plan",
+)
+
+stage ADD(
+    in  int x,
+    out int sum,
+    src py  "stages/add",
+)
+
+stage TOTAL(
+    in  int[] values,
+    out int   sum,
+    src py    "stages/total",
+)
+
+pipeline ITEM(
+    in  int id,
+    out int sum,
+)
+{
+    call PLAN(
+        id = self.id,
+    )
+
+    map call ADD as FIRST(
+        x = split PLAN.values,
+    )
+
+    map call ADD as SECOND(
+        x = split FIRST.sum,
+    ) using (
+        disabled = PLAN.skip,
+    )
+
+    call TOTAL(
+        values = SECOND.sum,
+    )
+
+    return (
+        sum = TOTAL.sum,
+    )
+}
+
+pipeline ROW(
+    in  int[] row,
+    out int   sum,
+)
+{
+    map call ITEM(
+        id = split self.row,
+    )
+
+    call TOTAL(
+        values = ITEM.sum,
+    )
+
+    return (
+        sum = TOTAL.sum,
+    )
+}
+
+pipeline ROW_GATE_NESTED(
+    out int[] sums,
+)
+{
+    call ROWS()
+
+    map call ROW(
+        row = split ROWS.rows,
+    )
+
+    return (
+        sums = ROW.sum,
+    )
+}
+
+call ROW_GATE_NESTED()

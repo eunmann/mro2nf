@@ -52,7 +52,7 @@ know the invocation. [`Source.Witness`](../internal/cg/source.go) compiles a
 made-up one: every collection two elements long, nested ones of different
 lengths, every bool `false`, nothing null. Its call graph holds every node and
 fork root a real invocation can have. Variants add the shapes Martian builds
-only for some values ([`addVariants`](../internal/cg/members.go)): one input
+only for some values ([`addVariants`](../internal/cg/variants.go)): one input
 null, one flag true, uniform nested lengths, and for each distinct set of gates,
 every input at once that leaves those gates alone. The last finds a stage that
 drops a fork root only when several flags are true, without compiling each
@@ -163,7 +163,9 @@ different members of an element, a struct, the post writes it once per set of
 members, each with the others null, a file two of them hold only once
 ([`internal/cg/members.go`](../internal/cg/members.go)): a call over a row's
 files that also takes the row's id stages none of the other files, whatever
-else reads the row. `mrp` counts a map
+else reads the row. The launch values can change which members a call takes, so
+PLAN's record of a node names the elements it takes in the run
+(`PlanNode.Takes`), and the driver picks those. `mrp` counts a map
 call's forks by resolving the collection they come from; a stage that gathers
 them is given the count instead, and fails if it has neither the count nor a
 gate that explains why there is none.
