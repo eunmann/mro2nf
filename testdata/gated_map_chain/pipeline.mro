@@ -6,7 +6,9 @@
 # call, whose stages are disabled with it, and BESIDE reads the collection
 # whatever the gate. WRAPPED passes what a mapped sub-pipeline returns, one of
 # whose own stages a gate disables, to a sub-pipeline that maps over it: mrp
-# panics saving its final state where that row is empty or null.
+# panics saving its final state where that row is empty or null. FLAGGED takes
+# its gate from the fork of a mapped stage at its own index, which alone holds
+# whether its AFTER forks.
 filetype txt;
 
 stage FLAG(
@@ -298,7 +300,47 @@ pipeline WRAPPED(
     )
 }
 
+pipeline GATED(
+    in  int[] xs,
+    in  bool  off,
+    out int[] ys,
+)
+{
+    map call WORK(
+        x = split self.xs,
+    ) using (
+        disabled = self.off,
+    )
+
+    return (
+        ys = WORK.y,
+    )
+}
+
+pipeline FLAGGED(
+    in  int[] xs,
+    in  bool  off,
+    out int[] ys,
+    out txt[] notes,
+)
+{
+    call GATED(
+        xs  = self.xs,
+        off = self.off,
+    )
+
+    map call WORK as AFTER(
+        x = split GATED.ys,
+    )
+
+    return (
+        ys    = AFTER.y,
+        notes = AFTER.note,
+    )
+}
+
 pipeline GATED_MAP_CHAIN(
+    out FLAGGED[] flagged,
     out CHAIN     open,
     out CHAIN     shut,
     out CHAIN[]   rows,
@@ -312,6 +354,22 @@ pipeline GATED_MAP_CHAIN(
     out WRAPPED[] wrapped_rows,
 )
 {
+    map call FLAG as FLAGS(
+        v = split [
+            false,
+            true,
+            false,
+        ],
+    )
+
+    map call FLAGGED(
+        xs  = [
+            1,
+            2,
+        ],
+        off = split FLAGS.off,
+    )
+
     call WRAPPED(
         xs    = [
             1,
@@ -434,6 +492,7 @@ pipeline GATED_MAP_CHAIN(
     )
 
     return (
+        flagged      = FLAGGED,
         open         = OPEN,
         shut         = SHUT,
         rows         = ROWS,
