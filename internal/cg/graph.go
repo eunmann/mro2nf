@@ -268,11 +268,14 @@ func (g *Graph) rootCountRefs(root *syntax.CallGraphStage) []string {
 // rootCount is what counting a root's forks reads, as mrp expands them from
 // its compiled source (countWalk): the stages whose outs fix the count, the
 // disable gates it evaluates on the way, and every reference it reads, the
-// gates' too.
+// gates' too. The gates of over are those no writer of the root's forks holds
+// the value of (countWalk.gated): each writes the forks as if they were open,
+// and they disable the nodes forked on the root in its place (disables).
 type rootCount struct {
 	fixing
 
 	gates []syntax.Exp
+	over  []syntax.Exp
 	reads []countRead
 }
 
@@ -341,21 +344,22 @@ func (g *Graph) countSplit(sp *syntax.SplitExp) rootCount {
 func (g *Graph) countSplitAt(sp *syntax.SplitExp, at map[*syntax.CallStm]syntax.CollectionIndex) rootCount {
 	w := countWalk{g: g, sp: sp, at: at}
 
-	return rootCount{fixing: w.source(sp.Source), gates: w.gates, reads: w.reads}
+	return rootCount{fixing: w.source(sp.Source), gates: w.gates, over: w.over, reads: w.reads}
 }
 
 // countWalk walks the compiled source of split sp case for case as mrp
 // expands its forks from it (core/fork.go:1412 expandForkPartFromSource,
 // 1441 expandForkPartFromExp, 1491 expandForkPartFromSplit), returning the
-// stages whose outs fix the fork count and collecting in gates the disable
-// gates mrp evaluates on the way and in reads the references it reads. Of a
-// literal another call splits it walks the element at that call's index in
-// at, or each where at has none, within naming it.
+// stages whose outs fix the fork count and collecting in gates and over the
+// disable gates mrp evaluates on the way (rootCount) and in reads the
+// references it reads. Of a literal another call splits it walks the element
+// at that call's index in at, or each where at has none, within naming it.
 type countWalk struct {
 	g     *Graph
 	sp    *syntax.SplitExp
 	at    map[*syntax.CallStm]syntax.CollectionIndex
 	gates []syntax.Exp
+	over  []syntax.Exp
 	reads []countRead
 
 	within []literalAt
@@ -394,7 +398,7 @@ func (w *countWalk) exp(e syntax.Exp) fixing {
 			return w.exp(d.Value)
 		}
 
-		return w.gated(x, func() fixing { return w.exp(x.Value) })
+		return w.gated(x, true, func() fixing { return w.exp(x.Value) })
 	case *syntax.SplitExp:
 		if x.Call == w.sp.Call {
 			return w.exp(x.Value)
@@ -409,23 +413,61 @@ func (w *countWalk) exp(e syntax.Exp) fixing {
 // gated counts a disable-wrapped value, of which mrp reads its gate and
 // inner, its value; only its value's stages count when the gate disables
 // each of them too, since only an instance that runs posts, which holds the
-// gate false.
-func (w *countWalk) gated(x *syntax.DisabledExp, inner func() fixing) fixing {
+// gate false, and when the gate is over the root (overRoot), as it may be
+// only where mrp expands the value once the gate is open, expands.
+func (w *countWalk) gated(x *syntax.DisabledExp, expands bool, inner func() fixing) fixing {
 	gate := refIDs(x.Disabled)
-	if len(gate) > 0 {
-		w.gates = append(w.gates, x.Disabled)
+	if len(gate) == 0 {
+		return inner()
+	}
 
-		for _, r := range x.Disabled.FindRefs() {
-			w.reads = append(w.reads, countRead{ref: r, within: w.within, gate: true})
-		}
+	for _, r := range x.Disabled.FindRefs() {
+		w.reads = append(w.reads, countRead{ref: r, within: w.within, gate: true})
 	}
 
 	f := inner()
-	if len(gate) == 0 || (len(f.stages) > 0 && w.g.allGatedBy(f.stages, x.Disabled, nil)) {
+	if expands && w.overRoot(f, x.Disabled) {
+		w.over = append(w.over, x.Disabled)
+
+		return f
+	}
+
+	w.gates = append(w.gates, x.Disabled)
+
+	if len(f.stages) > 0 && w.g.allGatedBy(f.stages, x.Disabled, nil) {
 		return f
 	}
 
 	return f.under(gate)
+}
+
+// overRoot reports whether gate, about a value that fixes f, disables the
+// nodes forked on the root in place of the forks f's stages post: another
+// stage decides it, so no one post holds both, and it is about the whole
+// source, at indices of the calls the root varies with, so it resolves at a
+// fork of any such node. Each of f's stages is forked on those calls alone,
+// so one instance posts all the forks a gate is about. Of a source of
+// unknown kind mrp expands no fork.
+func (w *countWalk) overRoot(f fixing, gate syntax.Exp) bool {
+	if len(f.stages) == 0 || f.static || f.joint || len(w.within) > 0 ||
+		!f.under(refIDs(gate)).joint || w.g.allGatedBy(f.stages, gate, nil) ||
+		w.sp.Source.CallMode() == syntax.ModeUnknownMapCall {
+		return false
+	}
+
+	calls := map[*syntax.CallStm]bool{}
+	splitCalls(gate, calls)
+
+	for _, id := range f.stages {
+		for _, r := range w.g.stages[id].ForkRoots() {
+			calls[r.Call()] = true
+		}
+	}
+
+	outer := forkCalls(w.sp)
+	maps.DeleteFunc(calls, func(c *syntax.CallStm, _ bool) bool { return outer[c] && c != w.sp.Call })
+
+	return len(calls) == 0
 }
 
 // elements counts the collections splits over calls, the outermost
@@ -456,7 +498,10 @@ func (w *countWalk) elements(e syntax.Exp, calls []*syntax.CallStm) fixing {
 			out = out.or(w.element(x.Value[k], calls[1:], literalAt{call: calls[0], idx: MapKey(k), keys: x.Value, ord: i, n: len(x.Value)}))
 		}
 	case *syntax.DisabledExp:
-		out = w.gated(x, func() fixing { return w.elements(x.Value, calls) })
+		// mrp takes no element of a merge a gate is about (core/fork.go:1532
+		// expandForkSplitInnerPart), so it expands the forks only disabled.
+		_, merged := ungated(x).(*syntax.MergeExp)
+		out = w.gated(x, !merged, func() fixing { return w.elements(x.Value, calls) })
 	case *syntax.SplitExp:
 		if x.Call == w.sp.Call {
 			return w.exp(x)
@@ -654,6 +699,18 @@ func (g *Graph) allGatedBy(fqids []string, gate syntax.Exp, at Fork) bool {
 	}
 
 	return true
+}
+
+// disables are the gates that disable st's forks: its disable bindings and
+// those over the roots it is forked on (rootCount.over).
+func (g *Graph) disables(st *syntax.CallGraphStage) []syntax.Exp {
+	out := slices.Clip(st.Disabled())
+
+	for _, root := range st.ForkRoots() {
+		out = append(out, g.rootCount(root).over...)
+	}
+
+	return out
 }
 
 // union is a with each of b it lacks appended.

@@ -3,6 +3,7 @@ package cg
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/eunmann/mro2nf/internal/mrcore"
 	"github.com/martian-lang/martian/martian/core"
@@ -91,7 +92,34 @@ func (c coreStore) Indices(root *syntax.CallGraphStage, fork mrcore.ForkId) ([]s
 		outer = append(outer, Part{Root: o, Index: concrete(ix)})
 	}
 
-	return c.r.st.count(root, outer)
+	idx, ok := c.r.st.count(root, outer)
+	if !ok {
+		return nil, false
+	}
+
+	// A gate that does not resolve is left to the expansion of the source,
+	// which fails on it.
+	off, err := c.r.closed(root, outer)
+
+	switch {
+	case err != nil:
+		return nil, false
+	case off:
+		return nil, true
+	default:
+		return idx, true
+	}
+}
+
+// Open reports whether every output gate reads is one an open gate does.
+func (c coreStore) Open(gate syntax.Exp) bool {
+	return !slices.ContainsFunc(gate.FindRefs(), func(ref *syntax.RefExp) bool {
+		return !slices.ContainsFunc(c.r.open, func(open syntax.Exp) bool {
+			return slices.ContainsFunc(open.FindRefs(), func(o *syntax.RefExp) bool {
+				return o.Id == ref.Id && o.OutputId == ref.OutputId
+			})
+		})
+	})
 }
 
 func (c coreStore) SplitElement(e *syntax.SplitExp, t syntax.Type, fork mrcore.ForkId, _ *mrcore.ForkSourcePart) (json.Marshaler, bool, error) {

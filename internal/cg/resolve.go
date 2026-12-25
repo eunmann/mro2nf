@@ -53,6 +53,29 @@ type resolver struct {
 	g   *Graph
 	st  store
 	top *mrcore.TopNode
+	// open are the gates taken as open where the task staged no value of them
+	// (sourceIndices).
+	open []syntax.Exp
+	// gates is a resolver of the same store that decides the gates over a
+	// root whose forks top is expanding (closed).
+	gates *resolver
+}
+
+// closed reports whether a gate over root (rootCount.over) disables its
+// forks under outer, which the count its writer posted does not say.
+func (r *resolver) closed(root *syntax.CallGraphStage, outer Fork) (bool, error) {
+	over := r.g.rootCount(root).over
+	if len(over) > 0 && r.gates == nil {
+		r.gates = &resolver{g: r.g, st: r.st}
+	}
+
+	for _, gate := range over {
+		if off, err := r.gates.disables(gate, outer); err != nil || off {
+			return off, err
+		}
+	}
+
+	return false, nil
 }
 
 // args resolves every input binding of st at fork into the map mrp writes as

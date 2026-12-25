@@ -167,14 +167,15 @@ func (g *Graph) writtenBy(node string) []*syntax.CallGraphStage {
 	})
 }
 
-// gatedBy yields each disable binding, of the stages in fqid order, that
-// reads node's outs: node's post posts its value where they alone fix it.
+// gatedBy yields each gate that disables a stage (disables), of the stages in
+// fqid order, that reads node's outs: node's post posts its value where they
+// alone fix it.
 func (g *Graph) gatedBy(node string) iter.Seq2[*syntax.CallGraphStage, syntax.Exp] {
 	return func(yield func(*syntax.CallGraphStage, syntax.Exp) bool) {
 		for _, fqid := range slices.Sorted(maps.Keys(g.stages)) {
 			st := g.stages[fqid]
 
-			for _, d := range st.Disabled() {
+			for _, d := range g.disables(st) {
 				if slices.Contains(refIDs(d), node) && !yield(st, d) {
 					return
 				}

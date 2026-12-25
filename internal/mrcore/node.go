@@ -56,6 +56,9 @@ type Store interface {
 	// Indices are root's fork indices at fork, where the task staged them
 	// in place of the collection they range over: false where it did not.
 	Indices(root *syntax.CallGraphStage, fork ForkId) ([]syntax.CollectionIndex, bool)
+	// Open reports whether gate, the gate about a fork source that the task
+	// staged no value of, is taken as not disabling it.
+	Open(gate syntax.Exp) bool
 }
 
 // staged is a collection of the fork indices the task staged of the root

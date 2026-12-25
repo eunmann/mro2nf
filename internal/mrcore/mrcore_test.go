@@ -56,6 +56,8 @@ func (s fakeStore) SplitElement(e *syntax.SplitExp, _ syntax.Type, _ ForkId, par
 	return v, ok, nil
 }
 
+func (fakeStore) Open(syntax.Exp) bool { return false }
+
 func (s fakeStore) Indices(root *syntax.CallGraphStage, fork ForkId) ([]syntax.CollectionIndex, bool) {
 	key := []string{root.Fqid}
 

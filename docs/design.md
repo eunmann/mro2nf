@@ -76,7 +76,8 @@ upstream instances a reader instance reads. A split over another map call's
 outputs is *aligned*: fork *i* of the reader reads fork *i* of the upstream,
 never all N. A merge reads the forks `mrp`'s `getParts` takes
 ([`Graph.mergeCounted`](../internal/cg/merge.go)). Shapes the tasks cannot
-exchange, such as a fork whose count reads two stages, fail the transpile.
+exchange, such as a fork whose collection comes from two stages, fail the
+transpile.
 
 **Emit.** [`cgnf.Emit`](../internal/cgnf/cgnf.go) writes the project:
 
@@ -140,6 +141,10 @@ producers posted. The driver joins channels on these keys.
 the gates each gating stage posted: those of its own fork, or of the fork its
 own is aligned with where a map call splits another's flags. A disabled
 instance runs no task and reads as null downstream, as in Martian's call graph.
+A gate another stage decides about the collection a map call splits, as over the
+outs of a gated map call, is decided the same way: the collection's stage posts
+the forks without waiting for the gate, which disables every node forked on them
+([`countWalk.overRoot`](../internal/cg/graph.go)).
 
 **Reads.** An instance gets only what its `_args` read of each upstream: an
 output, or the member of a struct output a reference such as `X.o.member`
