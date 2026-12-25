@@ -308,12 +308,12 @@ func (f *planFlags) write(p cg.Plan, rt job.Runtime) error {
 			at = strings.Join(n.OffAt, ",")
 		}
 
-		res, err := nodeResources(rt, n)
+		res, vmem, err := nodeResources(rt, n)
 		if err != nil {
 			return err
 		}
 
-		fmt.Fprintf(&nodes, "%s %s %s %s %s %s %s\n", n.Fqid, orDash(n.Digest), off, at, res, positions(n.Collapse), positions(n.OffRoots))
+		fmt.Fprintf(&nodes, "%s %s %s %s %s %s %s %s\n", n.Fqid, orDash(n.Digest), off, at, res, positions(n.Collapse), positions(n.OffRoots), vmem)
 	}
 
 	if err := writeText(f.nodes, nodes.String()); err != nil {
@@ -347,19 +347,20 @@ func (f *planFlags) writeRoots(roots map[string][]cg.PlanFork) error {
 // one main, is scheduled with, and the overrides file that gives its jobs
 // what the run's gives them (Runtime.Override), which every task of the
 // node hands mre stage, and whose split writes its chunks' and join's into
-// the resources table they are scheduled by.
-func nodeResources(rt job.Runtime, n cg.PlanNode) (string, error) {
+// the resources table they are scheduled by; and, apart, the first task's
+// vmem in GB, which ends the node's line.
+func nodeResources(rt job.Runtime, n cg.PlanNode) (string, string, error) {
 	st := job.Stage{Fqid: n.Fqid, Using: job.Using(n.Stage), Split: n.Stage.Split}
 	res := rt.Resources(st, st.Phases()[0], nil)
 
 	over, err := rt.Override(st)
 	if err != nil {
-		return "", fmt.Errorf("plan: %w", err)
+		return "", "", fmt.Errorf("plan: %w", err)
 	}
 
 	line := strings.ReplaceAll(string(over), " ", jsonSpace)
 
-	return fmt.Sprintf("%d %s %s", job.CPUs(res), strconv.FormatFloat(res.MemGB, 'f', -1, 64), orDash(line)), nil
+	return fmt.Sprintf("%d %s %s", job.CPUs(res), gigabytes(res.MemGB), orDash(line)), gigabytes(res.VMemGB), nil
 }
 
 // jsonSpace is JSON's escape of a space, which a node's overrides holds in

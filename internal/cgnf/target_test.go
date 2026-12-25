@@ -79,21 +79,19 @@ func checkContains(t *testing.T, tree map[string]string, name string, wants ...s
 }
 
 // TestEmitHealthOmicsRoundsMemoryUp: HealthOmics gives a task whole GiB,
-// rounding down and refusing 0, so only its profile asks for mrp's request
-// rounded up to a whole GiB, at least 1, through a selector that outranks the
-// stage modules' memory directive. AWS Batch and the grid take it exactly.
+// rounding down and refusing 0, so a stage asks for mrp's request rounded up,
+// as mrp's cluster job managers write it (TestGridRoundsMemoryAsMrp), and no
+// profile's config sets another.
 func TestEmitHealthOmicsRoundsMemoryUp(t *testing.T) {
 	tree := readTree(t, emitFixture(t, "diamond_min"))
 
-	rule := `withName: '.*' {
-        memory = { meta.mem_gb == null ? null : "${Math.max(1L, Math.ceil(meta.mem_gb as double) as long)} GB" }`
-	if !strings.Contains(tree["conf/healthomics.config"], rule) {
-		t.Errorf("conf/healthomics.config lacks the round-up rule %q:\n%s", rule, tree["conf/healthomics.config"])
+	if want := `return "${Math.ceil(gb) as long} GB"`; !strings.Contains(stageModule, want) {
+		t.Errorf("stage.nf's memory request lacks %q", want)
 	}
 
-	for _, f := range []string{"nextflow.config", "conf/container.config"} {
-		if strings.Contains(tree[f], "Math.ceil") {
-			t.Errorf("%s rounds memory up, which reaches profiles other than healthomics:\n%s", f, tree[f])
+	for _, f := range []string{"nextflow.config", "conf/base.config", "conf/container.config", "conf/healthomics.config"} {
+		if strings.Contains(tree[f], "meta.mem_gb") {
+			t.Errorf("%s sizes a stage's memory over stage.nf's:\n%s", f, tree[f])
 		}
 	}
 }

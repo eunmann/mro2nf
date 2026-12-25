@@ -248,13 +248,12 @@ A `-c` config takes the place of `jobmanagers/<jobmode>.template`:
 | `#$ -pe <name>` in `sge.template` | `process.penv = '<name>'`. Without it, a job of more than one thread asks for `-l slots=N`, which a site may reject or ignore |
 | other lines of a template | `process.queue`, `process.time`, `process.beforeScript`, or a flag in `process.clusterOptions` |
 | `--mempercore=N` | the `cpus` below |
-| the `sge`, `pbspro` and `torque` modes, which request `vmem_gb` as the memory | the `memory` below; mro2nf requests `mem_gb` |
+| the `sge`, `pbspro` and `torque` modes, which request `vmem_gb` as the memory | none: `sge`, `pbs` and `pbspro` do too |
 
 ```groovy
 process {
     withName: 'N[0-9]+_.*' {
         cpus = { Math.max(meta.cpus, Math.ceil(meta.mem_gb / 8) as int) }  // --mempercore=8
-        memory = { "${meta.mem_gb + 3} GB" }                               // vmem_gb, where the stage sets none
     }
 }
 ```
@@ -359,8 +358,6 @@ aws omics start-run --workflow-id "$WF" --role-arn <role ARN> \
 - A directory input is an `s3://` prefix ending in `/`.
 - Outputs land at `<output-uri>/<run-id>/`: `pipeline_outs.json` and `mrp`'s
   `outs/` tree.
-- HealthOmics grants whole GiB, so a task's memory is its request rounded up;
-  the stage still sees its request in `_jobinfo`.
 
 ## Parameters
 
@@ -436,9 +433,12 @@ params.job_resources = [highmem: '--partition=highmem']
 ### How a job is sized
 
 Each job is granted its request as `mrp` grants it in the jobmode the profile
-runs as. The task requests the grant (`cpus` rounded up, `memory`), and the
-stage sees it in `_jobinfo`, `__threads`, `__mem_gb`, `__vmem_gb` and `mrp`'s
-thread variables such as `OMP_NUM_THREADS`.
+runs as. The stage sees the grant in `_jobinfo`, `__threads`, `__mem_gb`,
+`__vmem_gb` and `mrp`'s thread variables such as `OMP_NUM_THREADS`. The task
+requests its threads rounded up, and its memory exactly on `standard` and
+`docker`. Elsewhere it requests memory as `mrp`'s job templates do: rounded up
+to whole GB, or on `lsf` to whole MB, and on `sge`, `pbs` and `pbspro` the
+larger of `mem_gb` and `vmem_gb`.
 
 | Profiles | Granted as `mrp`'s | Rule |
 |---|---|---|
