@@ -47,7 +47,9 @@ with Martian's license, in `NOTICE.martian`. A golden has two parts:
   (`mrpOutcomeCases`) under both runners and requires that mro2nf fails exactly
   when mrp does, blaming the same stages with the same kind of failure (an
   ASSERT or an error). A case where the outcomes differ because of an open bug
-  records that issue, and the case fails once the bug is fixed.
+  records that issue, and the case fails once the bug is fixed. A fixture mrp
+  fails and mro2nf runs (`nested_empty_forks`) has a hand-written outputs JSON,
+  worked out from what its stages return, which the case's `outs` names.
 
   Every fixture is in exactly one of `mrpDiffCases`, `mrpOutcomeCases` and
   `mrpUnrunnable` (with the reason mrp cannot be compared on it);

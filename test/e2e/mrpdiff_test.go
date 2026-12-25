@@ -928,10 +928,9 @@ var mrpOutcomeCases = []mrpOutcomeCase{
 	// reaches nothing. mrp publishes the link and succeeds; mro2nf fails the
 	// delivery.
 	{name: "dir_dangling_link_out", mrp: runOutcome{}, divergence: "dir-dangling-link"},
-	// #522: a nested map call whose inner forks are all empty. mrp panics
-	// while it makes the pipestance, before any stage runs; mro2nf fails its
-	// OUTS task.
-	{name: "nested_empty_forks", mrp: runOutcome{Failed: true}, divergence: "nested-empty-forks"},
+	// #522, #606: nested map calls whose inner forks are all empty. mrp panics
+	// while it makes the pipestance, before any stage runs; mro2nf runs them.
+	{name: "nested_empty_forks", mrp: runOutcome{Failed: true}, divergence: "nested-empty-forks", outs: "expected/outs.json"},
 	// #602: a map call's forks vary with an outer map call its source's
 	// producer is not forked on, over two elements. mrp fails resolving the
 	// consumer's forks; mro2nf fails the producer's post.
@@ -1216,15 +1215,19 @@ func TestMrpDiffFailureParity(t *testing.T) {
 			tmp := t.TempDir()
 			mrpFlags, nfFlags := tc.flags(t, filepath.Join(root, "testdata", tc.name))
 			mrp := mrpRunOutcome(t, bin, tc.name, tc.invocation(), tmp, mrpFlags...)
-			nf, attempts, nfLog := nfRunOutcome(t, tc.name, nfFlags...)
+			nf := nfRunOutcome(t, tc.name, nfFlags...)
 
-			reports := append(tc.check(d, mrp, nf), outcomeRuleReports(allow, tc.name, attempts, tc.retries)...)
+			reports := append(tc.check(d, mrp, nf.outcome), outcomeRuleReports(allow, tc.name, nf.attempts, tc.retries)...)
 			for _, r := range reports {
 				t.Error(r)
 			}
 
 			if len(reports) > 0 {
-				t.Logf("mrp.log:\n%s\nmro2nf:\n%s", tailFile(filepath.Join(tmp, "mrp.log")), nfLog)
+				t.Fatalf("mrp.log:\n%s\nmro2nf:\n%s", tailFile(filepath.Join(tmp, "mrp.log")), nf.log)
+			}
+
+			if tc.outs != "" {
+				goldenJSON(t, tc.name, filepath.Join(nf.proj, "results", "pipeline_outs.json"), filepath.Join(root, "testdata", tc.name, tc.outs))
 			}
 		})
 	}
@@ -1281,12 +1284,21 @@ func mrpRunOutcome(t *testing.T, bin, fixture, mro, tmp string, extra ...string)
 	return o
 }
 
-// nfRunOutcome is the mro2nf outcome of a fixture, the task name of every
-// attempt (nextflowRunOutcome), and the log that explains it. A
-// transpileRefused fixture must fail to transpile, so its outcome is a
-// failure blaming no stage, with no attempts. Any other fixture is
-// transpiled and run, with extra launch flags.
-func nfRunOutcome(t *testing.T, fixture string, extra ...string) (runOutcome, []string, string) {
+// nfRun is a fixture's run under mro2nf: its outcome, the task name of every
+// attempt (nextflowRunOutcome), the log that explains it, and the project's
+// dir, unless the transpile is refused.
+type nfRun struct {
+	outcome  runOutcome
+	attempts []string
+	log      string
+	proj     string
+}
+
+// nfRunOutcome is the mro2nf run of a fixture. A transpileRefused fixture
+// must fail to transpile, so its outcome is a failure blaming no stage, with
+// no attempts. Any other fixture is transpiled and run, with extra launch
+// flags.
+func nfRunOutcome(t *testing.T, fixture string, extra ...string) nfRun {
 	t.Helper()
 
 	refusal, refused := transpileRefused[fixture]
@@ -1294,7 +1306,7 @@ func nfRunOutcome(t *testing.T, fixture string, extra ...string) (runOutcome, []
 		proj := transpile(t, fixture)
 		o, attempts := nextflowRunOutcome(t, proj, extra...)
 
-		return o, attempts, tailFile(filepath.Join(proj, "run.log"))
+		return nfRun{outcome: o, attempts: attempts, log: tailFile(filepath.Join(proj, "run.log")), proj: proj}
 	}
 
 	buildBinaries(t)
@@ -1304,7 +1316,7 @@ func nfRunOutcome(t *testing.T, fixture string, extra ...string) (runOutcome, []
 		t.Fatalf("transpile %s: error %v, want the refusal %q", fixture, err, refusal)
 	}
 
-	return failedWith(nil), nil, err.Error()
+	return nfRun{outcome: failedWith(nil), log: err.Error()}
 }
 
 // mrpOutcome runs the invocation mro in dir under mrp in tmp, with extra
