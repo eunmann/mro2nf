@@ -574,7 +574,7 @@ no `--auto-adjust-memory`; this config raises memory on each retry instead:
 
 ```groovy
 process {
-    withName: 'STAGE.*' { memory = { "${meta.mem_gb * task.attempt} GB" } }
+    withName: 'STAGE.*' { memory = { "${Math.ceil(meta.mem_gb * task.attempt) as int} GB" } }
 }
 ```
 
@@ -872,9 +872,14 @@ with the fixed code. If tasks that succeeded run that code too, leave out
 4. The first `-resume` after an upgrade re-runs every task: each task's cache
    key holds the mro2nf build. Later resumes cache as before.
 
-**From v0.6 or earlier, process names changed**, once, so rewrite the
-`withName:` selectors in your `-c` configs. Nextflow only warns about one that
-matches nothing, and the stage then runs with its default resources.
+The [release notes](https://github.com/eunmann/mro2nf/releases) list each
+release's changes.
+
+### To v0.7.0
+
+**Process names changed**, once, so rewrite the `withName:` selectors in your
+`-c` configs. Nextflow only warns about one that matches nothing, and the stage
+then runs with its default resources.
 
 | Before | Now |
 |---|---|
@@ -886,9 +891,24 @@ matches nothing, and the stage then runs with its default resources.
 
 `ALIGN_MAIN` selects every call named `ALIGN`; name the path to select one.
 
-The [release notes](https://github.com/eunmann/mro2nf/releases) list each
-release's changes. From v0.5.0 or earlier, HealthOmics outputs moved from
-`<output-uri>/<run-id>/pubdir/` to `<output-uri>/<run-id>/`.
+Other changes a config or a script may need:
+
+- **Memory on `sge`, `pbs` and `pbspro`** is now the larger of `mem_gb` and
+  `vmem_gb`, as `mrp` requests it: 3 GB more for a stage that sets no `vmem_gb`.
+  Remove a `memory` selector that added it. Off `standard` and `docker`, every
+  request is [rounded up](#how-a-job-is-sized).
+- **The local pool** is set by `--mro2nf_localcores` and `--mro2nf_localmem`.
+  A `process.resourceLimits` in a `-c` config still caps one task, but not what
+  the tasks running at once use, and the run now warns of that.
+- **A failed run publishes nothing.** Before, a run whose failed stage the
+  pipeline's outputs do not read could publish them.
+- **`errorStrategy = 'ignore'`** still runs every stage it can, but
+  [the run then fails](#retries) and publishes nothing.
+
+### From v0.5.0 or earlier
+
+HealthOmics outputs moved from `<output-uri>/<run-id>/pubdir/` to
+`<output-uri>/<run-id>/`.
 
 ## Compatibility
 
