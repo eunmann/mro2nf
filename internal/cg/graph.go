@@ -779,7 +779,8 @@ func refIDs(e syntax.Exp) []string {
 }
 
 // eachRef calls fn with the stage of each reference FindRefs finds in e but
-// for those of the sources a reference's fork indices name.
+// for those of the sources a reference's fork indices name, and a merge's fork
+// node, whose forks it gathers its value over.
 func eachRef(e syntax.Exp, fn func(id string)) {
 	switch x := e.(type) {
 	case *syntax.RefExp:
@@ -797,10 +798,6 @@ func eachRef(e syntax.Exp, fn func(id string)) {
 		eachRef(x.Value, fn)
 	case *syntax.MergeExp:
 		eachRef(x.Value, fn)
-
-		if x.ForkNode != nil {
-			fn(x.ForkNode.Id)
-		}
 	case *syntax.SplitExp:
 		eachRef(x.Value, fn)
 		sourceRef(x.Source, fn)
