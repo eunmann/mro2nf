@@ -17,6 +17,10 @@ var (
 	// ErrInvalidOuts reports outs mrp's output checks reject.
 	ErrInvalidOuts = errors.New("invalid outs")
 
+	// ErrPanic reports a call graph core panics on, as mrp's own process
+	// does where it gets as far.
+	ErrPanic = errors.New("martian core cannot run this call graph")
+
 	errOtherKey = errors.New("not the fork's own key")
 	errForkMode = errors.New("invalid fork mode")
 )
@@ -114,8 +118,13 @@ func (t *TopNode) ForkID(fqid string, fork ForkId) (string, error) {
 		return "", err
 	}
 
-	f, err := node.matchFork(nil, fork)
-	if err != nil {
+	var f *Fork
+
+	if err := guarded(func() error {
+		f, err = node.matchFork(nil, fork)
+
+		return err
+	}); err != nil {
 		return "", fmt.Errorf("fork of %s at %s: %w", fqid, fork.GoString(), err)
 	}
 
@@ -139,8 +148,13 @@ func (t *TopNode) Disabled(fqid string, fork ForkId) (bool, error) {
 
 	t.unstaged = nil
 
-	off, err := newFork(node, fork).disabled()
-	if err != nil {
+	var off bool
+
+	if err := guarded(func() error {
+		off, err = newFork(node, fork).disabled()
+
+		return err
+	}); err != nil {
 		return false, fmt.Errorf("disabled state of %s at %s: %w", fqid, fork.GoString(), t.withUnstaged(err))
 	}
 
@@ -153,7 +167,15 @@ func (t *TopNode) Disabled(fqid string, fork ForkId) (bool, error) {
 func (t *TopNode) Disables(gate syntax.Exp, fork ForkId) (bool, error) {
 	t.unstaged = nil
 
-	ready, off, err := t.gate(gate, fork, 0)
+	var ready, off bool
+
+	err := guarded(func() error {
+		var err error
+
+		ready, off, err = t.gate(gate, fork, 0)
+
+		return err
+	})
 
 	switch {
 	case err != nil:
@@ -201,8 +223,16 @@ func (t *TopNode) PipelineOutputs(fqid string, fork ForkId) (json.Marshaler, syn
 
 	t.unstaged = nil
 
-	outs, typ, err := node.resolvePipelineOutputs(fork)
-	if err != nil {
+	var (
+		outs json.Marshaler
+		typ  syntax.Type
+	)
+
+	if err := guarded(func() error {
+		outs, typ, err = node.resolvePipelineOutputs(fork)
+
+		return err
+	}); err != nil {
 		return nil, nil, fmt.Errorf("outs of %s: %w", fqid, t.withUnstaged(err))
 	}
 
@@ -249,9 +279,14 @@ func (t *TopNode) Indices(root *syntax.CallGraphStage, outerRoots syntax.ForkRoo
 		node.forkRoots = append(node.forkRoots, r.Call())
 	}
 
-	v := node.view(outer)
-	if v.expandErr != nil {
-		return nil, v.expandErr
+	var v *Node
+
+	if err := guarded(func() error {
+		v = node.view(outer)
+
+		return v.expandErr
+	}); err != nil {
+		return nil, err
 	}
 
 	var out []syntax.CollectionIndex
@@ -307,7 +342,13 @@ func (t *TopNode) Inputs(fqid string, fork ForkId) (MarshalerMap, error, error) 
 
 	t.unstaged = nil
 
-	args, err := node.resolveInputs(fork)
+	var args MarshalerMap
+
+	err = guarded(func() error {
+		args, err = node.resolveInputs(fork)
+
+		return err
+	})
 
 	switch {
 	case err == nil:

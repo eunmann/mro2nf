@@ -1,6 +1,7 @@
 package cg
 
 import (
+	"errors"
 	"maps"
 	"math"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eunmann/mro2nf/internal/mrcore"
 	"github.com/google/go-cmp/cmp"
 )
 
@@ -378,5 +380,41 @@ func TestPlanDigestKeysOnTheTypesElementsAreReadAs(t *testing.T) {
 		if diff := cmp.Diff(tc.producers, changed); diff != "" {
 			t.Errorf("%s: producers whose digest changed (-want +got):\n%s", tc.name, diff)
 		}
+	}
+}
+
+// TestPlanCorePanic: core drops C from TWO's fork roots where the flag leaves
+// every x it splits null, and panics looking for C's index when it expands
+// TWO's forks over rows of different keys, as mrp does over arrays. PLAN fails
+// with that as its error.
+func TestPlanCorePanic(t *testing.T) {
+	const mro = `stage ONE(in int x, out int y, src py "stages/one",)
+pipeline P1(in int x, in bool off, out int y,)
+{
+    call ONE(x = self.x,) using (disabled = self.off,)
+    return (y = ONE.y,)
+}
+pipeline ROW(in map<int> xs, in bool off, out map<int> ys,)
+{
+    map call P1(x = split self.xs, off = self.off,)
+    map call ONE as TWO(x = split P1.y,)
+    return (ys = TWO.y,)
+}
+pipeline P(in map<int>[] xss, in bool off, out map<int>[] ys,)
+{
+    map call ROW as C(xs = split self.xss, off = self.off,)
+    return (ys = C.ys,)
+}
+call P(xss = [{"a": 1}, {"b": 2, "c": 3}], off = true,)
+`
+
+	src, err := readSource(mro, "pipeline.mro", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = MakePlan(src, src.Invocation, nil, t.TempDir(), ReadInPlace{Host: true})
+	if !errors.Is(err, mrcore.ErrPanic) || !strings.Contains(err.Error(), "P.C.TWO") {
+		t.Errorf("plan: %v, want %v at P.C.TWO", err, mrcore.ErrPanic)
 	}
 }
