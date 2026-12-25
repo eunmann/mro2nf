@@ -88,6 +88,7 @@ type paramBlock struct {
 const (
 	nfString  = "String"
 	nfBoolean = "Boolean"
+	nfInteger = "Integer"
 	nfMap     = "Map"
 )
 
@@ -97,6 +98,11 @@ func stringParam(id string, value any, format, desc string) launchParam {
 
 func boolParam(id string, value bool, desc string) launchParam {
 	return launchParam{id: id, value: value, nfType: nfBoolean, schema: &types.Schema{Type: types.JSONBoolean}, group: mro2nfGroup, desc: desc}
+}
+
+// intParam is a param of an integer, unset by default.
+func intParam(id, desc string) launchParam {
+	return launchParam{id: id, nfType: nfInteger, schema: &types.Schema{Type: types.JSONInteger}, group: mro2nfGroup, desc: desc}
 }
 
 // projectParams are the params the generated project defines itself, in
@@ -171,10 +177,16 @@ func inputParams() []paramBlock {
 		},
 		{
 			comment: `// Each job's resources are granted as mrp's local job manager grants them,
-// from the pool process.resourceLimits sets, its --localcores and
-// --localmem, on the profiles that run every task on one host; elsewhere as
-// mrp's cluster job managers grant them.`,
-			params: []launchParam{profileSet(boolParam("mro2nf_local_jobs", false, "grant each job's resources as mrp's local job manager does"))},
+// from the pool process.resourceLimits sets, on the profiles that run every
+// task on one host; elsewhere as mrp's cluster job managers grant them.
+// mro2nf_localcores and mro2nf_localmem are mrp's --localcores and
+// --localmem, which those profiles read: a -c config is read after them, so
+// set them on the command line or in a -params-file.`,
+			params: []launchParam{
+				profileSet(boolParam("mro2nf_local_jobs", false, "grant each job's resources as mrp's local job manager does")),
+				intParam("mro2nf_localcores", "mrp's --localcores: the cpus the tasks of the standard and docker profiles share; unset, the host's"),
+				intParam("mro2nf_localmem", "mrp's --localmem: the GB of memory the tasks of the standard and docker profiles share; unset, 90% of the host's"),
+			},
 		},
 		{
 			comment: `// The root under which every task's host mounts the input buckets read-only,

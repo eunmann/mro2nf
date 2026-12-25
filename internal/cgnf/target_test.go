@@ -505,16 +505,21 @@ func TestDockerProfileRunsAsInvokingUser(t *testing.T) {
 
 // TestLocalProfilesGrantFromThePool: the profiles that run every task on
 // one host, standard and docker, grant each job from the pool their
-// process.resourceLimits clamp a task to, the host's cpus and 90% of its
-// memory as mrp's local job manager defaults to; every other profile
-// grants it as mrp's cluster job managers do (#545). PLAN and every stage
-// task hand mre the pool of their own task.
+// process.resourceLimits clamp a task to and the running tasks share, mrp's
+// --localcores and --localmem, or the host's cpus and 90% of its memory as
+// mrp's local job manager defaults to; every other profile grants it as mrp's
+// cluster job managers do (#545). PLAN and every stage task hand mre the pool
+// of their own task.
 func TestLocalProfilesGrantFromThePool(t *testing.T) {
 	tree := readTree(t, emitFixture(t, "diamond_min"))
 	cfg, base := tree["nextflow.config"], tree["conf/base.config"]
 
 	const (
-		limits = "        process.resourceLimits = [ cpus: nextflow.util.SysHelper.getAvailCpus(), memory: nextflow.util.SysHelper.getAvailMemory() * 0.9 ]\n" +
+		cores  = "(params.mro2nf_localcores ?: nextflow.util.SysHelper.getAvailCpus()) as int"
+		memory = `params.mro2nf_localmem ? "${params.mro2nf_localmem} GB" : nextflow.util.SysHelper.getAvailMemory() * 0.9`
+		limits = "        process.resourceLimits = [ cpus: " + cores + ", memory: " + memory + " ]\n" +
+			"        executor.cpus = " + cores + "\n" +
+			"        executor.memory = " + memory + "\n" +
 			"        params.mro2nf_local_jobs = true\n"
 		off = "params.mro2nf_local_jobs = false\n"
 	)

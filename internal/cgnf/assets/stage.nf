@@ -201,8 +201,34 @@ def pool(task, Boolean local) {
     if (!lim.cpus || !lim.memory) {
         error('params.mro2nf_local_jobs grants each job from process.resourceLimits, which sets no cpus or memory')
     }
-    def mem = (lim.memory instanceof nextflow.util.MemoryUnit) ? lim.memory : nextflow.util.MemoryUnit.of(lim.memory.toString())
-    return " -local-cores ${lim.cpus as int} -local-mem-gb ${Math.max(1L, mem.toGiga())}"
+    return " -local-cores ${lim.cpus as int} -local-mem-gb ${Math.max(1L, memoryOf(lim.memory).toGiga())}"
+}
+
+// memoryOf is a memory setting, a MemoryUnit or its text, as a MemoryUnit.
+def memoryOf(setting) {
+    return (setting instanceof nextflow.util.MemoryUnit) ? setting : nextflow.util.MemoryUnit.of(setting.toString())
+}
+
+// checkPool compares, for a run whose jobs are granted from a local pool,
+// what one task is clamped to, process.resourceLimits, with what the tasks
+// running at once share, the local executor's cpus and memory. A -c config
+// is read after the profile that sets both, so one that sets the clamp
+// leaves the pool the host's, which the run warns of; and one that sets the
+// params cores and mem sets neither, which fails the run.
+def checkPool(Boolean local, cores, mem) {
+    def conf = nextflow.Global.session.config
+    def lim = conf.navigate('process.resourceLimits')
+    if (!local || !(lim instanceof Map) || !lim.cpus || !lim.memory) {
+        return
+    }
+    def cpus = [lim.cpus as int, (conf.navigate('executor.$local.cpus') ?: conf.navigate('executor.cpus') ?: nextflow.util.SysHelper.getAvailCpus()) as int]
+    def memory = [memoryOf(lim.memory), memoryOf(conf.navigate('executor.$local.memory') ?: conf.navigate('executor.memory') ?: nextflow.util.SysHelper.getAvailMemory())]
+    if ((cores && !((cores as int) in cpus)) || (mem && !(memoryOf("${mem} GB") in memory))) {
+        error('mro2nf_localcores or mro2nf_localmem is set in a -c config, which is read after the profile that uses it: set it on the command line or in a -params-file')
+    }
+    if (cpus[0] != cpus[1] || memory[0] != memory[1]) {
+        log.warn("process.resourceLimits caps one task at ${cpus[0]} cpus and ${memory[0]}, and executor.cpus and executor.memory let the tasks running at once use ${cpus[1]} cpus and ${memory[1]}: mrp's --localcores and --localmem set both, as --mro2nf_localcores and --mro2nf_localmem do")
+    }
 }
 
 // mreStage runs the task's phase through mre stage, under the launch

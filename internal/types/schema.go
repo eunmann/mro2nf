@@ -15,6 +15,7 @@ const (
 	JSONString  = "string"
 	JSONObject  = "object"
 	JSONBoolean = "boolean"
+	JSONInteger = "integer"
 )
 
 // nf-schema's path formats.
@@ -118,7 +119,7 @@ func (t *Table) schema(typ syntax.Type) (*Schema, error) {
 func builtinSchema(b *syntax.BuiltinType) (*Schema, error) {
 	switch b.Id {
 	case syntax.KindInt:
-		return &Schema{Type: "integer"}, nil
+		return &Schema{Type: JSONInteger}, nil
 	case syntax.KindFloat:
 		return &Schema{Type: "number"}, nil
 	case syntax.KindBool:

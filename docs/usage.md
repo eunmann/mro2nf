@@ -400,6 +400,7 @@ loads it at launch; PLAN does the type checks.
 | Parameter | Default | Effect |
 |---|---|---|
 | `--mro2nf_overrides <file>` | none | `mrp`'s `--overrides` file ([below](#mrp---overrides)) |
+| `--mro2nf_localcores <n>`, `--mro2nf_localmem <GB>` | the host's cpus, 90% of its memory | `mrp`'s `--localcores` and `--localmem`, on `standard` and `docker` ([below](#how-a-job-is-sized)) |
 | `--mro2nf_monitor true` | `false` | `mrp`'s `--monitor`: `mrjob` kills a job over its memory request |
 | `--mro2nf_profile <mode>` | `disable` | `mrp`'s `--profile`: `cpu`, `line`, `mem`, `perf`, `pyflame` or `pyspy` profiles each job an overrides key does not ([below](#mrp---overrides)) |
 | `--mro2nf_confine true` | `false` | fail a task whose output resolves outside its work directory, instead of copying it in; the container profiles set it |
@@ -445,11 +446,17 @@ thread variables such as `OMP_NUM_THREADS`.
 | grid, `awsbatch`, `healthomics` | cluster jobmode | a negative request gets its magnitude, threads round up, nothing is capped |
 
 Unset, a job gets 1 thread, 1 GB, and `vmem_gb` 3 GB above its memory. A
-split's chunks and join get the resources the split returned for them. To
-grant from another pool, as `mrp --localcores=8 --localmem=32` does:
+split's chunks and join get the resources the split returned for them.
+
+On `standard` and `docker`, `--mro2nf_localcores 8 --mro2nf_localmem 32` sets the
+pool, as `mrp --localcores=8 --localmem=32` does: the most one job gets, and the
+most the jobs running at once use. Pass them on the command line or in a
+`-params-file`; a `-c` config is read too late. A config sets the two parts
+itself, and the run warns if they differ:
 
 ```groovy
-process.resourceLimits = [cpus: 8, memory: 32.GB]
+process.resourceLimits = [cpus: 8, memory: 32.GB]   // the most one job gets
+executor { cpus = 8; memory = 32.GB }               // the most running at once
 ```
 
 Under a cgroup quota, Nextflow counts the quota's cpus where `mrp` counts every
@@ -715,7 +722,7 @@ Settings marked `-c` go in a config passed with `nextflow run -c <file>`.
 |---|---|
 | pipestance name | `--mro2nf_psid <id>` |
 | `--jobmode` | `-profile` |
-| `--localcores`, `--localmem` | `-c`: `process.resourceLimits = [cpus: N, memory: <GB>.GB]` |
+| `--localcores=N`, `--localmem=GB` | `--mro2nf_localcores N`, `--mro2nf_localmem GB` |
 | `--maxjobs=N` | `-c`: `executor.queueSize = N` |
 | `--mempercore`, `MRO_ACCOUNT`, a jobmode's template | `-c`: [Coming from an mrp jobmode](#coming-from-an-mrp-jobmode) |
 | `--jobinterval` | `-c`: `executor.submitRateLimit = '<n>/1s'` (one second at least) |
@@ -789,7 +796,7 @@ Then run the pipeline with `-resume`, which runs the failed task again itself.
 | `a container profile runs every task in params.mro2nf_image` | pass `--mro2nf_image` |
 | `which Nextflow's task stage-in script leaves unquoted` | rename the directory or file ([File names Nextflow cannot stage](#file-names-nextflow-cannot-stage)) |
 | `aws.batch.volumes does not mount <dir>, the value of mro2nf_s3_mount` | pass `--mro2nf_s3_mount` on the command line, or set both in the `-c` config |
-| `Process requirement exceeds available memory` (or `CPUs`) | set `process.resourceLimits` no larger than the executor's `cpus` and `memory` |
+| `Process requirement exceeds available memory` (or `CPUs`) | set the pool with `--mro2nf_localcores` and `--mro2nf_localmem`, or `process.resourceLimits` no larger than the executor's `cpus` and `memory` |
 
 ## Upgrading
 

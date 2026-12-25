@@ -74,23 +74,36 @@ trace {
 `, job.TransientExitCode, job.TransientExitCode, job.DefaultRetries)
 }
 
+// localPool sets the pool of a profile that runs every task on one host:
+// what one task is clamped to, and what the tasks running at once share. The
+// executor scope is unnamed, so a -c config's own executor.cpus overrides it.
+const localPool = `        process.executor = 'local'
+        process.resourceLimits = [ cpus: ` + localCores + `, memory: ` + localMemory + ` ]
+        executor.cpus = ` + localCores + `
+        executor.memory = ` + localMemory + `
+        params.mro2nf_local_jobs = true
+`
+
+const (
+	localCores  = `(params.mro2nf_localcores ?: nextflow.util.SysHelper.getAvailCpus()) as int`
+	localMemory = `params.mro2nf_localmem ? "${params.mro2nf_localmem} GB" : nextflow.util.SysHelper.getAvailMemory() * 0.9`
+)
+
 // profilesConfig are the targets one project runs on, chosen at launch
 // with -profile. It comes after conf/base.config: a profile's settings
 // override the ones there.
 const profilesConfig = `
-// The local profiles grant each job from a pool of the cpus and 90% of the
-// memory the JVM sees, and clamp each task to it; a -c config setting
-// process.resourceLimits sets another pool. Without a cgroup cpu quota or
-// memory limit that is mrp's default --localcores and --localmem
-// (core/jobmanager_local.go setMaxCores, setMaxMem); under one the JVM
-// counts the quota's cpus, where mrp counts every cpu in its affinity mask,
-// and mrp may take 96% of the limit.
+// The local profiles share a pool of cpus and memory between the running
+// tasks (executor.cpus, executor.memory), grant each job from it, and clamp
+// each task to it (process.resourceLimits): --mro2nf_localcores and
+// --mro2nf_localmem, or else the cpus and 90% of the memory the JVM sees.
+// Without a cgroup cpu quota or memory limit that is mrp's default
+// --localcores and --localmem (core/jobmanager_local.go setMaxCores,
+// setMaxMem); under one the JVM counts the quota's cpus, where mrp counts
+// every cpu in its affinity mask, and mrp may take 96% of the limit.
 profiles {
     standard {
-        process.executor = 'local'
-        process.resourceLimits = [ cpus: nextflow.util.SysHelper.getAvailCpus(), memory: nextflow.util.SysHelper.getAvailMemory() * 0.9 ]
-        params.mro2nf_local_jobs = true
-    }
+` + localPool + `    }
     slurm    { process.executor = 'slurm' }
     sge      { process.executor = 'sge' }
     lsf      { process.executor = 'lsf' }
@@ -103,10 +116,7 @@ profiles {
     // home for that uid, so HOME is /tmp. containerOptions, not
     // docker.runOptions, so a -c docker.runOptions adds to the mapping.
     docker {
-        process.executor = 'local'
-        process.resourceLimits = [ cpus: nextflow.util.SysHelper.getAvailCpus(), memory: nextflow.util.SysHelper.getAvailMemory() * 0.9 ]
-        params.mro2nf_local_jobs = true
-        docker.enabled = true
+` + localPool + `        docker.enabled = true
         process.containerOptions = '-u $(id -u):$(id -g) -e HOME=/tmp'
         includeConfig 'conf/container.config'
     }
