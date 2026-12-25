@@ -4,7 +4,9 @@
 # of rows that are empty or null too, and KEYED is over a map. BOTH gates the
 # second call by a flag of its own, DEEP maps a sub-pipeline over the gated
 # call, whose stages are disabled with it, and BESIDE reads the collection
-# whatever the gate.
+# whatever the gate. WRAPPED passes what a mapped sub-pipeline returns, one of
+# whose own stages a gate disables, to a sub-pipeline that maps over it: mrp
+# panics saving its final state where that row is empty or null.
 filetype txt;
 
 stage FLAG(
@@ -215,18 +217,136 @@ pipeline DEEP(
     )
 }
 
-pipeline GATED_MAP_CHAIN(
-    out CHAIN   open,
-    out CHAIN   shut,
-    out CHAIN[] rows,
-    out KEYED   keyed_open,
-    out KEYED   keyed_shut,
-    out BOTH    both_open,
-    out BOTH    both_shut,
-    out DEEP    deep_open,
-    out DEEP    deep_shut,
+pipeline HALF(
+    in  int  x,
+    in  bool v,
+    out int  y,
 )
 {
+    call FLAG(
+        v = self.v,
+    )
+
+    call WORK as ONCE(
+        x = self.x,
+    )
+
+    call WORK as AGAIN(
+        x = ONCE.y,
+    ) using (
+        disabled = FLAG.off,
+    )
+
+    return (
+        y = AGAIN.y,
+    )
+}
+
+pipeline LATER(
+    in  int[]    xs,
+    in  map<int> keyed,
+    out int[]    ys,
+    out map<int> keyed,
+)
+{
+    map call WORK(
+        x = split self.xs,
+    )
+
+    map call WORK as KEYED_WORK(
+        x = split self.keyed,
+    )
+
+    return (
+        ys    = WORK.y,
+        keyed = KEYED_WORK.y,
+    )
+}
+
+pipeline WRAPPED(
+    in  int[]    xs,
+    in  map<int> keyed,
+    in  bool     v,
+    out LATER    later,
+)
+{
+    call LIST(
+        xs = self.xs,
+    )
+
+    call KEYED_LIST(
+        xs = self.keyed,
+    )
+
+    map call HALF(
+        x = split LIST.xs,
+        v = self.v,
+    )
+
+    map call HALF as KEYED_HALF(
+        x = split KEYED_LIST.xs,
+        v = self.v,
+    )
+
+    call LATER(
+        xs    = HALF.y,
+        keyed = KEYED_HALF.y,
+    )
+
+    return (
+        later = LATER,
+    )
+}
+
+pipeline GATED_MAP_CHAIN(
+    out CHAIN     open,
+    out CHAIN     shut,
+    out CHAIN[]   rows,
+    out KEYED     keyed_open,
+    out KEYED     keyed_shut,
+    out BOTH      both_open,
+    out BOTH      both_shut,
+    out DEEP      deep_open,
+    out DEEP      deep_shut,
+    out WRAPPED   wrapped,
+    out WRAPPED[] wrapped_rows,
+)
+{
+    call WRAPPED(
+        xs    = [
+            1,
+            2,
+        ],
+        keyed = {
+            "a": 1,
+            "b c": 2,
+        },
+        v     = false,
+    )
+
+    map call WRAPPED as WRAPPED_ROWS(
+        xs    = split [
+            [
+                1,
+                2,
+            ],
+            [3],
+        ],
+        keyed = split [
+            {
+                "a": 1,
+            },
+            {
+                "a": 1,
+                "b c": 2,
+            },
+        ],
+        v     = split [
+            false,
+            true,
+        ],
+    )
+
     call CHAIN as OPEN(
         xs = [
             1,
@@ -314,15 +434,17 @@ pipeline GATED_MAP_CHAIN(
     )
 
     return (
-        open       = OPEN,
-        shut       = SHUT,
-        rows       = ROWS,
-        keyed_open = KEYED_OPEN,
-        keyed_shut = KEYED_SHUT,
-        both_open  = BOTH_OPEN,
-        both_shut  = BOTH_SHUT,
-        deep_open  = DEEP_OPEN,
-        deep_shut  = DEEP_SHUT,
+        open         = OPEN,
+        shut         = SHUT,
+        rows         = ROWS,
+        keyed_open   = KEYED_OPEN,
+        keyed_shut   = KEYED_SHUT,
+        both_open    = BOTH_OPEN,
+        both_shut    = BOTH_SHUT,
+        deep_open    = DEEP_OPEN,
+        deep_shut    = DEEP_SHUT,
+        wrapped      = WRAPPED,
+        wrapped_rows = WRAPPED_ROWS,
     )
 }
 

@@ -27,7 +27,8 @@ func gateNodes(t *testing.T, topo Topology, fqid string) []string {
 // forks as LIST's collection does, whose post alone writes the forks, and
 // FLAG disables every stage forked on it: each further map call over those
 // outs, with its own gate too, and the stages of a mapped sub-pipeline. A
-// call over the collection itself has no gate.
+// call over the collection itself has no gate. LIST also posts the forks of a
+// call over what a mapped sub-pipeline returns from a stage of its own.
 func TestTopologyGateOverRoot(t *testing.T) {
 	const top = "GATED_MAP_CHAIN."
 
@@ -51,6 +52,7 @@ func TestTopologyGateOverRoot(t *testing.T) {
 	for root, want := range map[string]string{
 		top + "OPEN.SECOND": top + "OPEN.LIST", top + "ROWS.SECOND": top + "ROWS.LIST",
 		top + "BOTH_OPEN.THIRD": top + "BOTH_OPEN.LIST", top + "DEEP_OPEN.TWICE": top + "DEEP_OPEN.LIST",
+		top + "WRAPPED.LATER.WORK": top + "WRAPPED.LIST", top + "WRAPPED_ROWS.LATER.KEYED_WORK": top + "WRAPPED_ROWS.KEYED_LIST",
 	} {
 		i := slices.IndexFunc(topo.Roots, func(r TopoRoot) bool { return r.Fqid == root })
 		if d := cmp.Diff([]string{want}, topo.Roots[i].Producers); d != "" {

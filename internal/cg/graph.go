@@ -344,7 +344,21 @@ func (g *Graph) countSplit(sp *syntax.SplitExp) rootCount {
 func (g *Graph) countSplitAt(sp *syntax.SplitExp, at map[*syntax.CallStm]syntax.CollectionIndex) rootCount {
 	w := countWalk{g: g, sp: sp, at: at}
 
-	return rootCount{fixing: w.source(sp.Source), gates: w.gates, over: w.over, reads: w.reads}
+	return rootCount{fixing: w.source(g.expandedSource(sp)), gates: w.gates, over: w.over, reads: w.reads}
+}
+
+// expandedSource is the source mrp expands sp's forks from, of sp as it
+// resolves its binding (core/fork.go:1392 expandForkPart). Where sp splits a
+// merge of another map call's outs that is the source the merge is over, and
+// where it splits a row that row, though the compiled source can name another
+// map call's stage for either.
+func (g *Graph) expandedSource(sp *syntax.SplitExp) syntax.MapCallSource {
+	exp, err := sp.BindingPath("", map[*syntax.CallStm]syntax.CollectionIndex{}, g.types)
+	if s, ok := exp.(*syntax.SplitExp); ok && err == nil && s.Call == sp.Call {
+		return s.Source
+	}
+
+	return sp.Source
 }
 
 // countWalk walks the compiled source of split sp case for case as mrp
