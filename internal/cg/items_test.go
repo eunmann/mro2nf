@@ -257,7 +257,8 @@ func TestPlanDigestKeysOnMemberReads(t *testing.T) {
 
 // TestReadsByItem: a reader that takes one member of a node at its own fork
 // and another at every fork reads each at its own instances, and one read
-// covers another only item by item.
+// covers another only item by item. Items a literal reads at one element each
+// are read at the fork of that element alone.
 func TestReadsByItem(t *testing.T) {
 	f := loadFixture(t, "item_patterns")
 
@@ -266,14 +267,12 @@ func TestReadsByItem(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var got []Read
-
+	reads := map[string][]Read{}
 	for _, n := range topo.Nodes {
-		if n.Fqid == "ITEM_PATTERNS.USE" {
-			got = n.Reads
-		}
+		reads[n.Fqid] = n.Reads
 	}
 
+	got := reads["ITEM_PATTERNS.USE"]
 	aligned := []ReadPattern{{Align: map[string]string{"ITEM_PATTERNS.MK": "ITEM_PATTERNS.USE"}}}
 	want := []Read{
 		{Node: "ITEM_PATTERNS.MK", Fields: []string{"big"}, Patterns: aligned},
@@ -282,6 +281,19 @@ func TestReadsByItem(t *testing.T) {
 
 	if d := cmp.Diff(want, got); d != "" {
 		t.Errorf("USE's reads (-want +got):\n%s", d)
+	}
+
+	at := func(ord int) []ReadPattern {
+		return []ReadPattern{{When: map[string][]int{"ITEM_PATTERNS.ROWS": {ord}}}}
+	}
+	rows := []Read{
+		{Node: "ITEM_PATTERNS.ONE", Fields: []string{"name"}, Patterns: at(0)},
+		{Node: "ITEM_PATTERNS.ONE", Fields: []string{"rec.name"}, Patterns: at(1)},
+	}
+	rows[0].Patterns[0].Align = map[string]string{"ITEM_PATTERNS.ONE": "ITEM_PATTERNS.ROWS"}
+
+	if d := cmp.Diff(rows, reads["ITEM_PATTERNS.ROWS"]); d != "" {
+		t.Errorf("ROWS's reads (-want +got):\n%s", d)
 	}
 
 	sh := shape{roots: map[string][]string{"ITEM_PATTERNS.MK": {"ITEM_PATTERNS.MK"}}}

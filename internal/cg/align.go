@@ -223,8 +223,9 @@ func atOwnIndex(ref *syntax.RefExp, s *syntax.CallGraphStage, c splitCtx) bool {
 // patterns are the read patterns of the occurrences: each aligns a root of
 // up with the innermost enclosing split over a reader root it is
 // consistent with, and is limited to the element of each other enclosing
-// split it is at, the patterns that differ only in the elements of one
-// root merged, and a limit to every element of a split dropped.
+// split it is at, and of that one too where up's root has fewer forks than it
+// has elements (fewerForks), the patterns that differ only in the elements of
+// one root merged, and a limit to every element of a split dropped.
 func (a *aligner) patterns() []ReadPattern {
 	var ps []readPattern
 
@@ -237,7 +238,7 @@ func (a *aligner) patterns() []ReadPattern {
 				c := v
 				if a.consistent[[2]string{s.Fqid, c.root.Fqid}] && atOwnIndex(o.ref, s, c) {
 					p.align[s.Fqid] = c.root.Fqid
-					used[i] = true
+					used[i] = !fewerForks(s, c.n)
 
 					break
 				}
@@ -266,6 +267,20 @@ func (a *aligner) patterns() []ReadPattern {
 	}
 
 	return out
+}
+
+// fewerForks reports whether the call graph fixes root's forks at fewer than
+// n. The reader's forks at the ordinals beyond them have none of root's to
+// join, where a fork that is disabled still posts for the one aligned with it.
+func fewerForks(root *syntax.CallGraphStage, n int) bool {
+	sp := root.Split()
+	if sp == nil {
+		return false
+	}
+
+	forks := knownForks(sp.Source)
+
+	return forks > 0 && forks < n
 }
 
 // readPattern is a ReadPattern being merged, with the element count of the

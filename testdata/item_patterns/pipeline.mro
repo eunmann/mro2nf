@@ -1,6 +1,7 @@
 # A fork reads one output of the instance at its own index and others of
 # every instance: it stages its own big alone, and every name, which is a
-# value.
+# value. ROWS reads each output of the one instance of ONE at one of its forks,
+# the other of which reads none of it.
 filetype txt;
 
 struct Rec(
@@ -27,6 +28,7 @@ stage USE(
 pipeline ITEM_PATTERNS(
     in  int[]    xs,
     out string[] seen,
+    out string[] rows,
 )
 {
     map call MK(
@@ -39,8 +41,19 @@ pipeline ITEM_PATTERNS(
         recs  = MK.rec.name,
     )
 
+    map call MK as ONE(
+        x = split [7],
+    )
+
+    map call USE as ROWS(
+        one   = null,
+        names = split [ONE.name, ONE.rec.name],
+        recs  = [],
+    )
+
     return (
         seen = USE.seen,
+        rows = ROWS.seen,
     )
 }
 
