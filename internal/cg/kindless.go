@@ -10,10 +10,10 @@ import (
 	"github.com/martian-lang/martian/martian/syntax"
 )
 
-// A map call over what a sub-pipeline returns, which a stage's flag may
-// disable, has a source Martian gives no kind, an array's or a map's
+// A map call over what a sub-pipeline or a stage returns, which a stage's
+// flag may disable, has a source Martian gives no kind, an array's or a map's
 // (syntax/ref_expression.go RefExp.CallMode), so core cannot expand its forks
-// (core/fork.go expandForkFromObj) once the sub-pipeline ran. Where the flag
+// (core/fork.go expandForkFromObj) once the collection is there. Where the flag
 // is on, the call has none, and a stage reads what it gathers as null, but
 // core gives the pipeline outs no value for it.
 
@@ -108,8 +108,9 @@ func (r *resolver) unexpanded(root *syntax.CallGraphStage, outer Fork, err error
 }
 
 func kindlessForks(root *syntax.CallGraphStage) error {
-	return fmt.Errorf("%w: %s maps over what a sub-pipeline returns that a stage's output can disable, and Martian cannot expand its forks once that ran; call %s within that sub-pipeline, or pass the collection through a stage and map over what that returns",
-		ErrShapeUnsupported, root.Fqid, root.Call().Id)
+	return fmt.Errorf("%w: %s maps over what a call returns that a stage's output can disable, and Martian cannot expand its forks once that ran; "+
+		"call both in one sub-pipeline and disable that, or pass the collection through a stage and map over what that returns",
+		ErrShapeUnsupported, root.Fqid)
 }
 
 // launchFlag counts the forks of gate, a disable binding: those the launch

@@ -15,6 +15,7 @@ func kindless(call, ret string) string {
 	return `stage FLAG(in bool v, out bool off, src py "stages/flag",)
 stage LIST(in int[] xs, out int[] xs, src py "stages/list",)
 stage WORK(in int x, out int y, src py "stages/work",)
+stage KEYS(out map<int> xs, src py "stages/keys",)
 pipeline SRC(in int[] xs, out int[] xs,)
 {
     call LIST(xs = self.xs,)
@@ -39,9 +40,9 @@ call TOP(xs = [1, 2], f = false, g = true, gs = [true, true],)
 `
 }
 
-// TestKindlessSource: PLAN refuses a call over what a sub-pipeline that a
-// stage's flag disables returns only where no run finishes: the call runs,
-// and the pipeline returns what it gathers. A run of any other is right where
+// TestKindlessSource: PLAN refuses a call over what a sub-pipeline or a stage
+// that a stage's flag disables returns only where no run finishes: the call
+// runs, and the pipeline returns what it gathers. A run of any other is right where
 // the flag is on. Where it is off, the post that holds the collection fails,
 // naming the call, but for a call the launch disables, of which it writes no
 // fork.
@@ -52,6 +53,7 @@ func TestKindlessSource(t *testing.T) {
 		gated  = "call SUB(xs = SRC.xs, off = false,) using (disabled = G.off,)"
 		rows   = "map call SUB(xs = SRC.xs, off = split self.gs,)"
 		direct = "map call WORK as W(x = split SRC.xs,)"
+		keyed  = "call KEYS() using (disabled = F.off,) map call WORK as W(x = split KEYS.xs,)"
 	)
 
 	enabled := map[string]string{"g": "false"}
@@ -59,7 +61,7 @@ func TestKindlessSource(t *testing.T) {
 	for _, tc := range []struct {
 		name, call, ret, root string
 		args                  map[string]string
-		refused, runs         bool
+		refused, keyed, runs  bool
 	}{
 		{name: "disabled by the entry", call: entry, ret: "[SUB.ys]", root: "TOP.SUB.W", runs: true},
 		{name: "enabled by the entry", call: entry, ret: "[SUB.zs]", root: "TOP.SUB.W", args: enabled},
@@ -72,6 +74,8 @@ func TestKindlessSource(t *testing.T) {
 		{name: "at no row, returned", call: rows, ret: "SUB.ys", root: "TOP.SUB.W", args: map[string]string{"gs": "[]"}, runs: true},
 		{name: "not gated", call: direct, ret: "[[1]]", root: "TOP.W"},
 		{name: "not gated, returned", call: direct, ret: "[W.y]", root: "TOP.W", refused: true},
+		{name: "a stage's map, not gated", call: keyed, ret: "[[1]]", root: "TOP.W", keyed: true},
+		{name: "a stage's map, disabled by the entry", call: keyed + " using (disabled = self.g,)", ret: "[[1]]", root: "TOP.W", keyed: true, runs: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g, err := plannedCall(t, kindless(tc.call, tc.ret), tc.args)
@@ -83,12 +87,17 @@ func TestKindlessSource(t *testing.T) {
 
 			f := &fixture{t: t, g: g, dir: t.TempDir()}
 
+			collection := f.outs("TOP.SRC.LIST", nil, `{"xs":[1,2]}`)
+			if tc.keyed {
+				collection = f.outs("TOP.KEYS", nil, `{"xs":{"a":1}}`)
+			}
+
 			for _, post := range []struct {
 				name, outs string
 				runs       bool
 			}{
 				{"the post of the flag, on", f.outs("TOP.F", nil, `{"off":true}`), true},
-				{"the post of the collection", f.outs("TOP.SRC.LIST", nil, `{"xs":[1,2]}`), tc.runs},
+				{"the post of the collection", collection, tc.runs},
 			} {
 				forks := f.next("forks")
 				err := g.Post(postedSpec(t, g, post.outs, forks))

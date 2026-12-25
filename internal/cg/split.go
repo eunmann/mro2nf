@@ -159,7 +159,7 @@ type indexed struct {
 
 // indexedOf decodes v as the collection a split of mode forks over: an
 // array, or a map for a map call. Its indices are those core ranges a fork
-// over it by (mrcore.ForkRange).
+// over it by (mrcore.ForkRange), which fails on one of another mode.
 func indexedOf(v json.Marshaler, mode syntax.CallMode) (indexed, error) {
 	raw, err := marshal(v)
 	if err != nil {
@@ -174,7 +174,7 @@ func indexedOf(v json.Marshaler, mode syntax.CallMode) (indexed, error) {
 		if err := json.Unmarshal(raw, &c.m); err != nil {
 			return indexed{}, fmt.Errorf("decode map collection: %w", err)
 		}
-	default:
+	case mode == syntax.ModeArrayCall:
 		if err := json.Unmarshal(raw, &c.arr); err != nil {
 			return indexed{}, fmt.Errorf("decode array collection: %w", err)
 		}
