@@ -87,7 +87,7 @@ func TestChangesFilter(t *testing.T) {
 		{name: "cdk", changed: []string{"deploy/awsbatch-cdk/lib/stack.ts", "deploy/awsbatch-cdk/package-lock.json"}, code: "false", cdk: "true"},
 		{name: "cdk_removed", removed: []string{"deploy/awsbatch-cdk/lib/old.ts"}, code: "false", cdk: "true"},
 		{name: "cdk_go_module", changed: []string{"deploy/awsbatch-cdk/go.mod"}, code: "true", cdk: "true"},
-		{name: "unread", changed: []string{".github/dependabot.yml", ".gitignore", "scripts/aws/perf/cp.py"}, code: "false", cdk: "false"},
+		{name: "unread", changed: []string{".github/dependabot.yml", ".gitignore"}, code: "false", cdk: "false"},
 		{name: "normcmp", changed: []string{"scripts/aws/normcmp.py"}, code: "true", cdk: "false"},
 		{name: "go", changed: []string{"internal/cg/plan.go"}, code: "true", cdk: "false"},
 		{name: "mixed", changed: []string{"docs/usage.md", "deploy/awsbatch-cdk/lib/stack.ts", "go.sum"}, code: "true", cdk: "true"},
@@ -167,7 +167,7 @@ func TestCDKJobCoversSkippedTests(t *testing.T) {
 var (
 	// skippedPathReader matches a Go string naming a path the filter lets
 	// skip the code jobs.
-	skippedPathReader = regexp.MustCompile(`"[^"\n]*(?:awsbatch-cdk|dependabot\.yml|aws/perf)[^"\n]*"`)
+	skippedPathReader = regexp.MustCompile(`"[^"\n]*(?:awsbatch-cdk|dependabot\.yml)[^"\n]*"`)
 	testFunc          = regexp.MustCompile(`(?m)^func (Test\w+)\(`)
 )
 

@@ -91,8 +91,7 @@ No CI job runs on AWS. The last live runs are summarized in
 [Compatibility](docs/usage.md#compatibility); their raw data is in the
 example stack's private bucket under `archive/2026-10-aws-validation/`.
 `scripts/aws/normcmp.py` compares an `mrp` `_outs` with a run's
-`pipeline_outs.json`, and [`scripts/aws/perf`](scripts/aws/perf/README.md)
-analyzes a Batch run's critical path.
+`pipeline_outs.json`.
 
 ## CI
 

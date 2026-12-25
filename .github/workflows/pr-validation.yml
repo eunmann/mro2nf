@@ -70,7 +70,7 @@ jobs:
           while IFS= read -r -d '' f; do
             case "$f" in
               *.md | docs/* | .claude/* | LICENSE) ;;
-              .github/dependabot.yml | .gitignore | scripts/aws/perf/*) ;;
+              .github/dependabot.yml | .gitignore) ;;
               deploy/awsbatch-cdk/go.mod | .github/workflows/pr-validation.yml)
                 echo "code and CDK change: $f"; code=true cdk=true ;;
               deploy/awsbatch-cdk/*) echo "CDK change: $f"; cdk=true ;;
