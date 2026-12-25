@@ -1,6 +1,7 @@
 package cg
 
 import (
+	"encoding/json"
 	"errors"
 	"maps"
 	"math"
@@ -416,5 +417,71 @@ call P(xss = [{"a": 1}, {"b": 2, "c": 3}], off = true,)
 	_, err = MakePlan(src, src.Invocation, nil, t.TempDir(), ReadInPlace{Host: true})
 	if !errors.Is(err, mrcore.ErrPanic) || !strings.Contains(err.Error(), "P.C.TWO") {
 		t.Errorf("plan: %v, want %v at P.C.TWO", err, mrcore.ErrPanic)
+	}
+}
+
+// TestPlanNamesTheInput: PLAN's refusal of a launch the project does not
+// hold names each input whose value is a cause, and no other that differs
+// from the transpiled call's.
+func TestPlanNamesTheInput(t *testing.T) {
+	decls, _, _ := strings.Cut(zippedCountMRO, "call P(")
+	twice := decls + `
+pipeline TWICE(
+    in  int    n,
+    in  bool[] a,
+    in  bool[] b,
+    out int    s,
+    out int    t,
+)
+{
+    call P as A(
+        n    = self.n,
+        offs = self.a,
+    )
+
+    call P as B(
+        n    = self.n,
+        offs = self.b,
+    )
+
+    return (
+        s = A.s,
+        t = B.s,
+    )
+}
+
+call TWICE(
+    n = 2,
+    a = [],
+    b = [],
+)
+`
+
+	for _, tc := range []struct {
+		name, mro, want string
+		args            map[string]string
+	}{
+		{"one input", zippedCountMRO, "the value of offs;", map[string]string{"n": "3", "offs": "null"}},
+		{"one of two", twice, "the value of b;", map[string]string{"n": "3", "a": "[true]", "b": "null"}},
+		{"each of two", twice, "the values of a and b;", map[string]string{"n": "3", "a": "null", "b": "null"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src, err := readSource(tc.mro, "pipeline.mro", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			inv := *src.Invocation
+			inv.Args = maps.Clone(inv.Args)
+
+			for k, v := range tc.args {
+				inv.Args[k] = json.RawMessage(v)
+			}
+
+			_, err = MakePlan(src, &inv, nil, t.TempDir(), ReadInPlace{Host: true})
+			if !errors.Is(err, errUncovered) || !strings.Contains(err.Error(), "cannot run with "+tc.want) {
+				t.Errorf("plan: %v, want %v for %s", err, errUncovered, tc.want)
+			}
+		})
 	}
 }

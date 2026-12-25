@@ -921,6 +921,7 @@ with the fixed code. If tasks that succeeded run that code too, leave out
 |---|---|
 | `project transpiled by <build>, mre is <build>` | run the `mre` of the build that transpiled the project (`PATH`, `--mro2nf_mre`, or that release's runtime image), or transpile again |
 | `the node compiles to another spec than the run's plan holds` | the `.mro` or the image's code changed since the transpile: transpile again and rebuild the image |
+| `this project cannot run with the value of <input>` or `the invocation's call graph is not within the transpiled one` | the launch value, often a null, an empty list or a flag, changes which stages fork: pass one shaped like the value in the call the project was transpiled from |
 | `load call graph: read invocation: open <path>: no such file or directory` | the task cannot see the code at its transpile-time path: `COPY` it there in the image |
 | `entry override of a non-scalar type cannot be a string` | pass the array, map or struct in a `-params-file` |
 | `entry override of a split input must be {"split": [...]} or {"split": {...}}` | pass the split input in Martian's split form |

@@ -60,11 +60,9 @@ func TestWitnessCoversFlagSets(t *testing.T) {
 	}
 }
 
-// TestWitnessReadsOnlyPostedCounts: a map call zipping W's rows with the
-// entry's flags gives W's forks their number, but for null flags; only then
-// does SUM read W's count, which no stage of the project posts.
-func TestWitnessReadsOnlyPostedCounts(t *testing.T) {
-	src, err := readSource(shapeDecls+`
+// zippedCountMRO zips the rows of a mapped stage W with the entry's flags,
+// which null leave the number of ROW's forks to a stage.
+const zippedCountMRO = shapeDecls + `
 stage W(
     in  int   n,
     out int[] xs,
@@ -93,12 +91,13 @@ pipeline ROW(
 }
 
 pipeline P(
+    in  int    n,
     in  bool[] offs,
     out int    s,
 )
 {
     call LIST(
-        n = 2,
+        n = self.n,
     )
 
     map call W(
@@ -120,9 +119,16 @@ pipeline P(
 }
 
 call P(
+    n    = 2,
     offs = [],
 )
-`, "pipeline.mro", nil)
+`
+
+// TestWitnessReadsOnlyPostedCounts: a map call zipping W's rows with the
+// entry's flags gives W's forks their number, but for null flags; only then
+// does SUM read W's count, which no stage of the project posts.
+func TestWitnessReadsOnlyPostedCounts(t *testing.T) {
+	src, err := readSource(zippedCountMRO, "pipeline.mro", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
