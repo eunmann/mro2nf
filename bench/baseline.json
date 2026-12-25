@@ -233,23 +233,23 @@
   "rowmembers_w4": {
     "refs": 12,
     "plumbing_tasks": 2,
-    "tasks": 14,
-    "stage_tasks": 12,
-    "mrp_jobs": 12,
-    "processes": 6,
+    "tasks": 16,
+    "stage_tasks": 14,
+    "mrp_jobs": 14,
+    "processes": 8,
     "multiplier": 0.75,
-    "wchar_bytes": 3221606,
+    "wchar_bytes": 3578777,
     "restaged_bytes": 0
   },
   "rowmembers_w8": {
     "refs": 20,
     "plumbing_tasks": 2,
-    "tasks": 22,
-    "stage_tasks": 20,
-    "mrp_jobs": 20,
-    "processes": 6,
+    "tasks": 24,
+    "stage_tasks": 22,
+    "mrp_jobs": 22,
+    "processes": 8,
     "multiplier": 0.625,
-    "wchar_bytes": 5752217,
+    "wchar_bytes": 6108569,
     "restaged_bytes": 0
   },
   "split_c16": {

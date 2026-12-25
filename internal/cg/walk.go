@@ -181,9 +181,8 @@ func (w *bindingWalk) countReads(x *syntax.MergeExp, ctx []splitCtx) {
 }
 
 // rootReads is countReads of root's forks at the indices constraint fixes.
-// Where another map call gathers the collection they come from, it visits
-// what counting that call's forks reads too, which number them where a gate
-// disables both and neither posts any.
+// Where another map call gathers the collection they come from, they are as
+// many as that call's, whose count it visits in place of the collection.
 func (w *bindingWalk) rootReads(root *syntax.CallGraphStage, constraint *syntax.RefExp, ctx []splitCtx) {
 	fixed := map[*syntax.CallStm]syntax.CollectionIndex{}
 	if constraint != nil {
@@ -198,14 +197,16 @@ func (w *bindingWalk) rootReads(root *syntax.CallGraphStage, constraint *syntax.
 
 		at := constrained(r.ref, fixed)
 
-		if own, ok := w.g.countedBy(root, r); ok && w.count != nil {
-			w.count(own, at, in)
-		} else {
-			w.visit(readRef{exp: at}, in)
+		own, counted := w.g.countedBy(root, r)
+		by := w.g.forksAs(root.Split(), r.ref)
 
-			if by := w.g.forksAs(root.Split(), r.ref); !r.gate && by != nil {
-				w.rootReads(by, constraint, in)
-			}
+		switch {
+		case counted && w.count != nil:
+			w.count(own, at, in)
+		case !r.gate && by != nil && w.count != nil:
+			w.rootReads(by, constraint, in)
+		default:
+			w.visit(readRef{exp: at}, in)
 		}
 	}
 }

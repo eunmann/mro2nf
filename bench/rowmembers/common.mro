@@ -6,7 +6,9 @@ filetype txt;
 # a USE reads one file and the two structs' ids, so its task stages that file
 # alone, though WHOLE's stages every one of both. Run at two widths
 # (pipeline_w4.mro, pipeline_w8.mro): plumbing tasks must be identical at both,
-# and no USE task may stage more at the wider one.
+# and no USE task may stage more at the wider one. TALLY gathers what a map
+# call over A's structs returns of them, no file: it takes their count alone,
+# and stages none.
 
 struct REC(
     int   id,
@@ -38,6 +40,28 @@ stage WHOLE(
     src py  "stages/whole",
 )
 
+stage TALLY(
+    in  int[] ids,
+    out int   n,
+    src py    "stages/tally",
+)
+
+pipeline EACH(
+    in  REC rec,
+    out int id,
+    out int n,
+)
+{
+    call TALLY(
+        ids = [1],
+    )
+
+    return (
+        id = self.rec.id,
+        n  = TALLY.n,
+    )
+}
+
 pipeline ROW(
     in  REC   own,
     in  REC   other,
@@ -65,6 +89,7 @@ pipeline ROW(
 pipeline GRID(
     in  int   n,
     out ROW[] rows,
+    out int   ids,
 )
 {
     call MKROWS as A(
@@ -80,7 +105,16 @@ pipeline GRID(
         other = split B.recs,
     )
 
+    map call EACH(
+        rec = split A.recs,
+    )
+
+    call TALLY(
+        ids = EACH.n,
+    )
+
     return (
         rows = ROW,
+        ids  = TALLY.n,
     )
 }

@@ -2,6 +2,7 @@ package cg
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -65,6 +66,82 @@ func (g *Graph) countedBy(root *syntax.CallGraphStage, r countRead) (*syntax.Cal
 	outer := fqids(g.outerRoots(own))
 
 	return own, !slices.ContainsFunc(st.ForkRoots(), func(x *syntax.CallGraphStage) bool { return !slices.Contains(outer, x.Fqid) })
+}
+
+// addCountedRoots adds to the graph's roots each map call no stage is forked
+// on whose forks a stage's binding gathers, a sub-pipeline whose outs none of
+// its own stages fork, and one stage's post can count: its reader is given
+// their count, not the collection. Of any other it reads the collection.
+func (g *Graph) addCountedRoots() {
+	for _, fqid := range slices.Sorted(maps.Keys(g.stages)) {
+		st := g.stages[fqid]
+
+		for _, b := range g.typedBindings(st) {
+			eachMerge(b.exp, func(x *syntax.MergeExp) {
+				root, ok := g.mergeCounted(x, st.ForkRoots())
+				if !ok || g.roots[root.Fqid] != nil {
+					return
+				}
+
+				if outer, ok := g.countable(root); ok {
+					g.roots[root.Fqid], g.splitRoots[root.Split()], g.outer[root.Fqid] = root, root, outer
+					g.counts[root.Split()] = g.countSplit(root.Split())
+				}
+			})
+		}
+	}
+}
+
+// countable are the outer roots of root, a map call no stage is forked on,
+// and whether the post of one stage, forked on no other, can count its forks.
+func (g *Graph) countable(root *syntax.CallGraphStage) (syntax.ForkRootList, bool) {
+	sp := root.Split()
+	if sp == nil || sp.Source.KnownLength() {
+		return nil, false
+	}
+
+	c := g.countSplit(sp)
+	if len(c.stages) != 1 || c.static || c.joint {
+		return nil, false
+	}
+
+	deps := map[*syntax.CallStm]bool{}
+	splitCalls(sp.Value, deps)
+	delete(deps, root.Call())
+
+	var outer syntax.ForkRootList
+
+	for _, r := range g.stages[c.stages[0]].ForkRoots() {
+		if deps[r.Call()] {
+			outer = append(outer, r)
+		} else {
+			return nil, false
+		}
+	}
+
+	return outer, len(outer) == len(deps)
+}
+
+// eachMerge calls fn with each merge in e.
+func eachMerge(e syntax.Exp, fn func(*syntax.MergeExp)) {
+	switch x := e.(type) {
+	case *syntax.MergeExp:
+		fn(x)
+		eachMerge(x.Value, fn)
+	case *syntax.SplitExp:
+		eachMerge(x.Value, fn)
+	case *syntax.DisabledExp:
+		eachMerge(x.Disabled, fn)
+		eachMerge(x.Value, fn)
+	case *syntax.ArrayExp:
+		for _, v := range x.Value {
+			eachMerge(v, fn)
+		}
+	case *syntax.MapExp:
+		for _, k := range slices.Sorted(maps.Keys(x.Value)) {
+			eachMerge(x.Value[k], fn)
+		}
+	}
 }
 
 // indexCounted are the roots whose counts a stage node reads, or the driver,

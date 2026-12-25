@@ -148,6 +148,8 @@ func graphOf(ast *syntax.Ast, name string, mroPaths []string) (*Graph, error) {
 		}
 	}
 
+	g.addCountedRoots()
+
 	g.rowFed = g.indexRowFed()
 	g.partnered = g.indexPartners()
 
