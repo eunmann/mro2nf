@@ -283,9 +283,10 @@ files and records with `mrp`'s modes.
   args, chunk definitions and chunk outs name it.
 - **Linked args.** A task links its args' leaves below its args directory
   rather than copying them.
-- **Shapes.** An object store keeps no empty directory or dangling link, and a
-  link to a directory that holds it has no finite copy, so a bundle records
-  them beside the leaf and each reader restores them.
+- **Shapes.** An object store keeps no empty directory, dangling link, named
+  pipe or socket, and a link to a directory that holds it has no finite copy,
+  so a bundle records them beside the leaf and each reader restores them. No
+  task opens a pipe or a device, whose read may never end.
 - **Confinement.** A stage may name in its outputs a file it did not write and
   was not given, such as a path it read from a config file. Where every task
   sees the host's files, that file stays the path it is, as under `mrp`. One

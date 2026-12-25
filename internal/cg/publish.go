@@ -943,15 +943,29 @@ func (p *pipestance) source(at, rel string, d fs.DirEntry) (placedSource, bool, 
 	case info.IsDir():
 		return src, true, p.reachesAll(at, rel)
 	default:
-		return src, false, nil
+		return src, false, refuseSpecial(info.Mode(), rel)
 	}
 }
 
-// reachesAll fails on a link below the placed dir at at, rel in outs/,
-// that no copy can hold: one the dir came with (refuseStageLink), or the
-// one PostProcess leaves, reaching nothing, where it moved out an entry the
-// pipeline outs publish apart from the dir. The dir is PostProcess's link to
-// it for a Linked dir.
+// refuseSpecial fails on the entry of mode, rel in outs/, a stage's or the
+// run's input, that is a named pipe, a socket or a device, for each of which
+// shim.CopyShape places a pipe: the run publishes copies, and one of a pipe
+// nobody writes to never ends.
+func refuseSpecial(mode fs.FileMode, rel string) error {
+	if mode.IsRegular() || mode.IsDir() {
+		return nil
+	}
+
+	return fmt.Errorf("%w: outs/%s is a named pipe, a socket or a device; "+
+		"mrp publishes it as it is and succeeds, but the run publishes copies, and it has none (keep it out of what the pipeline returns)",
+		errUnpublished, rel)
+}
+
+// reachesAll fails on an entry below the placed dir at at, rel in outs/,
+// that no copy can hold: a pipe, socket or device (refuseSpecial), a link the
+// dir came with (refuseStageLink), or the one PostProcess leaves, reaching
+// nothing, where it moved out an entry the pipeline outs publish apart from
+// the dir. The dir is PostProcess's link to it for a Linked dir.
 func (p *pipestance) reachesAll(at, rel string) error {
 	root, err := filepath.EvalSymlinks(at)
 	if err != nil {
@@ -959,11 +973,15 @@ func (p *pipestance) reachesAll(at, rel string) error {
 	}
 
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.Type()&fs.ModeSymlink == 0 {
+		if err != nil {
 			return err
 		}
 
 		at := rel + filepath.ToSlash(strings.TrimPrefix(path, root))
+
+		if d.Type()&fs.ModeSymlink == 0 {
+			return refuseSpecial(d.Type(), at)
+		}
 
 		if _, err := os.Stat(path); err != nil {
 			return p.danglingLink(path, at, err)

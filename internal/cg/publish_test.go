@@ -581,6 +581,88 @@ call P(d = "`+given+`",)
 	}
 }
 
+// TestWriteOutsRefusesAStagePipe: a published directory holding a named pipe
+// its stage wrote fails the pipeline outs, naming the pipe, as the run would
+// wait for ever to copy it.
+func TestWriteOutsRefusesAStagePipe(t *testing.T) {
+	for name, skeletons := range stagings() {
+		t.Run(name, func(t *testing.T) {
+			r, _ := newDirRun(t, skeletons, func(d string) {
+				writeFileOf(t, filepath.Join(d, "real.txt"), "real")
+
+				if err := syscall.Mkfifo(filepath.Join(d, "pipe"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			})
+
+			requireRefusesPipe(t, "outs/d/pipe", r.writeOuts(stagedLocations(r)))
+		})
+	}
+}
+
+// TestWriteOutsRefusesAGivenPipe: so does a pipe or a device the run was
+// given, as the output, in a directory or by a link.
+func TestWriteOutsRefusesAGivenPipe(t *testing.T) {
+	given := t.TempDir()
+	pipe, link := filepath.Join(given, "pipe"), filepath.Join(t.TempDir(), "link")
+
+	if err := errors.Join(syscall.Mkfifo(pipe, 0o600), os.Symlink(pipe, link)); err != nil {
+		t.Fatal(err)
+	}
+
+	for in, want := range map[string]string{given: "outs/d/pipe", pipe: "outs/d", link: "outs/d", "/dev/ptmx": "outs/d"} {
+		t.Run(in, func(t *testing.T) {
+			r := newRun(t, `pipeline P(in path d, out path d,)
+{
+    return (d = self.d,)
+}
+call P(d = "`+in+`",)
+`)
+
+			t.Chdir(t.TempDir())
+			requireRefusesPipe(t, want, r.g.WriteOuts(OutsSpec{Work: "work", Manifest: "publish.json", OutsJSON: "pipeline_outs.json"}))
+		})
+	}
+}
+
+func requireRefusesPipe(t *testing.T, at string, err error) {
+	t.Helper()
+
+	if want := at + " is a named pipe, a socket or a device"; !errors.Is(err, errUnpublished) || !strings.Contains(err.Error(), want) {
+		t.Errorf("pipeline outs: %v, want %v saying %q", err, errUnpublished, want)
+	}
+}
+
+// TestWriteOutsPublishesTheNullDevice: an output that is the null device, by
+// any path, is published as the empty file it reads as.
+func TestWriteOutsPublishesTheNullDevice(t *testing.T) {
+	given := t.TempDir()
+	link := filepath.Join(given, "none.txt")
+
+	if err := os.Symlink("/dev/null", link); err != nil {
+		t.Fatal(err)
+	}
+
+	r := newRun(t, `pipeline P(in file dev, in file link, in path d, out file dev, out file link, out path d,)
+{
+    return (dev = self.dev, link = self.link, d = self.d,)
+}
+call P(dev = "/dev/null", link = "`+link+`", d = "`+given+`",)
+`)
+
+	t.Chdir(t.TempDir())
+
+	if err := r.g.WriteOuts(OutsSpec{Work: "work", Manifest: "publish.json", OutsJSON: "pipeline_outs.json"}); err != nil {
+		t.Fatal(err)
+	}
+
+	publishManifest(t, "publish.json", "results", func(src string) string { return src })
+
+	if d := cmp.Diff(map[string]string{"dev": "", "link": "", "d/none.txt": ""}, publishedFiles(t, "results")); d != "" {
+		t.Errorf("published tree (-want +got):\n%s", d)
+	}
+}
+
 // TestWriteOutsHoldsHostFilesBytes: OUTS copies a file no task wrote by its
 // bytes, so what the run publishes stays right whatever it publishes over the
 // file, one a given dir's link leads to included; and it leaves the file
