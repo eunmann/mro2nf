@@ -778,6 +778,10 @@ nextflow run main.nf -profile docker --mro2nf_image <image> \
   symlink to a file outside, and a directory in which anything changed since
   the stage began, whoever changed it: do not return one that something else is
   writing to.
+- A stage that returns its own directory holding a link to its input can leave a
+  hard link to that input in `work/`. A run at the same time that names the
+  input then may not find the files beside it, and an edit of the input in place
+  changes the copy a later `-resume` reads.
 
 ### Companion files
 
