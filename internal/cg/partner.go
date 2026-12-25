@@ -156,7 +156,10 @@ func (p partner) dir() string {
 
 // tokens name the indices path alike in a partner's element dirs and in its
 // consumers' forks: the IndexToken of each, the outermost collection's
-// first.
+// first. They need no PathName, whose hash the driver, which joins tokens
+// of its own, could not match: Martian compiles no map within a map, so at
+// most one is a key's, and takes twice the time and memory for each map call
+// nested in another, so the rest are few (TestIndexNamesFit).
 func tokens(path []syntax.CollectionIndex) string {
 	out := make([]string, len(path))
 	for i, ix := range path {
