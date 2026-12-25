@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/eunmann/mro2nf/internal/types"
@@ -68,7 +69,7 @@ func NewStaged(names ...string) (Staged, error) {
 // alone (refs/<n>/f/<ordinal>/), only where no item the task stages holds
 // it.
 func (s Staged) Leaves() (Refs, error) {
-	r := Refs{leaves: map[string]string{}}
+	r := Refs{leaves: map[string]string{}, records: map[string]string{}}
 
 	ordinals, err := s.ordinals()
 	if err != nil {
@@ -88,41 +89,105 @@ func (s Staged) Leaves() (Refs, error) {
 // wrote, by the path it names dir by: a bundle the task writes after names
 // a leaf of the same origin by reference to the bundle it lies in, so its
 // file is written, and uploaded from an object-store work dir, once. A
-// post's fork and partner elements name the files of its outs this way.
+// post's fork and partner elements name the files of its outs this way, and
+// a split's chunk defs those of the defs before them (OwnBundle).
 func (s Staged) Own(dir string) (Staged, error) {
-	ordinals, err := ordinalsBelow(dir)
+	bundles, err := entriesOf(dir)
 	if err != nil {
 		return Staged{}, fmt.Errorf("own leaves %s: %w", dir, err)
 	}
 
-	own := maps.Clone(s.own)
-	if own == nil {
-		own = map[string]Ref{}
+	s = s.owning()
+
+	for _, b := range bundles {
+		if err := s.OwnBundle(b); err != nil {
+			return Staged{}, err
+		}
+	}
+
+	return s, nil
+}
+
+// OwnBundle adds the leaves of one more bundle the task wrote, by the path
+// it names it by, to those of s, which Own returned, in place, so a task
+// writing many bundles reads each once.
+func (s Staged) OwnBundle(bundle string) error {
+	ordinals, err := ordinalsIn(bundle)
+	if err != nil {
+		return fmt.Errorf("own leaves %s: %w", bundle, err)
 	}
 
 	for _, ordinal := range ordinals {
-		if !ordinalDir.MatchString(filepath.Base(ordinal)) {
-			continue
-		}
-
-		o, recorded, err := readOrdinalOrigin(ordinal)
-		if err != nil {
-			return Staged{}, fmt.Errorf("own leaf %s: %w", ordinal, err)
-		}
-
-		if !recorded {
-			return Staged{}, fmt.Errorf("%w: %s", errUnrecordedOrdinal, ordinal)
-		}
-
-		if _, ok := own[o.record()]; !ok {
-			bundle := filepath.Base(filepath.Dir(filepath.Dir(ordinal)))
-			own[o.record()] = Ref{Item: path.Join(filepath.ToSlash(dir), bundle), Ordinal: path.Join(bundleFiles, filepath.Base(ordinal))}
+		at := Ref{Item: filepath.ToSlash(bundle), Ordinal: path.Join(bundleFiles, filepath.Base(ordinal))}
+		if err := s.ownLeaf(ordinal, at); err != nil {
+			return err
 		}
 	}
 
-	s.own = own
+	return nil
+}
+
+// OwnArgs is s with the leaves LinkLeaves linked below args that lie in no
+// bundle the task staged: the run's entry files. Every task of a split
+// links the same ones, so a bundle one writes for another names such a leaf
+// by its origin alone, the zero Ref: the driver has no item to stage it
+// from, and the reader finds it among its own args (Refs.OnePath).
+func (s Staged) OwnArgs(args string) (Staged, error) {
+	ordinals, err := ordinalsIn(args)
+	if err != nil {
+		return Staged{}, fmt.Errorf("own args %s: %w", args, err)
+	}
+
+	s = s.owning()
+
+	for _, ordinal := range ordinals {
+		_, linked, err := readLink(ordinal)
+		if err != nil {
+			return Staged{}, err
+		}
+
+		if linked {
+			continue
+		}
+
+		if err := s.ownLeaf(ordinal, Ref{}); err != nil {
+			return Staged{}, err
+		}
+	}
 
 	return s, nil
+}
+
+// owning is s with a set of owned leaves no other Staged shares.
+func (s Staged) owning() Staged {
+	own := make(map[string]Ref, len(s.own))
+	maps.Copy(own, s.own)
+	s.own = own
+
+	return s
+}
+
+// ownLeaf adds the leaf in the ordinal dir at ordinal, which at names,
+// unless s owns one of its origin.
+func (s Staged) ownLeaf(ordinal string, at Ref) error {
+	if !ordinalDir.MatchString(filepath.Base(ordinal)) {
+		return nil
+	}
+
+	o, recorded, err := readOrdinalOrigin(ordinal)
+	if err != nil {
+		return fmt.Errorf("own leaf %s: %w", ordinal, err)
+	}
+
+	if !recorded {
+		return fmt.Errorf("%w: %s", errUnrecordedOrdinal, ordinal)
+	}
+
+	if _, ok := s.own[o.record()]; !ok {
+		s.own[o.record()] = at
+	}
+
+	return nil
 }
 
 // ordinals are the absolute paths below the items s holds, items in the
@@ -320,6 +385,9 @@ func WriteItem(dir string, payload map[string]any, params []*syntax.StructMember
 		return nil, err
 	}
 
+	// A leaf of the task's args lies in no item (Staged.OwnArgs).
+	refs = slices.DeleteFunc(refs, func(r Ref) bool { return r == Ref{} })
+
 	return refs, writeSkeleton(dir)
 }
 
@@ -382,9 +450,60 @@ func cutRef(s string) (Origin, bool) {
 }
 
 // Refs are the whole bundle leaves a task staged, by origin, among which a
-// reference resolves.
+// reference resolves. records are the origins of all of them, by path, and
+// where one is set, a leaf a bundle holds itself resolves by its origin too
+// (OnePath).
 type Refs struct {
-	leaves map[string]string
+	leaves, records map[string]string
+	one             bool
+}
+
+// OnePath is r reading each file at one path, whichever bundles hold or
+// name it, as mrp passes a job one path for a file its args, its chunk def
+// and its chunks' outs all name: its link below args, the dir LinkLeaves
+// linked the job's args in, or else the first leaf of its origin the task
+// staged.
+func (r Refs) OnePath(args string) (Refs, error) {
+	abs, err := filepath.Abs(args)
+	if err != nil {
+		return Refs{}, fmt.Errorf("args leaves %s: %w", args, err)
+	}
+
+	ordinals, err := ordinalsIn(abs)
+	if err != nil {
+		return Refs{}, fmt.Errorf("args leaves %s: %w", args, err)
+	}
+
+	out := Refs{leaves: map[string]string{}, records: map[string]string{}, one: true}
+	for _, ordinal := range ordinals {
+		if err := out.index(ordinal); err != nil {
+			return Refs{}, err
+		}
+	}
+
+	maps.Copy(out.records, r.records)
+
+	for record, at := range r.leaves {
+		if _, ok := out.leaves[record]; !ok {
+			out.leaves[record] = at
+		}
+	}
+
+	return out, nil
+}
+
+// held is the path the leaf a bundle holds at the absolute path at is read
+// at.
+func (r Refs) held(at string) string {
+	if !r.one {
+		return at
+	}
+
+	if first, ok := r.leaves[r.records[at]]; ok {
+		return first
+	}
+
+	return at
 }
 
 // index records the leaf of the absolute ordinal dir at ordinal under its
@@ -406,8 +525,11 @@ func (r Refs) index(ordinal string) error {
 		return fmt.Errorf("%w: %s", errUnrecordedOrdinal, ordinal)
 	}
 
+	at := filepath.Join(ordinal, filepath.Base(o.Path))
+	r.records[at] = o.record()
+
 	if _, ok := r.leaves[o.record()]; !ok {
-		r.leaves[o.record()] = filepath.Join(ordinal, filepath.Base(o.Path))
+		r.leaves[o.record()] = at
 	}
 
 	return nil

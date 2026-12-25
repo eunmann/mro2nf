@@ -58,9 +58,8 @@ func linesWeight(lines []string) int {
 // pipeline's calls, that of a sub-pipeline call, or a part of a pipeline
 // too large for one (split). It takes the channels its nodes read and do
 // not define, and emits those it defines that a node outside it reads. Its
-// published statement mixes the outs items its units publish for OUTS into
-// one channel, which it emits too, so no workflow mixes more sources than
-// it has units. path is the names of the workflows that lead to it, its own
+// mixes each mix what its units have for OUTS into one channel, which it
+// emits too, so no workflow mixes more sources than its units have. path is the names of the workflows that lead to it, its own
 // last; none for the entry workflow. body is its statements, and wirings
 // the workflows its units' wiring is in where it is too large for one
 // (unwire).
@@ -69,17 +68,46 @@ type scope struct {
 	units        []*unit
 	nodes        []int
 	takes, emits []string
-	published    []string
+	mixes        []mix
 	body         []string
 	wirings      []*wiringScope
 }
 
 func (s *scope) name() string { return s.path[len(s.path)-1] }
 
-// publishedChannel is the channel of a workflow's published statement. It
-// is not "published": Nextflow 26.10 binds that name in every workflow as a
-// Map, and assigning a channel to it fails the run.
-const publishedChannel = "outs_pub"
+// mix is the statement that mixes the sources a workflow's units have for
+// one of OUTS's channels.
+type mix struct{ channel, line string }
+
+// The channels of a workflow's mixes: publishedChannel holds the outs items
+// its units publish, and runsChannel each instance its nodes' first tasks
+// take and each their posting tasks post (HELD). The first is not
+// "published": Nextflow 26.10 binds that name in every workflow as a Map,
+// and assigning a channel to it fails the run.
+const (
+	publishedChannel = "outs_pub"
+	runsChannel      = "node_runs"
+)
+
+// mixed are the channels of s's mixes.
+func (s *scope) mixed() []string {
+	out := make([]string, len(s.mixes))
+	for i, m := range s.mixes {
+		out[i] = m.channel
+	}
+
+	return out
+}
+
+// mixLines are the statements of s's mixes.
+func (s *scope) mixLines() []string {
+	out := make([]string, len(s.mixes))
+	for i, m := range s.mixes {
+		out[i] = m.line
+	}
+
+	return out
+}
 
 // unit is the call of sub-workflow sub or, when sub is nil, node's wiring.
 type unit struct {
@@ -142,13 +170,13 @@ func unpacked(channels []string) ([]string, []string) {
 }
 
 // layout places the nodes' wirings in workflows: the nodes reading each
-// channel, the order each is defined in, and the source of the outs items
-// each node the pipeline outs read publishes.
+// channel, the order each is defined in, and the sources each node has for
+// OUTS's channels, by channel.
 type layout struct {
-	nodes []*wiring
-	users map[string][]int
-	order map[string]int
-	pubs  map[int]string
+	nodes   []*wiring
+	users   map[string][]int
+	order   map[string]int
+	sources map[string]map[int][]string
 }
 
 // scopes lays the nodes' wirings out in the workflows of the pipelines that
@@ -156,7 +184,15 @@ type layout struct {
 // size of each: a pipeline too large for one workflow keeps its processes
 // there (split).
 func (p *project) scopes(nodes []*wiring, plan, outs *wiring) (*scope, error) {
-	l := &layout{nodes: nodes, users: map[string][]int{}, order: map[string]int{}, pubs: p.publications()}
+	runs := make(map[int][]string, len(nodes))
+	for i, w := range nodes {
+		runs[i] = w.runs
+	}
+
+	l := &layout{
+		nodes: nodes, users: map[string][]int{}, order: map[string]int{},
+		sources: map[string]map[int][]string{publishedChannel: p.publications(), runsChannel: runs},
+	}
 
 	for _, d := range plan.defs {
 		l.order[d] = len(l.order)
@@ -312,7 +348,7 @@ func unitNodes(u *unit) []int {
 // alone outgrow one workflow, one of hundreds of direct calls, is cut into
 // parts, whose names its processes then carry.
 func (l *layout) split(s *scope, budget int) {
-	s.published = l.published(s.units)
+	s.mixes = l.mixes(s.units)
 	s.body = s.inline(l)
 
 	if l.weight(s) <= budget {
@@ -325,14 +361,13 @@ func (l *layout) split(s *scope, budget int) {
 
 	s.wirings = nil
 	s.units = l.parts(s, budget)
-	s.published = l.published(s.units)
+	s.mixes = l.mixes(s.units)
 	s.body = s.inline(l)
 }
 
-// weight is s's weight: its statements, its published statement and its
-// takes and emits.
+// weight is s's weight: its statements, its mixes and its takes and emits.
 func (l *layout) weight(s *scope) int {
-	return linesWeight(s.body) + linesWeight(s.published) + portCost*(len(s.takes)+len(s.emits)+len(s.published))
+	return linesWeight(s.body) + linesWeight(s.mixLines()) + portCost*(len(s.takes)+len(s.emits)+len(s.mixes))
 }
 
 // inline is the statements of s's units, a node's wiring or a
@@ -350,33 +385,43 @@ func (s *scope) inline(l *layout) []string {
 	return lines
 }
 
-// published is the statement that mixes the outs items units publish,
-// maxTakes sources at a time: a node's, if the pipeline outs read it, and
-// a sub-workflow's published channel, if it has one. A lone source needs no
-// mix, whose edge Nextflow's DAG would pay for in every pipeline around it.
-func (l *layout) published(units []*unit) []string {
+// mixes are the mixes of a workflow of units, one per channel of OUTS's
+// that any of them has a source for. A lone source needs no mix, whose edge
+// Nextflow's DAG would pay for in every pipeline around it.
+func (l *layout) mixes(units []*unit) []mix {
+	var out []mix
+
+	for _, channel := range []string{publishedChannel, runsChannel} {
+		srcs := l.mixSources(units, channel)
+		if len(srcs) == 0 {
+			continue
+		}
+
+		line := []string{channel + " = " + srcs[0]}
+		for group := range slices.Chunk(srcs[1:], maxTakes) {
+			line = append(line, ".mix("+strings.Join(group, ", ")+")")
+		}
+
+		out = append(out, mix{channel, strings.Join(line, "")})
+	}
+
+	return out
+}
+
+// mixSources are the sources units have for channel: a node's own, and a
+// sub-workflow's mix, if it has one.
+func (l *layout) mixSources(units []*unit, channel string) []string {
 	var srcs []string
 
 	for _, u := range units {
 		if u.sub == nil {
-			if src, ok := l.pubs[u.node]; ok {
-				srcs = append(srcs, src)
-			}
-		} else if len(u.sub.published) > 0 {
-			srcs = append(srcs, u.sub.name()+".out."+publishedChannel)
+			srcs = append(srcs, l.sources[channel][u.node]...)
+		} else if slices.Contains(u.sub.mixed(), channel) {
+			srcs = append(srcs, u.sub.name()+".out."+channel)
 		}
 	}
 
-	if len(srcs) == 0 {
-		return nil
-	}
-
-	var mixes strings.Builder
-	for group := range slices.Chunk(srcs[1:], maxTakes) {
-		mixes.WriteString(".mix(" + strings.Join(group, ", ") + ")")
-	}
-
-	return []string{publishedChannel + " = " + srcs[0] + mixes.String()}
+	return srcs
 }
 
 // parts groups s's units, while they weigh more than budget, into parts of
@@ -386,7 +431,7 @@ func (l *layout) parts(s *scope, budget int) []*unit {
 	units, count := s.units, 0
 
 	for {
-		whole := &scope{units: units, takes: s.takes, emits: s.emits, published: l.published(units)}
+		whole := &scope{units: units, takes: s.takes, emits: s.emits, mixes: l.mixes(units)}
 		whole.body = whole.inline(l)
 
 		if l.weight(whole) <= budget {
@@ -458,7 +503,7 @@ func (l *layout) runs(units []*unit, name func() string) []*unit {
 
 // part is the workflow of a run of units.
 func (l *layout) part(units []*unit) *scope {
-	s := &scope{units: slices.Clone(units), published: l.published(units)}
+	s := &scope{units: slices.Clone(units), mixes: l.mixes(units)}
 	for _, u := range units {
 		s.nodes = append(s.nodes, unitNodes(u)...)
 	}

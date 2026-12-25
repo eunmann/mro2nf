@@ -147,7 +147,11 @@ func (s *stageFlags) stage(ctx context.Context, g *cg.Graph) error {
 		return fmt.Errorf("args: %s is %w", inst.Node, errNotEnabled)
 	}
 
-	if s.run.staged, err = s.run.staged.Watch(s.run.args); err != nil {
+	if s.run.refs, err = s.run.refs.OnePath(s.run.args); err != nil {
+		return fmt.Errorf("stage: %w", err)
+	}
+
+	if s.run.staged, err = s.run.staged.Watch(s.run.args, entryDir); err != nil {
 		return fmt.Errorf("stage: %w", err)
 	}
 

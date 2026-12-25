@@ -218,8 +218,8 @@ func (u *unwiring) arg(r ref) string {
 	return r.expr
 }
 
-// readBeyond are the references of the steps outside run, of s's published
-// statement and of its emits.
+// readBeyond are the references of the steps outside run, of s's mixes and
+// of its emits.
 func (u *unwiring) readBeyond(run []int) []ref {
 	var lines []string
 
@@ -229,5 +229,5 @@ func (u *unwiring) readBeyond(run []int) []ref {
 		}
 	}
 
-	return refsOf(slices.Concat(lines, u.s.published, u.s.emits))
+	return refsOf(slices.Concat(lines, u.s.mixLines(), u.s.emits))
 }

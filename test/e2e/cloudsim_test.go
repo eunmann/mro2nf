@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -183,6 +184,15 @@ func TestCloudSimSplitEmitsNoStagedFile(t *testing.T) {
 	}
 }
 
+// stagedRef is the dir a task's script stages a file by reference in.
+var stagedRef = regexp.MustCompile(` refs/[0-9]+/`)
+
+func countDistinct(names []string) int {
+	slices.Sort(names)
+
+	return len(slices.Compact(names))
+}
+
 // taskDirs are the work dirs of a run's tasks, by their process.
 func taskDirs(t *testing.T, proj string) map[string][]string {
 	t.Helper()
@@ -203,9 +213,14 @@ func taskDirs(t *testing.T, proj string) map[string][]string {
 	return dirs
 }
 
-// filesBelow are the names of the files below dir, in walk order.
+// filesBelow are the names of the files below dir, in walk order, none if
+// dir is missing.
 func filesBelow(t *testing.T, dir string) []string {
 	t.Helper()
+
+	if !fileExists(dir) {
+		return nil
+	}
 
 	var names []string
 
@@ -320,4 +335,67 @@ func bundleMarkers(raw []byte) []string {
 	}
 
 	return rels
+}
+
+// TestCloudSimSplitWritesASharedFileOnce: under copy-staging, with an entry
+// file its tasks stage as copies of their own, as an s3:// one on a run with
+// no mount, SHARD's split writes each file its chunk defs name once, in the
+// first def to name it, and none its args name; each chunk stages by
+// reference the files of other defs its own def names and no other; and the
+// run publishes what one reading the entry file in place does, whose jobs
+// TestMrpDiff compares with mrp's.
+func TestCloudSimSplitWritesASharedFileOnce(t *testing.T) {
+	t.Parallel()
+
+	requireTools(t, "nextflow", "java", "python3")
+
+	reads := writeTestFile(t, filepath.Join(t.TempDir(), "reads.txt"), "reads")
+	runs := map[bool]string{}
+
+	for _, inPlace := range []bool{true, false} {
+		proj := transpile(t, "split_shared_files")
+		writeCloudConfig(t, proj)
+		writeParams(t, proj, map[string]any{"reads": reads})
+
+		if err := runNextflow(t, proj, "-c", "cloud.config", "-params-file", "params.json", "--mro2nf_host_in_place", strconv.FormatBool(inPlace), "-with-trace", "trace.txt"); err != nil {
+			t.Fatal(err)
+		}
+
+		runs[inPlace] = proj
+	}
+
+	if d := cmp.Diff(publishedOutputs(t, runs[true]), publishedOutputs(t, runs[false])); d != "" {
+		t.Errorf("outputs (-entry file in place +staged):\n%s", d)
+	}
+
+	dirs := taskDirs(t, runs[false])
+
+	written := map[string]int{}
+	for _, name := range filesBelow(t, filepath.Join(dirs["SHARD_SPLIT"][0], "chunks")) {
+		written[name]++
+	}
+
+	for name, want := range map[string]int{"shared.txt": 1, "pair.txt": 1, "x.txt": 1, "inner.txt": 1, "own.txt": 5, "f.txt": 0, "reads.txt": 0} {
+		if written[name] != want {
+			t.Errorf("the split's chunk defs hold %d files %s, want %d", written[name], name, want)
+		}
+	}
+
+	byRef := map[string]int{}
+	for _, dir := range dirs["SHARD_MAIN"] {
+		script, err := os.ReadFile(filepath.Join(dir, ".command.sh"))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		_, rest, _ := strings.Cut(string(script), "'chunkout/")
+		chunk, _, _ := strings.Cut(rest, "'")
+		byRef[chunk] = countDistinct(stagedRef.FindAllString(commandRun(t, dir), -1))
+	}
+
+	// Of the defs before its own: inner.txt, then shared.txt, pair.txt and
+	// shared_dir as each names them.
+	if d := cmp.Diff(map[string]int{"chnk0": 0, "chnk1": 1, "chnk2": 2, "chnk3": 4, "chnk4": 3}, byRef); d != "" {
+		t.Errorf("files each chunk stages by reference (-want +got):\n%s", d)
+	}
 }

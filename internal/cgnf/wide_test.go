@@ -115,6 +115,7 @@ func TestEmitBoundsEveryWorkflow(t *testing.T) {
 
 			checkWiring(t, bodies)
 			checkPublished(t, bodies, c.reads)
+			checkRuns(t, bodies)
 
 			d := cmp.Diff(martianNames(t, dir), processNames(t, bodies))
 			if c.parts != strings.Contains(d, `"W0:`) || !c.parts && d != "" {
@@ -505,8 +506,70 @@ func checkPublished(t *testing.T, bodies []workflowBody, n int) {
 	}
 
 	entry := slices.IndexFunc(bodies, func(b workflowBody) bool { return b.name == entryName })
-	if entry < 0 || !slices.Contains(bodies[entry].main, "outs_in = "+publishedChannel+".toList().map { xs -> ordered(xs) }") {
-		t.Errorf("OUTS does not read the entry workflow's published mix")
+	if entry < 0 || !slices.Contains(bodies[entry].main, "outs_in = HELD("+publishedChannel+".toList().map { xs -> ordered(xs) }, "+runsChannel+")") {
+		t.Errorf("OUTS does not read the entry workflow's published mix once its nodes are done")
+	}
+}
+
+// mixPart matches what a mix's statement holds between its sources.
+var mixPart = regexp.MustCompile(`\.mix\(|, |\)`)
+
+// checkRuns checks that OUTS waits for every one of the project's nodes,
+// whether the pipeline outs read it or not: each workflow mixes, once each,
+// the instances every node it calls takes and posts, and the mix of every
+// workflow it calls that calls nodes, and emits the mix.
+func checkRuns(t *testing.T, bodies []workflowBody) {
+	t.Helper()
+
+	for _, b := range bodies {
+		var got, want []string
+
+		for _, l := range b.main {
+			if lhs, rhs := assignment(l); lhs == runsChannel {
+				got = append(got, slices.DeleteFunc(mixPart.Split(rhs, -1), func(s string) bool { return s == "" })...)
+			}
+
+			if m := call.FindStringSubmatch(l); m != nil {
+				want = append(want, runsOf(bodies, b, m[1], m[2])...)
+			}
+		}
+
+		slices.Sort(got)
+		slices.Sort(want)
+
+		if d := cmp.Diff(want, got); d != "" {
+			t.Errorf("%s: workflow %s's mix of its nodes' runs (-want +got):\n%s", b.file, b.name, d)
+		}
+
+		if emits := slices.Contains(b.emits, runsChannel); emits != (len(want) > 0 && b.name != entryName) {
+			t.Errorf("%s: workflow %s calls %d runs and emits their mix: %t", b.file, b.name, len(want), emits)
+		}
+	}
+}
+
+// runsOf are the sources b mixes for its call of name with args: what the
+// first process of a node takes, what its last posts, and the mix of a
+// workflow that has one.
+func runsOf(bodies []workflowBody, b workflowBody, name, args string) []string {
+	if sub, ok := called(bodies, b, name); ok {
+		if slices.Contains(sub.emits, runsChannel) {
+			return []string{name + ".out." + runsChannel}
+		}
+
+		return nil
+	}
+
+	posted := name + ".out.posted"
+
+	switch {
+	case strings.HasSuffix(name, splitPhase):
+		return []string{args}
+	case strings.HasSuffix(name, joinPhase):
+		return []string{posted}
+	case strings.HasSuffix(name, mainPhase) && strings.HasPrefix(args, "n"):
+		return []string{args, posted}
+	default:
+		return nil
 	}
 }
 

@@ -427,6 +427,10 @@ var mrpDiffCases = []mrpDiffCase{
 	// A chunk def over a file input of the stage itself: its main reads the
 	// split's file, from the split's bundle and from a copy of it.
 	{name: "chunk_overrides_input", cloud: true},
+	// A file several chunk defs, the stage's args and chunk outs name is one
+	// file at one path in every job of the split, from the producer's bundle
+	// and from a copy of it.
+	{name: "split_shared_files", cloud: true},
 	// Coverage matrix: file leaves at the split/join chunk boundary — the
 	// region #217 lived in. Nested struct chunk-def, array-of-files chunk-out,
 	// and a directory chunk-out.
@@ -818,6 +822,9 @@ var mrpOutcomeCases = []mrpOutcomeCase{
 	{name: "missing_struct_key", mrp: failedIn(failError, "UP")},
 	// #314: a failing preflight runs alone; its siblings would fail too.
 	{name: "preflight_fail", mrp: failedIn(failAssert, "CHECK")},
+	// A stage the pipeline does not return fails after the one it returns
+	// (TestFailedRunPublishesNothing).
+	{name: "fail_unreturned", mrp: failedIn(failAssert, "QC")},
 	{name: "bad_out_type", mrp: failedIn(failError, "BAD")},
 	// A split returning a chunk resource key of the wrong JSON type fails the
 	// split (#275): a number __special, a string __mem_gb or __threads.

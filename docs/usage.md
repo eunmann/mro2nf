@@ -195,7 +195,8 @@ build [its image](#your-pipelines-image).
 | `work/` | one directory per task, with the job's metadata and logs |
 | `.nextflow/`, `.nextflow.log`, `trace-<timestamp>.txt` | Nextflow's state, log and task trace |
 
-A failed run publishes nothing, and no run clears `results/`: after a failed
+A run publishes only once every stage has finished, so a failed run publishes
+nothing, whichever stage failed. No run clears `results/`: after a failed
 run it still holds the last successful run's outputs, and after a successful
 one also any file only an earlier run published. Trust it only when
 `nextflow run` exits 0, or give each run its own `-output-dir <dir>`.
@@ -553,6 +554,16 @@ twice (`mrp`'s `default_retries`), at the same cpus and memory:
 | 104, 130–145 | the executor killed the task or stopped it at a time limit (137: out of memory) | yes |
 | none (`-` in the trace) | the job began and left no exit code, as on a grid node that died | yes |
 | 1 | a stage exception, or a failed `mre` step | no |
+
+Any other failure ends the run at once. A `-c` config may set another
+`process.errorStrategy`, and whichever it is, a run with a failed stage
+publishes nothing and exits non-zero:
+
+- `'finish'` lets the tasks already running end first, so `-resume` reuses them.
+- `'ignore'` runs every stage that does not need the failed one's outs, then
+  fails.
+
+Either replaces the retries above.
 
 A retry of a stage that deleted its file input may fail before the stage
 runs, where `mrp` runs it (divergence `stage-deletes-input`): Martian

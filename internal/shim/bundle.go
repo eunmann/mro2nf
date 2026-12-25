@@ -277,7 +277,7 @@ func resolveLeaf(s, bundleAbs string, refs Refs) (string, error) {
 	}
 
 	if rel, _, ok := CutMarker(s); ok {
-		return filepath.Join(bundleAbs, rel), nil
+		return refs.held(filepath.Join(bundleAbs, rel)), nil
 	}
 
 	if o, ok := cutRef(s); ok {
@@ -316,6 +316,9 @@ type Opts struct {
 	// ReadAs are the params the bundle's readers take its values as, where
 	// they differ from the writer's: a leaf of any is one of the bundle.
 	ReadAs []*syntax.StructMember
+	// Origins maps the path of a leaf that is the task's own copy of a file
+	// other tasks copy too to the path that identifies the file in each.
+	Origins map[string]string
 }
 
 // LinkLeaves links each file leaf of payload below dir, the files dir of
@@ -323,11 +326,12 @@ type Opts struct {
 // returns payload naming each leaf at its link, as ReadBundle would return
 // it from a bundle at dir. A link points at the file payload names, which
 // the task staged, not a copy of it: a leaf of a staged bundle by its
-// ordinal dir, so its recorded origin comes with it. A leaf under roots
-// stays the path it is. A bundle another task stages must carry its files:
+// ordinal dir, so its recorded origin comes with it. A leaf under opts'
+// Roots stays the path it is, and one its Origins name records the origin
+// they give it. A bundle another task stages must carry its files:
 // WriteItem.
-func LinkLeaves(dir string, payload map[string]any, params []*syntax.StructMember, tbl *types.Table, roots Roots) (json.RawMessage, error) {
-	marked, err := markFiles(leafMarker{dir: dir, roots: roots, link: true, marks: map[string]string{}}, payload, params, tbl)
+func LinkLeaves(dir string, payload map[string]any, params []*syntax.StructMember, tbl *types.Table, opts Opts) (json.RawMessage, error) {
+	marked, err := markFiles(leafMarker{dir: dir, roots: opts.Roots, origins: opts.Origins, link: true, marks: map[string]string{}}, payload, params, tbl)
 	if err != nil {
 		return nil, err
 	}
@@ -400,15 +404,16 @@ func markFiles(m leafMarker, payload map[string]any, params []*syntax.StructMemb
 // path at each (post_process.go moveOutFile, copyOutSymlink), so it is
 // copied or referenced once and every position gets the same marker.
 type leafMarker struct {
-	dir    string
-	conf   *Confinement
-	roots  Roots
-	reads  func(string) bool
-	readAs []*syntax.StructMember
-	link   bool
-	staged Staged
-	refs   *[]Ref
-	marks  map[string]string
+	dir     string
+	conf    *Confinement
+	roots   Roots
+	reads   func(string) bool
+	readAs  []*syntax.StructMember
+	origins map[string]string
+	link    bool
+	staged  Staged
+	refs    *[]Ref
+	marks   map[string]string
 }
 
 // mark copies the file leaf to its own ordinal dir and returns its marker, or
@@ -506,6 +511,10 @@ func (m leafMarker) identify(src, abs string) (string, Origin, error) {
 // a leaf no bundle recorded, or one the task's job changed since, which is
 // another file than its producer's.
 func (m leafMarker) origin(src, abs string, changed bool) (Origin, error) {
+	if o, ok := m.origins[abs]; ok {
+		return Origin{Path: o, Linked: true}, nil
+	}
+
 	if !changed {
 		o, ok, err := enclosingOrigin(abs)
 		if err != nil || ok {

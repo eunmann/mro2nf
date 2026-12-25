@@ -67,6 +67,10 @@ process {
     accelerator = { def s = meta.special ?: ''; def n = s == 'gpu' ? 1 : (s.startsWith('gpu:') && s.substring(4).isInteger() ? s.substring(4) as int : 0); n > 0 ? [request: n] : null }
 }
 
+// A run told to ignore failures (errorStrategy 'ignore') publishes nothing
+// once one task fails, PLAN or OUTS included, so it does not exit 0.
+workflow.failOnIgnore = true
+
 trace {
     enabled = true
     fields  = 'task_id,hash,native_id,name,status,exit,attempt,submit,duration,realtime,%%cpu,peak_rss,peak_vmem,rchar,wchar,workdir'

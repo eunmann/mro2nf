@@ -191,7 +191,12 @@ func (a *argsFlags) spec(g *cg.Graph, out string, refs shim.Refs) (cg.ArgsSpec, 
 		return cg.ArgsSpec{}, fmt.Errorf("args: %w", err)
 	}
 
-	return cg.ArgsSpec{Node: a.node, In: a.in, Values: values, Refs: refs, Forks: forks, Out: out, Log: os.Stderr, Digest: a.digest, EntryFiles: files, Roots: a.roots}, nil
+	origins, err := cg.EntryOrigins(entryDir, files)
+	if err != nil {
+		return cg.ArgsSpec{}, fmt.Errorf("args: %w", err)
+	}
+
+	return cg.ArgsSpec{Node: a.node, In: a.in, Values: values, Refs: refs, Forks: forks, Out: out, Log: os.Stderr, Digest: a.digest, EntryFiles: files, EntryOrigins: origins, Roots: a.roots}, nil
 }
 
 // writeArgs resolves the instance and its args from spec.
@@ -205,6 +210,9 @@ func writeArgs(g *cg.Graph, spec cg.ArgsSpec) (cg.Instance, core.LazyArgumentMap
 }
 
 const leavesUsage = "file of the indices of the run's entry file values the task staged, whitespace-separated, the i-th in entry/<i>/, from 1"
+
+// entryDir is the dir a task stages the entry files it reads below.
+const entryDir = "entry"
 
 // stagedEntryFiles maps the entry file values the file at path lists, which
 // the task staged below entry/, to the paths it reads them at; "" lists
@@ -231,7 +239,7 @@ func stagedEntryFiles(g *cg.Graph, path string) (map[string]string, error) {
 		ids = append(ids, id)
 	}
 
-	files, err := g.StagedEntryFiles("entry", ids)
+	files, err := g.StagedEntryFiles(entryDir, ids)
 	if err != nil {
 		return nil, fmt.Errorf("staged entry files: %w", err)
 	}

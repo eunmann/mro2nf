@@ -284,14 +284,20 @@ func (f *runFlags) bundleOpts(sub string) (shim.Opts, error) {
 // writer writes the bundles a split stage's job, whose metadata dir under
 // the work dir is sub, returns for a later task of the split to stage: the
 // files they name treated as bundleOpts says, but each whole leaf of a
-// bundle the task staged named by reference.
+// bundle the task staged named by reference, and each entry file it staged
+// by its origin, as every task of the split stages it.
 func (f *runFlags) writer(g *cg.Graph, sub string) (itemWriter, error) {
 	opts, err := f.bundleOpts(sub)
 	if err != nil {
 		return itemWriter{}, err
 	}
 
-	return itemWriter{tbl: g.Table(), opts: opts, staged: f.staged}, nil
+	staged, err := f.staged.OwnArgs(f.args)
+	if err != nil {
+		return itemWriter{}, fmt.Errorf("%s: %w", sub, err)
+	}
+
+	return itemWriter{tbl: g.Table(), opts: opts, staged: staged}, nil
 }
 
 // itemWriter writes payloads as bundles another task stages, walking their
@@ -473,9 +479,18 @@ type chunkJSON struct {
 // writeChunksDir writes each chunk def the split returned as a bundle of
 // its args, the files the chunk params name staged or named by reference as
 // w says, named by mrp's chunk name, and the join's resources beside them,
-// and returns the records of the references. The split chose the files, so
-// w's opts confine them.
+// and returns the records of the references. A file several defs name is one
+// file to mrp, and to a join that tells files by path: the first def's
+// bundle holds it, and the others name it there by reference. The split
+// chose the files, so w's opts confine them.
 func writeChunksDir(dir string, defs *core.StageDefs, params []*syntax.StructMember, w itemWriter) ([]string, error) {
+	staged, err := w.staged.Own(dir)
+	if err != nil {
+		return nil, fmt.Errorf("chunks dir: %w", err)
+	}
+
+	w.staged = staged
+
 	var refs []string
 
 	for i, d := range defs.ChunkDefs {
@@ -484,6 +499,10 @@ func writeChunksDir(dir string, defs *core.StageDefs, params []*syntax.StructMem
 		named, err := writeObjectBundle(cd, d.Args, params, w)
 		if err != nil {
 			return nil, err
+		}
+
+		if err := staged.OwnBundle(cd); err != nil {
+			return nil, fmt.Errorf("chunks dir: %w", err)
 		}
 
 		if err := fileio.WriteJSON(filepath.Join(cd, chunkRecord), chunkJSON{Index: i, Count: len(defs.ChunkDefs), Resources: d.Resources}); err != nil {

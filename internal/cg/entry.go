@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -629,6 +630,29 @@ func (g *Graph) StagedEntryFiles(dir string, ids []int) (map[string]string, erro
 		}
 
 		out[leaves[id].Value] = p
+	}
+
+	return out, nil
+}
+
+// EntryOrigins maps the path of each of files, entry file values the task
+// staged below dir (StagedEntryFiles), that is a copy of the task's own to
+// the path that identifies it in every task staging the value: the value,
+// escaped to one path component, and the file's name. Any other is read at
+// the value's own path, which is the same in each.
+func EntryOrigins(dir string, files map[string]string) (map[string]string, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errStagedEntry, err)
+	}
+
+	below := abs + string(filepath.Separator)
+	out := map[string]string{}
+
+	for value, p := range files {
+		if strings.HasPrefix(p, below) {
+			out[p] = filepath.Join(string(filepath.Separator), url.PathEscape(value), filepath.Base(p))
+		}
 	}
 
 	return out, nil

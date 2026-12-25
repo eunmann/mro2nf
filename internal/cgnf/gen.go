@@ -44,7 +44,7 @@ func (p *project) workflows() (map[string]string, error) {
 	files := map[string]string{}
 	addModules(files, root, nodes)
 
-	body := slices.Concat(plan.lines(), root.body, root.published, outs.lines())
+	body := slices.Concat(plan.lines(), root.body, root.mixLines(), outs.lines())
 
 	var b strings.Builder
 
@@ -85,19 +85,10 @@ func addModules(files map[string]string, s *scope, nodes []*wiring) {
 		writeIncludes(&b, u.sub, nodes, u.sub.body)
 		b.WriteString("\n")
 		writeWirings(&b, u.sub)
-		b.WriteString(workflowText(u.sub.name(), u.sub.takes, slices.Concat(u.sub.body, u.sub.published), u.sub.emitted()))
+		b.WriteString(workflowText(u.sub.name(), u.sub.takes, slices.Concat(u.sub.body, u.sub.mixLines()), slices.Concat(u.sub.emits, u.sub.mixed())))
 
 		files[modulePath(u.sub.path)] = b.String()
 	}
-}
-
-// emitted are the channels s emits, the mix of its published items last.
-func (s *scope) emitted() []string {
-	if len(s.published) == 0 {
-		return s.emits
-	}
-
-	return append(slices.Clone(s.emits), publishedChannel)
 }
 
 // writeWirings writes the workflows of s's wiring, which its module holds.
@@ -152,7 +143,7 @@ func writeIncludes(b *strings.Builder, s *scope, nodes []*wiring, body []string)
 
 	var wirings []string
 
-	for _, m := range moduleCall.FindAllStringSubmatch(strings.Join(slices.Concat(body, s.published), "\n"), -1) {
+	for _, m := range moduleCall.FindAllStringSubmatch(strings.Join(slices.Concat(body, s.mixLines()), "\n"), -1) {
 		if name := m[1]; declares("workflow", name) && !slices.Contains(wirings, name) {
 			wirings = append(wirings, name)
 		}
