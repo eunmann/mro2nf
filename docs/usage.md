@@ -746,14 +746,21 @@ nextflow run main.nf -profile docker --mro2nf_image <image> \
     --mro2nf_input_roots /data/fastqs:/refs/GRCh38
 ```
 
-- Each root is an absolute path, separated by `:`. Name the narrowest
-  directories that hold the files: a stage may then return any path below them.
-- The `docker` profile mounts each root read-only at its own path, through
-  `docker.runOptions`; a `-c` config that sets `docker.runOptions` must mount
-  them too. `awsbatch` mounts them from the instance, where every instance must
-  hold them.
+- Each root is an absolute path, separated by `:`, without a comma, quote,
+  backslash or any of ``* ? [ ] { } $ ` ``. Name the narrowest directories that
+  hold the files: a stage may then return any path below them.
+- The `docker` profile mounts each root read-only at its own path, beside your
+  own `docker.runOptions` and `process.containerOptions`. A `withName:` or
+  `withLabel:` selector that sets `containerOptions` replaces the mounts for its
+  processes, so repeat them there.
+- `awsbatch` mounts them from the instance, where every instance must hold
+  them, through `aws.batch.volumes`. A `-c` config that sets the parameter must
+  set `aws.batch.volumes` too, or the run fails at its start. The profile's
+  volumes replace any in `~/.nextflow/config`: name yours in a `-c` config,
+  beside `/mnt/s3` and the roots.
 - An input under a root is read in place, not staged.
-- PLAN refuses a root it sees no file under, or that holds the work directory.
+- The run refuses a root PLAN sees no file under, and one that is, holds or
+  links to a directory holding the work directory.
 - An `s3://` URI in a text file stays a string. A stage that opens files needs
   a path: on `awsbatch` write `/mnt/s3/<bucket>/<key>`.
 - `-resume` keys such a file on its path. Give changed data a new path, or run
@@ -897,7 +904,7 @@ with the fixed code. If tasks that succeeded run that code too, leave out
 | `bucket <bucket> is not mounted at /mnt/s3/<bucket>` | add the bucket to the stack's `mountBuckets`, or pass its `s3://` URI |
 | `a container profile runs every task in params.mro2nf_image` | pass `--mro2nf_image` |
 | `which Nextflow's task stage-in script leaves unquoted` | rename the directory or file ([File names Nextflow cannot stage](#file-names-nextflow-cannot-stage)) |
-| `aws.batch.volumes does not mount <dir>, the value of mro2nf_s3_mount` | pass `--mro2nf_s3_mount` on the command line, or set both in the `-c` config |
+| `aws.batch.volumes does not mount <dir>, a value of <parameter>` | pass `--mro2nf_s3_mount` or `--mro2nf_input_roots` on the command line, or set both in the `-c` config |
 | `Process requirement exceeds available memory` (or `CPUs`) | set the pool with `--mro2nf_localcores` and `--mro2nf_localmem`, or `process.resourceLimits` no larger than the executor's `cpus` and `memory` |
 
 ## Upgrading

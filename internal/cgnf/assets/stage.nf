@@ -330,30 +330,63 @@ def checkPath(String what, path) {
     }
 }
 
-// checkMount fails the run unless aws.batch.volumes, which the awsbatch
-// profile derives from the mro2nf_s3_mount param, mounts root, the param's
-// value: a -c config, read after the profile, changes the param alone.
-def checkMount(root) {
+// checkMount fails the run if dir, a value of the param name, is no dir a
+// container can mount where every task finds it, or aws.batch.volumes, which
+// the awsbatch profile derives from the param, does not mount it: a -c
+// config, read after the profile, changes the param alone.
+def checkMount(String name, String dir) {
+    if (!(dir ==~ '/[^,:\'"`$\\\\*?\\[\\]{}\\x00-\\x1f\\x7f]+') || dir.tokenize('/').any { p -> p in ['.', '..'] } || !dir.tokenize('/')) {
+        error("${name} names '${dir}': pass an absolute directory below /, without a comma, colon, quote, backslash or character a shell expands")
+    }
     def volumes = nextflow.Global.session.config.navigate('aws.batch.volumes')
-    if (!root || !volumes) {
+    if (!volumes || runsDocker()) {
         return
     }
     def paths = ((volumes instanceof List) ? volumes : volumes.toString().tokenize(',')).collect { v -> v.toString().trim().tokenize(':') }.collect { v -> v.size() > 1 ? v[1] : v[0] }
-    if (!paths.any { p -> root == p || root.startsWith(p + '/') }) {
-        error("aws.batch.volumes does not mount ${root}, the value of mro2nf_s3_mount: pass --mro2nf_s3_mount or a -params-file, or set both in the -c config")
+    if (!paths.any { p -> dir == p || dir.startsWith(p + '/') }) {
+        error("aws.batch.volumes does not mount ${dir}, a value of ${name}: pass --${name} or a -params-file, or set both in the -c config")
     }
 }
 
-// checkInputRoots fails the run if roots, the value of mro2nf_input_roots,
-// names no dir a container can mount where every task finds it: the docker
-// and awsbatch profiles write each into the container's mount options. PLAN
-// checks that a task sees each.
-def checkInputRoots(roots) {
+// checkMounts fails the run unless checkMount passes the S3 mount and each
+// dir of roots, the value of mro2nf_input_roots, and if one of those leads
+// to a dir that is or holds workDir, whose tasks' files no root may hold:
+// inside a container PLAN sees the path it is mounted at, not where it
+// leads. PLAN checks that a task sees each root.
+def checkMounts(s3Mount, roots, java.nio.file.Path workDir) {
+    if (s3Mount) {
+        checkMount('mro2nf_s3_mount', s3Mount.toString())
+    }
     (roots ? roots.toString().split(':', -1).toList() : []).each { d ->
-        if (!(d ==~ '/[^,:\'"`$\\\\\\s*?\\[\\]{}\\x00-\\x1f\\x7f]+') || d.tokenize('/').any { p -> p in ['.', '..'] } || !d.tokenize('/')) {
-            error("mro2nf_input_roots names '${d}': pass absolute directories below /, separated by ':', without spaces, commas, quotes or characters a shell expands")
+        checkMount('mro2nf_input_roots', d)
+        def root = java.nio.file.Paths.get(d)
+        if (workDir.fileSystem == root.fileSystem && java.nio.file.Files.exists(root) && workDir.toRealPath().startsWith(root.toRealPath())) {
+            error("mro2nf_input_roots names '${d}', which is or holds the run's work directory, ${workDir.toRealPath()}")
         }
     }
+}
+
+// runsDocker is whether Nextflow itself runs the tasks' containers, under
+// Docker, so takes mounts as container options, not as AWS Batch's volumes.
+def runsDocker() {
+    def config = nextflow.Global.session.config
+    return config.navigate('docker.enabled') && config.navigate('process.executor') != 'awsbatch'
+}
+
+// containerFlags are the containerOptions of a process: those the run's
+// config sets every process, which the process's own directive would
+// otherwise replace, then, under Docker, a read-only mount of each input
+// root at its own path. As the task's directive they read the root a -c
+// config sets, and leave docker.runOptions as the run's configs have it.
+// AWS Batch mounts the roots as volumes.
+def containerFlags(task, Map meta) {
+    def conf = nextflow.Global.session.config.navigate('process.containerOptions')
+    def own = (conf instanceof Closure) ? conf.cloneWith([task: task, meta: meta]).call() : conf
+    if (!meta.run.input_roots || !runsDocker()) {
+        return own
+    }
+    def mounts = meta.run.input_roots.toString().tokenize(':').collect { d -> "--mount ${shq("type=bind,source=${d},target=${d},readonly")}" }
+    return ([own] + mounts).findAll().join(' ')
 }
 
 // schedulerOptions are the clusterOptions of a stage task: those the run's
@@ -382,6 +415,7 @@ process STAGE {
     cpus { meta.cpus }
     memory { requested(task, meta) }
     clusterOptions { schedulerOptions(task, meta, params.job_resources[meta.special]) }
+    containerOptions { containerFlags(task, meta) }
 
     input:
     tuple val(meta), val(key), val(forks), val(values), path(ups, stageAs: 'in/u?', arity: '0..*'), path(refs, stageAs: 'refs/?/f/*', arity: '0..*'), val(leaves), path(entry, stageAs: 'entry/?/*', arity: '0..*'), path(cf, stageAs: 'call.b64', arity: '0..*')
@@ -405,6 +439,7 @@ process STAGE_SPLIT {
     cpus { meta.cpus }
     memory { requested(task, meta) }
     clusterOptions { schedulerOptions(task, meta, params.job_resources[meta.special]) }
+    containerOptions { containerFlags(task, meta) }
 
     input:
     tuple val(meta), val(key), val(forks), val(values), path(ups, stageAs: 'in/u?', arity: '0..*'), path(refs, stageAs: 'refs/?/f/*', arity: '0..*'), val(leaves), path(entry, stageAs: 'entry/?/*', arity: '0..*'), path(cf, stageAs: 'call.b64', arity: '0..*')
@@ -427,6 +462,7 @@ process STAGE_MAIN {
     cpus { meta.cpus }
     memory { requested(task, meta) }
     clusterOptions { schedulerOptions(task, meta, params.job_resources[meta.special]) }
+    containerOptions { containerFlags(task, meta) }
 
     // The chunk is staged below chunk/: the job's metadata dir is named as
     // the chunk, and must not write through the link into the split's.
@@ -452,6 +488,7 @@ process STAGE_JOIN {
     cpus { meta.cpus }
     memory { requested(task, meta) }
     clusterOptions { schedulerOptions(task, meta, params.job_resources[meta.special]) }
+    containerOptions { containerFlags(task, meta) }
 
     input:
     tuple val(meta), val(key), val(forks), val(values), path(ups, stageAs: 'in/u?', arity: '0..*'), path(refs, stageAs: 'refs/?/f/*', arity: '0..*'), val(leaves), path(entry, stageAs: 'entry/?/*', arity: '0..*'), path(chunks, stageAs: 'chunks/*', arity: '0..*'), path('chunks/join.json'), path(couts, stageAs: 'chunkouts/*', arity: '0..*'), path(cf, stageAs: 'call.b64', arity: '0..*')
@@ -537,6 +574,8 @@ def publishedSource(Path p, Map e) {
 // runs no stage, so it compiles the project's copy of the .mro files it
 // stages.
 process OUTS {
+    containerOptions { containerFlags(task, meta) }
+
     input:
     val meta
     path cf, stageAs: 'call.b64', arity: '0..*'

@@ -67,7 +67,7 @@ func TestConfigFileMountNeedsItsVolume(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if want := "aws.batch.volumes does not mount /data/s3, the value of mro2nf_s3_mount"; !strings.Contains(string(raw), want) || strings.Contains(string(raw), "PLAN") {
+	if want := "aws.batch.volumes does not mount /data/s3, a value of mro2nf_s3_mount"; !strings.Contains(string(raw), want) || strings.Contains(string(raw), "PLAN") {
 		t.Errorf("run.log lacks %q, or PLAN started:\n%s", want, raw)
 	}
 }

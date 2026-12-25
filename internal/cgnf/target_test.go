@@ -155,7 +155,7 @@ func TestEmitTakesInputRoots(t *testing.T) {
 	checkContains(t, tree, "conf/base.config", "params.mro2nf_input_roots = null\n")
 
 	main := tree["main.nf"]
-	for _, want := range []string{"${meta.run.input_roots ? ' -input-roots ' + shq(meta.run.input_roots) : ''}", "\n    checkInputRoots(params.mro2nf_input_roots)\n"} {
+	for _, want := range []string{"${meta.run.input_roots ? ' -input-roots ' + shq(meta.run.input_roots) : ''}", "\n    checkMounts(params.mro2nf_s3_mount, params.mro2nf_input_roots, workflow.workDir)\n"} {
 		if !strings.Contains(main, want) {
 			t.Errorf("main.nf lacks %q:\n%s", want, main)
 		}
@@ -508,24 +508,33 @@ func TestHealthOmicsDescriptions(t *testing.T) {
 
 // TestDockerProfileRunsAsInvokingUser: the docker profile runs each
 // container as the invoking user with a writable HOME so work/ is not
-// root-owned (#519), through process.containerOptions so a -c
-// docker.runOptions adds to it, and the input roots through
-// docker.runOptions, so a rootless Docker's -c process.containerOptions
-// keeps their mounts; only the docker profile maps the user, as
-// AWS Batch runs the container on its own instance.
+// root-owned (#519), through process.containerOptions so a
+// docker.runOptions of any config adds to it, which no profile sets, as it
+// would replace one in ~/.nextflow/config. Every process mounts the input
+// roots besides whatever container options it has. Only the docker profile
+// maps the user, as AWS Batch runs the container on its own instance.
 func TestDockerProfileRunsAsInvokingUser(t *testing.T) {
 	tree := readTree(t, emitFixture(t, "diamond_min"))
 	cfg := tree["nextflow.config"]
 
-	const opts = "process.containerOptions = '-u $(id -u):$(id -g) -e HOME=/tmp'\n        docker.runOptions = (params.mro2nf_input_roots ?: '')"
+	const opts = "process.containerOptions = '-u $(id -u):$(id -g) -e HOME=/tmp'\n"
 
 	docker := cfg[strings.Index(cfg, "    docker {"):strings.Index(cfg, "    awsbatch {")]
 	if !strings.Contains(docker, opts) {
 		t.Errorf("the docker profile lacks %q:\n%s", opts, docker)
 	}
 
-	if strings.Count(cfg, "process.containerOptions =") != 1 || strings.Count(cfg, "docker.runOptions =") != 1 {
-		t.Errorf("nextflow.config sets container options outside the docker profile:\n%s", cfg)
+	if strings.Count(cfg, "process.containerOptions =") != 1 || strings.Contains(cfg, "docker.runOptions =") {
+		t.Errorf("nextflow.config sets container options outside the docker profile, or replaces the user's docker.runOptions:\n%s", cfg)
+	}
+
+	const directive = "\n    containerOptions { containerFlags(task, meta) }\n"
+	for _, src := range []string{tree["main.nf"], tree["stage.nf"]} {
+		for _, p := range strings.Split(src, "\nprocess ")[1:] {
+			if head, _, _ := strings.Cut(p, "    input:"); !strings.Contains(head, directive) {
+				t.Errorf("a process does not mount the input roots:\n%s", head)
+			}
+		}
 	}
 
 	for _, name := range []string{"conf/container.config", "conf/healthomics.config"} {
