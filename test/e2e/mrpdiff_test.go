@@ -714,6 +714,9 @@ var mrpDiffCases = []mrpDiffCase{
 	// from a scratch dir too, where an element or a row a task reads and did
 	// not stage is no file.
 	{name: "row_reads", cloud: true},
+	// A row zipped with a sibling map call's outs over the same row, whose
+	// forks the rows' stage fixes.
+	{name: "row_siblings", cloud: true},
 	// Readers of a struct output's members beside readers of the whole, each
 	// staging the files its members hold; and forks that read one output at
 	// their own index and others at every one.

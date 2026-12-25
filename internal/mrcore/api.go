@@ -262,8 +262,14 @@ func (t *TopNode) Indices(root *syntax.CallGraphStage, outerRoots syntax.ForkRoo
 		}
 
 		p, err := f.forkId.matchPart(root.Call())
-		if err != nil {
+		if err != nil && len(f.forkId) != len(roots) {
 			return nil, fmt.Errorf("forks of %s: %w", root.Fqid, err)
+		}
+
+		if err != nil {
+			// Forks that are another map call's are that call's parts, each
+			// in root's place (Fork.expandForkFromRef).
+			p = f.forkId[len(outerRoots)]
 		}
 
 		switch {

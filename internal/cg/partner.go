@@ -228,7 +228,16 @@ func (g *Graph) ownSource(root *syntax.CallGraphStage, src splitSource) bool {
 
 	own, ok := splitSourceOf(root.Split().Value)
 
-	return ok && len(own.gates) == 0 && own.same(src)
+	return ok && len(own.gates) == 0 && own.same(src) && g.splitsForkSource(root.Split())
+}
+
+// splitsForkSource reports whether sp splits the output it forks over, not
+// another zipped with it.
+func (g *Graph) splitsForkSource(sp *syntax.SplitExp) bool {
+	own, ok := splitSourceOf(sp.Value)
+	src, forks := g.forkSource(sp)
+
+	return !ok || forks && own.same(src)
 }
 
 // literalRefs are the stage outputs root's forks come from where its split

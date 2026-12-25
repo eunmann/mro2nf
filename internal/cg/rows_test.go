@@ -300,6 +300,91 @@ func TestCountOfManyKeys(t *testing.T) {
 	}
 }
 
+// TestTopologyRowSiblings: the forks of a call mapped over a row zipped with
+// a sibling call's outs over that row are fixed by the row's stage, not by the
+// sibling, which is forked as it is: by no stage where the row is a literal's.
+func TestTopologyRowSiblings(t *testing.T) {
+	topo := fixtureTopology(t, "row_siblings")
+
+	for _, r := range topo.Roots {
+		want := []string{"ROW_SIBLINGS.ROWS"}
+
+		switch {
+		case r.Fqid == "ROW_SIBLINGS.MIXED", strings.HasPrefix(r.Fqid, "ROW_SIBLINGS.KNOWN"):
+			want = nil
+		case strings.HasPrefix(r.Fqid, "ROW_SIBLINGS.MIXED."):
+			want = []string{"ROW_SIBLINGS.NUM"}
+		}
+
+		if d := cmp.Diff(want, r.Producers); d != "" {
+			t.Errorf("%s's feeders (-want +got):\n%s", r.Fqid, d)
+		}
+	}
+
+	if two := nodeOf(t, topo, "ROW_SIBLINGS.ROW.TWO"); len(two.Elements) != 1 || len(two.Reads) != 1 || two.Reads[0].Node != "ROW_SIBLINGS.ROW.USE" {
+		t.Errorf("TWO reads %v and elements %v, want USE's outs and its own element", two.Reads, two.Elements)
+	}
+}
+
+// TestTopologySiblingOuts: a call mapped over a sibling call's outs alone has
+// its forks from the sibling's own post, gated or not, and one zipped with the
+// row the sibling maps over from what fixes the row: a literal, by PLAN.
+func TestTopologySiblingOuts(t *testing.T) {
+	const mro = `stage SRC(out int[][] xss, src py "stages/src",)
+stage FLAG(out bool off, src py "stages/flag",)
+stage ONE(in int x, out int y, src py "stages/one",)
+stage TWO(in int x, in int y, out int z, src py "stages/two",)
+pipeline ROW(in int[] xs, out int[] zs,)
+{
+    call FLAG()
+    map call ONE(x = split self.xs,) using (disabled = FLAG.off,)
+    map call TWO(x = split ONE.y, y = 1,)
+    return (zs = TWO.z,)
+}
+pipeline ZIP(in int[] xs, out int[] zs,)
+{
+    map call ONE(x = split self.xs,)
+    map call TWO(x = split self.xs, y = split ONE.y,)
+    return (zs = TWO.z,)
+}
+pipeline P(out ROW[] rows, out ZIP[] zips,)
+{
+    call SRC()
+    map call ROW(xs = split SRC.xss,)
+    map call ZIP(xs = split [[1, 2], [3]],)
+    return (rows = ROW, zips = ZIP,)
+}
+call P()
+`
+
+	src, err := readSource(mro, "pipeline.mro", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, topo, err := src.Witness(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := map[string][]string{"P.ROW.TWO": {"P.ROW.ONE"}, "P.ZIP.TWO": nil}
+	got := map[string][]string{}
+
+	for _, r := range topo.Roots {
+		if _, ok := want[r.Fqid]; ok {
+			got[r.Fqid] = r.Producers
+		}
+	}
+
+	if d := cmp.Diff(want, got); d != "" {
+		t.Errorf("feeders (-want +got):\n%s", d)
+	}
+
+	if _, err := MakePlan(src, src.Invocation, nil, t.TempDir(), ReadInPlace{Host: true}); err != nil {
+		t.Errorf("plan the literal's forks: %v", err)
+	}
+}
+
 // TestTopologyRows: an inner fork's node reads only its own elements, and a
 // gather's the count and the gathered outs; of a deep row the partner names
 // both calls that chose it.

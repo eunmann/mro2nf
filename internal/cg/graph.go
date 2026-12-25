@@ -488,9 +488,71 @@ func (w *countWalk) ref(ref *syntax.RefExp) fixing {
 		return fixing{static: true}
 	}
 
+	if root := w.g.gathered(w.sp, ref); root != nil {
+		if sp := root.Split(); sp == nil || sp.Source.KnownLength() {
+			return fixing{static: true}
+		}
+
+		return w.source(root.Split().Source)
+	}
+
 	w.reads = append(w.reads, countRead{ref: ref, within: w.within})
 
 	return fixing{stages: []string{ref.Id}}
+}
+
+// gathered is the root whose forks split sp's are, where sp's source is a
+// reference to a stage at every fork of one map call sp does not vary with:
+// a call zipped with another's outs forks as that one does, whose stage
+// feeds neither (core/fork.go:1564 expandForkFromRef,
+// getUnmatchedForkParts). It is nil for any other reference, and where sp
+// splits those outs itself, whose elements their stage's instances post.
+func (g *Graph) gathered(sp *syntax.SplitExp, ref *syntax.RefExp) *syntax.CallGraphStage {
+	st, ok := g.stages[ref.Id]
+	if !ok || slices.Contains(refIDs(ungated(sp.Value)), ref.Id) {
+		return nil
+	}
+
+	varies := map[*syntax.CallStm]bool{}
+	splitCalls(sp.Value, varies)
+
+	var out []*syntax.CallGraphStage
+
+	for _, r := range st.ForkRoots() {
+		if ix := ref.Forks[r.Call()]; !varies[r.Call()] && ix != nil && ix.IndexSource() != nil {
+			out = append(out, r)
+		}
+	}
+
+	if len(out) != 1 {
+		return nil
+	}
+
+	return out[0]
+}
+
+// forkSource is the stage output, or the row of one, sp forks over, which a
+// split zipped with others may not split itself, and false for a source that
+// is neither.
+func (g *Graph) forkSource(sp *syntax.SplitExp) (splitSource, bool) {
+	src := sp.Source
+	if set, ok := src.(*syntax.MapCallSet); ok {
+		src = set.Master
+	}
+
+	if bound, ok := src.(*syntax.BoundReference); ok {
+		if root := g.gathered(sp, bound.Exp); root != nil && root.Split() != nil {
+			return g.forkSource(root.Split())
+		}
+
+		src = bound.Exp
+	}
+
+	if e, ok := src.(syntax.Exp); ok {
+		return splitSourceOf(e)
+	}
+
+	return splitSource{}, false
 }
 
 // countAt is rootCount at the forks at names, every fork of the others.
@@ -662,6 +724,15 @@ func splitCalls(e syntax.Exp, out map[*syntax.CallStm]bool) {
 			}
 		}
 	}
+}
+
+// ungated is e less the gates about it.
+func ungated(e syntax.Exp) syntax.Exp {
+	for d, ok := e.(*syntax.DisabledExp); ok; d, ok = e.(*syntax.DisabledExp) {
+		e = d.Value
+	}
+
+	return e
 }
 
 func refIDs(e syntax.Exp) []string {

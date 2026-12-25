@@ -246,7 +246,7 @@ func (r *resolver) sourceIndices(root *syntax.CallGraphStage, outer Fork) ([]syn
 // source, whose elements no one stage's outs hold.
 func (r *resolver) ownSource(root *syntax.CallGraphStage, outer Fork) (splitSource, bool, error) {
 	prods := r.g.rootCountRefs(root)
-	if len(prods) == 0 {
+	if len(prods) == 0 || !r.g.splitsForkSource(root.Split()) {
 		return splitSource{}, false, nil
 	}
 
