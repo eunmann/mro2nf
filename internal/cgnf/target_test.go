@@ -81,12 +81,13 @@ func checkContains(t *testing.T, tree map[string]string, name string, wants ...s
 // TestEmitHealthOmicsRoundsMemoryUp: HealthOmics gives a task whole GiB,
 // rounding down and refusing 0, so only its profile asks for mrp's request
 // rounded up to a whole GiB, at least 1, through a selector that outranks the
-// stage modules' memory directive. AWS Batch and the grid take it exactly.
+// stage modules' memory directive but, matching their names alone, not a
+// selector of one stage call. AWS Batch and the grid take it exactly.
 func TestEmitHealthOmicsRoundsMemoryUp(t *testing.T) {
 	tree := readTree(t, emitFixture(t, "diamond_min"))
 
-	rule := `withName: '.*' {
-        memory = { meta.mem_gb == null ? null : "${Math.max(1L, Math.ceil(meta.mem_gb as double) as long)} GB" }`
+	rule := `withName: 'STAGE.*' {
+        memory = { "${Math.max(1L, Math.ceil(meta.mem_gb as double) as long)} GB" }`
 	if !strings.Contains(tree["conf/healthomics.config"], rule) {
 		t.Errorf("conf/healthomics.config lacks the round-up rule %q:\n%s", rule, tree["conf/healthomics.config"])
 	}
