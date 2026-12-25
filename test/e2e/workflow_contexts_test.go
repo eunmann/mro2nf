@@ -23,6 +23,7 @@ var requiredContexts = []string{
 	"E2E (container isolation)",
 	"Lint generated Nextflow",
 	"Bench (data movement gate)",
+	"CDK app",
 }
 
 // internalJobs are the pr-validation.yml jobs that are deliberately not
@@ -32,10 +33,6 @@ var internalJobs = []string{
 	"E2E shard config",
 	"E2E shard ${{ matrix.shard }}",
 }
-
-// optionalContexts are the pr-validation.yml checks that report on every PR,
-// as a required one must, but that branch protection does not require.
-var optionalContexts = []string{"CDK app"}
 
 const gateWorkflow = "pr-validation.yml"
 
@@ -122,7 +119,7 @@ func TestRequiredContextsOnlyFromPRValidation(t *testing.T) {
 		}
 
 		for _, j := range workflowJobs(t, file) {
-			if slices.Contains(slices.Concat(requiredContexts, optionalContexts), j.name) {
+			if slices.Contains(requiredContexts, j.name) {
 				t.Errorf("%s job %q emits required context %q; only %s may", file, j.id, j.name, gateWorkflow)
 			}
 		}
@@ -130,8 +127,8 @@ func TestRequiredContextsOnlyFromPRValidation(t *testing.T) {
 }
 
 // TestRequiredContextsExact pins pr-validation.yml's job names to the required
-// and optional sets plus the internal jobs, each name on exactly one job, so a
-// rename or an added job forces a decision about branch protection.
+// set plus the internal jobs, each name on exactly one job, so a rename or an
+// added job forces a decision about branch protection.
 func TestRequiredContextsExact(t *testing.T) {
 	jobs := workflowJobs(t, gateWorkflow)
 
@@ -140,7 +137,7 @@ func TestRequiredContextsExact(t *testing.T) {
 		got = append(got, j.name)
 	}
 
-	want := slices.Concat(requiredContexts, optionalContexts, internalJobs)
+	want := slices.Concat(requiredContexts, internalJobs)
 	slices.Sort(got)
 	slices.Sort(want)
 
@@ -153,7 +150,8 @@ func TestRequiredContextsExact(t *testing.T) {
 // the `changes` job's successful docs-only verdict, under an explicit status
 // function: with the implicit success(), a failed `changes` would skip every
 // required job, and GitHub counts those skips as passing. Unit tests instead
-// skips only its code steps on that verdict.
+// skips only its code steps on that verdict, and the CDK job alone skips on
+// the verdict that no CDK file changed.
 func TestRequiredContextsGatedOnChanges(t *testing.T) {
 	jobs := workflowJobs(t, gateWorkflow)
 	if !slices.ContainsFunc(jobs, func(j workflowJob) bool { return j.id == "changes" }) {
@@ -161,12 +159,20 @@ func TestRequiredContextsGatedOnChanges(t *testing.T) {
 	}
 
 	for _, j := range jobs {
+		if (j.id == cdkJob) != (j.cond == cdkJobGate) {
+			t.Errorf("job %q if %q; want %q on job %q and no other", j.id, j.cond, cdkJobGate, cdkJob)
+		}
+
 		if !slices.Contains(requiredContexts, j.name) {
 			continue
 		}
 
 		if !slices.Contains(j.needs, "changes") {
 			t.Errorf("job %q needs %v, want it to include changes", j.id, j.needs)
+		}
+
+		if j.id == cdkJob {
+			continue
 		}
 
 		if j.id == docsTestsJob {
@@ -226,8 +232,13 @@ func checkDocsTestsJob(t *testing.T, j workflowJob) {
 	}
 }
 
-// docsOnlyGates are the only accepted `if:` of a required job, pinned whole:
-// a dropped negation or a `||` for the inner `&&` still mentions every
+const (
+	cdkJob     = "cdk"
+	cdkJobGate = "${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.cdk == 'false') }}"
+)
+
+// docsOnlyGates are the only accepted `if:` of the other required jobs, pinned
+// whole: a dropped negation or a `||` for the inner `&&` still mentions every
 // operand, yet skips the job on every code PR.
 var docsOnlyGates = []string{
 	"${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.code == 'false') }}",

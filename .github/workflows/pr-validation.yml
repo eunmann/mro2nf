@@ -3,7 +3,7 @@ name: PR Validation
 # A PR that changes only files no code job reads (the `changes` job lists them)
 # skips the heavy jobs and runs only the tests of docs and agent files; one
 # that changes the CDK app also runs the CDK job. This workflow is the ONLY
-# source of the seven required contexts (#280): a second workflow posting the
+# source of the required contexts (#280): a second workflow posting the
 # same names lets branch protection accept its success before the real job
 # reports. TestRequiredContexts* guards that.
 on:
@@ -30,7 +30,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# Every required job but Unit tests carries the same gate:
+# Every required job but Unit tests and CDK app carries the same gate:
 #   needs: changes
 #   if: ${{ <status> && !(needs.changes.result == 'success' && needs.changes.outputs.code == 'false') }}
 # It skips only on a successful no-code verdict, and GitHub counts a job
@@ -39,8 +39,7 @@ concurrency:
 # success(): without it a FAILED `changes` job would skip every required job,
 # and those skips would pass branch protection. With it, a failed `changes`
 # runs full validation. Unit tests runs on every PR and gates its code steps
-# on the same verdict. The CDK job has the same gate on the `cdk` verdict, so
-# it too can be made required.
+# on the same verdict. CDK app has the same gate on the `cdk` verdict.
 jobs:
   changes:
     name: Detect code changes
@@ -70,7 +69,7 @@ jobs:
           while IFS= read -r -d '' f; do
             case "$f" in
               *.md | docs/* | .claude/* | LICENSE) ;;
-              .github/dependabot.yml | .gitignore | scripts/aws/perf/*) ;;
+              .github/dependabot.yml | .gitignore) ;;
               deploy/awsbatch-cdk/go.mod | .github/workflows/pr-validation.yml)
                 echo "code and CDK change: $f"; code=true cdk=true ;;
               deploy/awsbatch-cdk/*) echo "CDK change: $f"; cdk=true ;;
@@ -192,8 +191,8 @@ jobs:
   # contiguous range 0..N-1 that harness shardSkip's partition requires.
   #
   # NOTE: "Detect code changes", "E2E shard config" and "E2E shard N" are
-  # internal contexts. Do NOT mark them required in branch protection: only the
-  # seven aggregate contexts are gates, and a PR without code skips the shards.
+  # internal contexts. Do NOT mark them required in branch protection: a PR
+  # without code skips the shards, and the `e2e` job aggregates them.
   e2e-config:
     name: E2E shard config
     needs: changes
