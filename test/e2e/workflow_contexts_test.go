@@ -150,8 +150,9 @@ func TestRequiredContextsExact(t *testing.T) {
 // the `changes` job's successful docs-only verdict, under an explicit status
 // function: with the implicit success(), a failed `changes` would skip every
 // required job, and GitHub counts those skips as passing. Unit tests instead
-// skips only its code steps on that verdict, and the CDK job alone skips on
-// the verdict that no CDK file changed.
+// skips only its code steps on that verdict, and the jobs of ownGates each on
+// a verdict of their own: that no CDK file changed, or nothing the bench
+// measures.
 func TestRequiredContextsGatedOnChanges(t *testing.T) {
 	jobs := workflowJobs(t, gateWorkflow)
 	if !slices.ContainsFunc(jobs, func(j workflowJob) bool { return j.id == "changes" }) {
@@ -159,8 +160,10 @@ func TestRequiredContextsGatedOnChanges(t *testing.T) {
 	}
 
 	for _, j := range jobs {
-		if (j.id == cdkJob) != (j.cond == cdkJobGate) {
-			t.Errorf("job %q if %q; want %q on job %q and no other", j.id, j.cond, cdkJobGate, cdkJob)
+		for id, gate := range ownGates {
+			if (j.id == id) != (j.cond == gate) {
+				t.Errorf("job %q if %q; want %q on job %q and no other", j.id, j.cond, gate, id)
+			}
 		}
 
 		if !slices.Contains(requiredContexts, j.name) {
@@ -171,7 +174,7 @@ func TestRequiredContextsGatedOnChanges(t *testing.T) {
 			t.Errorf("job %q needs %v, want it to include changes", j.id, j.needs)
 		}
 
-		if j.id == cdkJob {
+		if ownGates[j.id] != "" {
 			continue
 		}
 
@@ -232,10 +235,14 @@ func checkDocsTestsJob(t *testing.T, j workflowJob) {
 	}
 }
 
-const (
-	cdkJob     = "cdk"
-	cdkJobGate = "${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.cdk == 'false') }}"
-)
+const cdkJob = "cdk"
+
+// ownGates are the required jobs that skip on a verdict of their own, and the
+// `if:` of each.
+var ownGates = map[string]string{
+	cdkJob:  "${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.cdk == 'false') }}",
+	"bench": "${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.bench == 'false') }}",
+}
 
 // docsOnlyGates are the only accepted `if:` of the other required jobs, pinned
 // whole: a dropped negation or a `||` for the inner `&&` still mentions every

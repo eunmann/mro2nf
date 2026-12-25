@@ -132,8 +132,13 @@ func TestAgreeIndexMatchesScan(t *testing.T) {
 // the same per fork at two outer widths 8-fold apart. Planning that scans
 // the forks of a root under each fork of its outer roots costs 5x more per
 // fork at the wider; the bound leaves room for timing noise, and each
-// width's time is the fastest of interleaved runs.
+// width's time is the fastest of interleaved runs. It measures time, so only
+// make test-timing, in the nightly, runs it.
 func TestPlanEntryLinear(t *testing.T) {
+	if os.Getenv("MRO2NF_TIMING") == "" {
+		t.Skip("measures time: make test-timing runs it")
+	}
+
 	widths := []int{512, 4096}
 	owns := make([]map[string][]Element, len(widths))
 	roots := make([][]TopoRoot, len(widths))

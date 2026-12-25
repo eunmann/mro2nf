@@ -16,7 +16,7 @@ DEADCODE := go run golang.org/x/tools/cmd/deadcode@v0.52.0
 GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@v1.9.0
 SCC := go run github.com/boyter/scc/v3@v3.7.0
 
-.PHONY: build test cross cover test-e2e test-e2e-full test-e2e-docker test-mrp-diff gen-diff record-goldens lint-nf bench test-scale test-cellranger test-corpus shard-weights lint lint-check vulncheck deadcode docs-divergences notices cloc install clean help
+.PHONY: build test test-timing cross cover test-e2e test-e2e-full test-e2e-docker test-mrp-diff gen-diff record-goldens lint-nf bench test-scale test-cellranger test-corpus shard-weights lint lint-check vulncheck deadcode docs-divergences notices cloc install clean help
 
 # Minimum total statement coverage (cross-package) the cover gate accepts. Keep
 # it a little under the current `make cover` total so refactors don't flap while
@@ -37,6 +37,9 @@ build: ## Build mro2nf, mre and mrjob
 
 test: ## Run unit tests
 	go test ./... 2>&1 | tee artifacts/test.log
+
+test-timing: ## Nightly unit tests that measure time, which a busy machine fails
+	MRO2NF_TIMING=1 go test -count=1 -v -run '^TestPlanEntryLinear$$' ./internal/cg/
 
 # The platforms release.yml ships archives for (TestCrossCompilesReleasePlatforms).
 # go test -exec=true compiles and links each test binary for the platform and

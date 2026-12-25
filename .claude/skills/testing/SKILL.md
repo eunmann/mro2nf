@@ -35,11 +35,12 @@ Run these once at the **end** of a change set, after all edits are complete — 
 - `make test` — run unit tests. Run after lint is clean.
 - `make cover` — cross-package coverage with the CI floor (`COVER_MIN`).
 - `make deadcode` — fail on functions unreachable from the binaries (runs in CI's lint job). Run after removing a subcommand or feature.
-- `make test-e2e` — Go e2e suites in `test/e2e` (build tag `e2e`, always `-count=1`): golden diffs vs committed mrp outputs. **CI only**: locally run the targeted suites a change touches (`go test -tags e2e -count=1 -run '<suite>/<fixture>' ./test/e2e/`, under about 4 minutes); PR Validation runs the full suite (see the `workflow` skill's Verification).
-- `make test-mrp-diff` — the differential against a real `mrp` (needs `MARTIAN_BIN`) on its own; `make test-e2e` includes it, and CI runs it on every PR. `make bench` — the data-movement regression gate, also CI only.
+- `make test-e2e` — Go e2e suites in `test/e2e` (build tag `e2e`, always `-count=1`): golden diffs vs committed mrp outputs. **CI only**: locally run the targeted suites a change touches (`go test -tags e2e -count=1 -run '<suite>/<fixture>' ./test/e2e/`, under about 4 minutes); PR Validation runs it whole (see the `workflow` skill's Verification). `make test-e2e-full` adds the corpus and generative differentials and the scaling tests, which only the nightly runs; a new test that measures rather than checks behaviour goes in `E2E_NIGHTLY` (`Makefile`).
+- `make test-mrp-diff` — the differential against a real `mrp` (needs `MARTIAN_BIN`) on its own; `make test-e2e` includes it, and CI runs it on every PR.
+- `make bench`, `make test-scale`, `make test-timing` — benchmarks and scaling gates. Run one locally **only when the change directly affects what it measures**, and never as a routine check. A PR runs `make bench` only when it changes `bench/`, the bench harness or non-test files of `internal/cg`, `internal/cgnf` or `internal/shim`; the nightly runs all three.
 - `MARTIAN_BIN` must hold `mrp` and `mrjob` built at the commit `go.mod` pins (`go list -m -f '{{.Version}}' github.com/martian-lang/martian`; CI's `setup-martian` builds exactly that). An `mrp` at another commit makes every differential and every golden you record a comparison against the wrong oracle.
 
-Local runs CI cannot replace: the scale tier (`make test-scale`, weekly nightly only), recording a bench baseline (`BENCH_UPDATE=1`), and the real `mrp` runs that establish a new golden or fixture's ground truth.
+Local runs CI cannot replace: a new bench shape at scale (`make test-scale`), recording a bench baseline (`BENCH_UPDATE=1`), and the real `mrp` runs that establish a new golden or fixture's ground truth.
 
 ## Data Movement: the Efficiency Bar
 

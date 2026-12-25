@@ -49,6 +49,7 @@ scripts/aws/           comparison and critical-path analysis of live AWS runs
 |---|---|
 | `make build`, `make install` | build `mro2nf`, `mre` and `mrjob`; install them into `PREFIX/bin` |
 | `make test` | unit tests, the doc link check included |
+| `make test-timing` | the unit tests that measure time |
 | `make lint`, `make lint-check` | golangci-lint with and without `--fix` |
 | `make cover` | the unit coverage gate (`COVER_MIN`) |
 | `make test-e2e` | the e2e suites a PR runs |
@@ -82,6 +83,11 @@ The bar is `mrp` itself. Every difference a test finds must match an entry of
 | Cell Ranger | `make test-cellranger` | Cell Ranger 10.1.0 `testrun` under `mrp` twice and under Nextflow locally and in the cloud simulation: the published tree byte for byte (each file `mrp` itself varies run to run by its stable part) and one stage task per `mrp` job; needs a licensed bundle, never in CI |
 | Corpus | `make test-corpus CORPUS=<mropath>` | every pipeline and stage under the MROPATH, invoked with its inputs unset, through Martian's compiler, the unit tests' call-graph sweeps and `nextflow lint`, then under both runners with every stage replaced by the generative differential's stub, under `CORPUS_SEEDS` seeds (`TestCorpusStubDiff`). The MIT corpus in `testdata/corpus` runs in `make test`, `make lint-nf` and `make test-e2e-full`, the AGPL repos in the nightly. Point it at your own licensed pipelines, such as a Cell Ranger install's `mro` dir; they never run in CI |
 
+Run `make bench`, `make test-scale` and `make test-timing` locally only when
+your change directly affects what they measure. A PR runs `make bench` only when
+it changes `bench/`, the bench harness, or non-test files of `internal/cg`,
+`internal/cgnf` or `internal/shim`; the nightly always runs it.
+
 e2e tests carry the `e2e` build tag and always run with `-count=1`. A fixture
 `mrp` cannot complete (`exec_min`, `mixed_adapters`) has a golden only.
 `testdata/README.md` explains how goldens are recorded.
@@ -98,8 +104,8 @@ example stack's private bucket under `archive/2026-10-aws-validation/`.
 
 | Workflow | Runs | Gates |
 |---|---|---|
-| [`pr-validation.yml`](.github/workflows/pr-validation.yml) | every PR | lint, `go mod tidy`, `make vulncheck` and `make deadcode`; `make cross`; unit tests with `-race` and coverage; `make test-e2e` and the docker suite; `make lint-nf`; `make bench`; on a change to `deploy/awsbatch-cdk`, the example stack's type-check, synth and tests |
-| [`nightly.yml`](.github/workflows/nightly.yml) | daily; weekly for the heavy tier | `make test-e2e-full` and the docker suite on Nextflow 26.04.0 and the latest stable, a 1,000-fork scale smoke, `make test-corpus` on the AGPL pipeline repos at pinned commits, unit tests, lint, vulnerability scans of the code and the runtime image; weekly, the full scale tier and a long `make gen-diff` |
+| [`pr-validation.yml`](.github/workflows/pr-validation.yml) | every PR | lint, `go mod tidy`, `make vulncheck` and `make deadcode`; `make cross`; unit tests with `-race` and coverage; `make test-e2e` and the docker suite; `make lint-nf`; `make bench` on a change to what it measures; on a change to `deploy/awsbatch-cdk`, the example stack's type-check, synth and tests |
+| [`nightly.yml`](.github/workflows/nightly.yml) | daily; weekly for the heavy tier | `make test-e2e-full` and the docker suite on Nextflow 26.04.0 and the latest stable, `make bench`, `make test-timing`, a 1,000-fork scale smoke, `make test-corpus` on the AGPL pipeline repos at pinned commits, unit tests, lint, vulnerability scans of the code and the runtime image; weekly, the full scale tier and a long `make gen-diff` |
 | [`release.yml`](.github/workflows/release.yml) | dispatched by hand | cuts a release |
 
 A PR that changes only files no code job reads, such as Markdown, `docs/`,

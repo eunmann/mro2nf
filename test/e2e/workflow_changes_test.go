@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -71,8 +72,8 @@ func prMerge(t *testing.T, changed, removed []string) string {
 
 // TestChangesFilter runs the change filter on PRs: only a path listed as
 // read by no code job skips them, the CDK app's own job runs exactly on its
-// paths, and an unknown path, a deletion and a rename out of the code run
-// everything.
+// paths, the bench on what it measures, and an unknown path, a deletion and a
+// rename out of the code run every other job.
 func TestChangesFilter(t *testing.T) {
 	requireTools(t, "bash", "git")
 
@@ -82,6 +83,7 @@ func TestChangesFilter(t *testing.T) {
 		name             string
 		changed, removed []string
 		code, cdk        string
+		bench            bool
 	}{
 		{name: "docs", changed: []string{"README.md", "docs/usage.md", ".claude/hooks/x.sh", "LICENSE", "deploy/awsbatch-cdk/README.md"}, code: "false", cdk: "false"},
 		{name: "cdk", changed: []string{"deploy/awsbatch-cdk/lib/stack.ts", "deploy/awsbatch-cdk/package-lock.json"}, code: "false", cdk: "true"},
@@ -89,9 +91,15 @@ func TestChangesFilter(t *testing.T) {
 		{name: "cdk_go_module", changed: []string{"deploy/awsbatch-cdk/go.mod"}, code: "true", cdk: "true"},
 		{name: "unread", changed: []string{".github/dependabot.yml", ".gitignore"}, code: "false", cdk: "false"},
 		{name: "normcmp", changed: []string{"scripts/aws/normcmp.py"}, code: "true", cdk: "false"},
-		{name: "go", changed: []string{"internal/cg/plan.go"}, code: "true", cdk: "false"},
+		{name: "go", changed: []string{"internal/cg/plan.go"}, code: "true", cdk: "false", bench: true},
+		{name: "stage_module", changed: []string{"internal/cgnf/assets/stage.nf"}, code: "true", cdk: "false", bench: true},
+		{name: "bundles", changed: []string{"internal/shim/bundle.go"}, code: "true", cdk: "false", bench: true},
+		{name: "bench_shape", changed: []string{"bench/zip/pipeline.mro"}, code: "true", cdk: "false", bench: true},
+		{name: "bench_harness", changed: []string{"test/e2e/bench_metrics.py"}, code: "true", cdk: "false", bench: true},
+		{name: "wiring_tests", changed: []string{"internal/cg/plan_test.go", "internal/cgnf/node_test.go", "internal/shim/x_test.go"}, code: "true", cdk: "false"},
+		{name: "unmeasured_code", changed: []string{"internal/cgx/x.go", "cmd/mro2nf/main.go", "test/e2e/golden_test.go"}, code: "true", cdk: "false"},
 		{name: "mixed", changed: []string{"docs/usage.md", "deploy/awsbatch-cdk/lib/stack.ts", "go.sum"}, code: "true", cdk: "true"},
-		{name: "this_workflow", changed: []string{".github/workflows/pr-validation.yml"}, code: "true", cdk: "true"},
+		{name: "this_workflow", changed: []string{".github/workflows/pr-validation.yml"}, code: "true", cdk: "true", bench: true},
 		{name: "other_workflow", changed: []string{".github/workflows/nightly.yml"}, code: "true", cdk: "false"},
 		{name: "shard_weights", changed: []string{"test/shard/weights.json"}, code: "true", cdk: "false"},
 		{name: "runtime_image", changed: []string{"deploy/runtime/Dockerfile"}, code: "true", cdk: "false"},
@@ -99,7 +107,7 @@ func TestChangesFilter(t *testing.T) {
 		{name: "unknown", changed: []string{"brand-new-dir/file"}, code: "true", cdk: "false"},
 		{name: "lookalike", changed: []string{"deploy/awsbatch-cdk-v2/app.ts"}, code: "true", cdk: "false"},
 		{name: "newline", changed: []string{"docs/a\nb.go", "x\n.md"}, code: "false", cdk: "false"},
-		{name: "code_moved_to_docs", changed: []string{"docs/plan.go"}, removed: []string{"internal/cg/plan.go"}, code: "true", cdk: "false"},
+		{name: "code_moved_to_docs", changed: []string{"docs/plan.go"}, removed: []string{"internal/cg/plan.go"}, code: "true", cdk: "false", bench: true},
 		{name: "empty", code: "false", cdk: "false"},
 	}
 
@@ -108,7 +116,7 @@ func TestChangesFilter(t *testing.T) {
 			env := append(slices.Clone(releaseGitEnv), "RUNNER_TEMP="+t.TempDir())
 			got := runReleaseStep(t, script, prMerge(t, c.changed, c.removed), env...)
 
-			if diff := cmp.Diff("code="+c.code+"\ncdk="+c.cdk+"\n", got); diff != "" {
+			if diff := cmp.Diff(fmt.Sprintf("code=%s\ncdk=%s\nbench=%t\n", c.code, c.cdk, c.bench), got); diff != "" {
 				t.Errorf("verdict (-want +got):\n%s", diff)
 			}
 		})
