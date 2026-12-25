@@ -16,6 +16,7 @@ func kindless(call, ret string) string {
 stage LIST(in int[] xs, out int[] xs, src py "stages/list",)
 stage WORK(in int x, out int y, src py "stages/work",)
 stage KEYS(out map<int> xs, src py "stages/keys",)
+stage PAIR(in int x, in int z, out int y, src py "stages/pair",)
 pipeline SRC(in int[] xs, out int[] xs,)
 {
     call LIST(xs = self.xs,)
@@ -109,6 +110,28 @@ func TestKindlessSource(t *testing.T) {
 				wantKindless(t, post.name, err, post.runs, tc.root)
 			}
 		})
+	}
+}
+
+// TestKindlessZip: the post of a collection zipped with one of no kind writes
+// no element and does not fail, as the call has no fork where the flag is on.
+// Where it is off, the post of the collection of no kind fails.
+func TestKindlessZip(t *testing.T) {
+	g, err := plannedCall(t, kindless("call LIST(xs = [3, 4],) map call PAIR(x = split SRC.xs, z = split LIST.xs,)", "[[1]]"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	f := &fixture{t: t, g: g, dir: t.TempDir()}
+
+	for _, post := range []struct {
+		name, outs string
+		runs       bool
+	}{
+		{"the post of the partner", f.outs("TOP.LIST", nil, `{"xs":[3,4]}`), true},
+		{"the post of the collection of no kind", f.outs("TOP.SRC.LIST", nil, `{"xs":[1,2]}`), false},
+	} {
+		wantKindless(t, post.name, g.Post(postedSpec(t, g, post.outs, f.next("forks"))), post.runs, "TOP.PAIR")
 	}
 }
 

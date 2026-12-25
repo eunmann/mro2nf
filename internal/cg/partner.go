@@ -571,7 +571,14 @@ func (w forkWriter) partner(p partner, fork Fork) error {
 func (w forkWriter) partnerRow(p partner, v json.Marshaler, as []elementAs, path []syntax.CollectionIndex) error {
 	over := append(slices.Clone(p.outer), p.root)[len(path)]
 
-	c, err := indexedOf(v, over.Split().Source.CallMode())
+	mode := over.Split().Source.CallMode()
+	if mode == syntax.ModeUnknownMapCall {
+		// over has no fork to read an element, or the post that expands its
+		// forks fails (unexpanded).
+		return nil
+	}
+
+	c, err := indexedOf(v, mode)
 	if err != nil {
 		return err
 	}
