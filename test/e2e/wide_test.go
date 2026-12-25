@@ -72,21 +72,23 @@ func TestSubworkflowsRun(t *testing.T) {
 	}
 }
 
-// TestLaunchEdges (#559): Nextflow adds each edge of its DAG in time
-// linear in the edges before it (DAG.findEdge), so its launch is quadratic
-// in them, and a few edges per data dependency of a pipeline (a read, a
-// gate, a fork root, a split's phases, an output) cost CellRanger's
-// -preview seconds per hundred. The bounds are the edges -preview builds,
-// operators included (dag.verbose), of the wide pipeline and of
-// cellranger_shaped, which were 1,221 and 346 before #559: an edge more per dependency fails them. Publishing OUTS's
-// tree through the workflow outputs adds one, its flatMap (#580), and
-// pairing the pipelines' version PLAN finds with the meta every task
-// shares adds three, its combine and first, at any width (#625). Holding
-// OUTS until every node is done adds two a node, what it took and what it
-// posted, as no other channel tells a node whose outs nobody reads, or one
-// whose failure was ignored, and one a workflow that mixes them. A gather
-// that reads the count of the forks it merges, not their whole collection,
-// adds two, the count's channel and its gather.
+// TestLaunchEdges (#559): Nextflow adds each edge of its DAG in time linear
+// in the edges before it (DAG.findEdge), so its launch is quadratic in them,
+// and a few edges per data dependency of a pipeline (a read, a gate, a fork
+// root, a split's phases, an output) cost CellRanger's -preview seconds per
+// hundred. The bounds are the edges -preview builds, operators included
+// (dag.verbose), of the wide pipeline and of cellranger_shaped, which were
+// 1,221 and 346 before #559: an edge more per dependency fails them.
+// Publishing OUTS's tree through the workflow outputs adds one, its flatMap
+// (#580), and pairing the pipelines' version PLAN finds with the meta every
+// task shares adds three, its combine and first, at any width (#625).
+// Holding OUTS until every node is done adds two a node, what it took and
+// what it posted, as no other channel tells a node whose outs nobody reads,
+// or one whose failure was ignored, and one a workflow that mixes them. A
+// gather that reads the count of the forks it merges, not their whole
+// collection, adds two, the count's channel and its gather. A fork root or a
+// zip that picks the elements PLAN's record of its node names, as the launch
+// values can change them, adds one, that record.
 func TestLaunchEdges(t *testing.T) {
 	t.Parallel()
 
@@ -101,8 +103,8 @@ func TestLaunchEdges(t *testing.T) {
 		name, dir string
 		bound     int
 	}{
-		{"wide", dir, 1065},
-		{"cellranger_shaped", filepath.Join(root, "testdata", "cellranger_shaped"), 300},
+		{"wide", dir, 1069},
+		{"cellranger_shaped", filepath.Join(root, "testdata", "cellranger_shaped"), 302},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
