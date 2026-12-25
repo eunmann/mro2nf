@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -524,6 +525,46 @@ func TestPostFailsUnderAnOuterForkItDoesNotHold(t *testing.T) {
 		err := f.g.Post(postedSpec(t, f.g, outs, f.next("forks")))
 		if !errors.Is(err, ErrNotStaged) {
 			t.Errorf("post of SRC at INNER fork %d: %v, want %v", i, err, ErrNotStaged)
+		}
+	}
+}
+
+// TestPostOfAGatedSiblingRow: of a call a gate can disable, each instance of
+// the mapped stage whose outs are its rows writes the forks of its own row
+// alone, each row's by one instance; and a fork the gate leaves on fails
+// before its stage runs, as mrp fails resolving its forks.
+func TestPostOfAGatedSiblingRow(t *testing.T) {
+	const stage, use = "GATED_SIBLING_ROWS.ROWS", "GATED_SIBLING_ROWS.ROW.USE"
+
+	f := loadFixture(t, "gated_sibling_rows")
+	rows := []int{2, 0, 3}
+	files := t.TempDir()
+
+	wrote := make([][]string, len(rows))
+	forks := make([]string, len(rows))
+
+	for i, n := range rows {
+		names := make([]string, n)
+		for j := range names {
+			names[j] = strconv.Quote(writeFileOf(t, filepath.Join(files, fmt.Sprintf("%d_%d.txt", i, j)), "x"))
+		}
+
+		outs := f.outs(stage, Fork{f.part(stage, ArrayIndex(i))}, `{"fs":[`+strings.Join(names, ",")+`]}`)
+		forks[i] = f.post(outs)
+		wrote[i] = itemNames(elementItems(t, forks[i], use))
+	}
+
+	want := [][]string{{"0000.0000", "0000.0001"}, {}, {"0002.0000", "0002.0001", "0002.0002"}}
+	if d := cmp.Diff(want, wrote); d != "" {
+		t.Errorf("USE's forks each instance of ROWS writes (-want +got):\n%s", d)
+	}
+
+	for off, want := range map[string]error{"true": nil, "false": errShape} {
+		gate := f.outs("GATED_SIBLING_ROWS.GATE", nil, `{"off":`+off+`}`)
+		spec := withItems(ArgsSpec{Node: use, Out: f.next("args")}, append(elementItems(t, forks[0], use)[:1], gate)...)
+
+		if in, _, err := f.g.WriteArgs(spec); !errors.Is(err, want) || in.Disabled != (want == nil) {
+			t.Errorf("USE with its gate %s: disabled %v, %v, want %v", off, in.Disabled, err, want)
 		}
 	}
 }

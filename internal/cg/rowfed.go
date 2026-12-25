@@ -135,7 +135,7 @@ func (w forkWriter) rowForks(root *syntax.CallGraphStage, src splitSource, fixed
 // stage's outs may fix the ordinals.
 func (w forkWriter) rowLevel(root *syntax.CallGraphStage, src splitSource, fixed, prefix counted, rest syntax.ForkRootList, names []string) error {
 	if len(rest) == 0 {
-		return w.elements(root, prefix, names)
+		return w.elements(root, fixed.fork, prefix, names)
 	}
 
 	o := rest[0]

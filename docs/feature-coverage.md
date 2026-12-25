@@ -50,7 +50,7 @@ transpile or the run's PLAN, before any stage starts.
 | a literal of stages' collections and of values | Supported | the values' forks run though the stages are disabled |
 | such a literal within a map call a stage's output forks, one of whose stages is called outside that map call | Refused | call the stage within the map call, or return the literal from one |
 | empty or null split collection | Supported | typed empty result, as Martian 50ad6c0 |
-| a split source gathered over one map call and split by another | Differs | both fail; mro2nf fails at another stage (`post-outer-fork`) |
+| a split source gathered over one map call and split by another | Differs | both fail; mro2nf fails at another stage (`post-outer-fork`); where a gate disables the call, both run |
 
 ## Stages and resources
 

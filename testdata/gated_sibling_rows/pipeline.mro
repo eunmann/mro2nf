@@ -1,0 +1,113 @@
+# A call mapped over the rows a map call of known length returned, one per
+# fork, with a call over the row's files in it that a gate disables: ROW's
+# USE by a gate of its own, WHOLE's, with all of WHOLE, by the outer call's.
+# Each instance of ROWS holds one row. mrp cannot resolve the forks of a
+# call over such a row (post_outer_fork), and so runs one only where a gate
+# disables it.
+filetype txt;
+
+stage GATE(
+    in  bool v,
+    out bool off,
+    src py   "stages/gate",
+)
+
+stage ROWS(
+    in  int   n,
+    out txt[] fs,
+    src py    "stages/rows",
+)
+
+stage USE(
+    in  txt    f,
+    out string s,
+    src py     "stages/use",
+)
+
+stage TOT(
+    in  txt[]    fs,
+    in  string[] ss,
+    out string   s,
+    src py       "stages/tot",
+)
+
+pipeline ROW(
+    in  txt[]    fs,
+    in  bool     off,
+    out string[] ss,
+    out string   tot,
+)
+{
+    map call USE(
+        f = split self.fs,
+    ) using (
+        disabled = self.off,
+    )
+
+    call TOT(
+        fs = self.fs,
+        ss = USE.s,
+    )
+
+    return (
+        ss  = USE.s,
+        tot = TOT.s,
+    )
+}
+
+pipeline WHOLE(
+    in  txt[]    fs,
+    out string[] ss,
+)
+{
+    map call USE(
+        f = split self.fs,
+    )
+
+    return (
+        ss = USE.s,
+    )
+}
+
+pipeline GATED_SIBLING_ROWS(
+    out ROW[]    rows,
+    out map<ROW> keyed,
+    out WHOLE[]  wholes,
+)
+{
+    call GATE(
+        v = true,
+    )
+
+    map call ROWS(
+        n = split [2, 0, 3],
+    )
+
+    map call ROWS as KEYED(
+        n = split {"a": 1, "b": 2},
+    )
+
+    map call ROW(
+        fs  = split ROWS.fs,
+        off = GATE.off,
+    )
+
+    map call ROW as KEYED_ROW(
+        fs  = split KEYED.fs,
+        off = GATE.off,
+    )
+
+    map call WHOLE(
+        fs = split ROWS.fs,
+    ) using (
+        disabled = GATE.off,
+    )
+
+    return (
+        rows   = ROW,
+        keyed  = KEYED_ROW,
+        wholes = WHOLE,
+    )
+}
+
+call GATED_SIBLING_ROWS()

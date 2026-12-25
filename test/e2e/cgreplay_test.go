@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -81,7 +82,7 @@ func TestMrpCallGraph(t *testing.T) {
 				rp.overrides = filepath.Join(dir, tc.overrides)
 			}
 
-			rp.reattachPanics = tc.reattachPanics
+			rp.reattachPanics, rp.unresolved = tc.reattachPanics, tc.unresolved
 			rp.run()
 		})
 	}
@@ -118,8 +119,9 @@ type cgReplay struct {
 	// fork of a stage whose fork root has no fork under the forks of the
 	// roots before it, where mrp keeps a disabled placeholder.
 	placeholderDirs map[string]bool
-	// reattachPanics is the case's (mrpDiffCase).
+	// reattachPanics and unresolved are the case's (mrpDiffCase).
 	reattachPanics bool
+	unresolved     []string
 	topo           cg.Topology
 	nodes          map[string]cg.TopoNode
 	roots          map[string]cg.TopoRoot
@@ -1288,7 +1290,7 @@ func orNull(raw json.RawMessage) json.RawMessage {
 // placeholder (merge_sub_root's P0.ST1), where the driver drops every fork
 // the outs give it.
 func (rp *cgReplay) mrpDisabledAt(st *syntax.CallGraphStage, rel string) bool {
-	if rp.mrpDisabled(rel) {
+	if rp.mrpDisabled(rel) || rp.leftUnresolved(rel) {
 		return true
 	}
 
@@ -1307,6 +1309,40 @@ func (rp *cgReplay) mrpDisabled(rel string) bool {
 	return err == nil
 }
 
+// leftUnresolved reports whether the fork dir rel is of a stage whose forks
+// mrp cannot resolve (unresolved), and requires mrp to have run none.
+func (rp *cgReplay) leftUnresolved(rel string) bool {
+	i := slices.IndexFunc(rp.unresolved, func(fqid string) bool {
+		return strings.HasPrefix(rel, strings.ReplaceAll(fqid, ".", "/")+"/")
+	})
+	if i < 0 {
+		return false
+	}
+
+	dir := filepath.Join(rp.ps, filepath.Join(strings.Split(rp.unresolved[i], ".")...))
+	kept := 0
+
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+
+		switch d.Name() {
+		case "_disabled":
+			kept++
+		case "_jobinfo", argsFile:
+			rp.t.Errorf("mrp ran a fork of %s, which a gate should disable: %s", rp.unresolved[i], p)
+		}
+
+		return nil
+	})
+	if err != nil || kept == 0 {
+		rp.t.Errorf("mrp left no disabled fork of %s: %v", rp.unresolved[i], err)
+	}
+
+	return true
+}
+
 // checkCore is the drift guard: mrp's own resolver, reattached to the same
 // pipestance, must hold exactly the forks the replay ran, plus only the
 // disabled placeholder mrp keeps for a stage whose map call has no forks
@@ -1321,6 +1357,7 @@ func (rp *cgReplay) checkCore() {
 		c, ok := cf[rel]
 
 		switch {
+		case o.disabled && rp.leftUnresolved(rel):
 		case !ok:
 			rp.t.Errorf("drift guard: %s: mrp's resolver has no such fork", rel)
 		case o.disabled:
@@ -1334,7 +1371,7 @@ func (rp *cgReplay) checkCore() {
 	}
 
 	for _, rel := range sortedKeys(cf) {
-		placeholder := rp.placeholderDirs[rel] && rp.mrpDisabled(rel)
+		placeholder := (rp.placeholderDirs[rel] || rp.leftUnresolved(rel)) && rp.mrpDisabled(rel)
 		if _, ok := rp.ours[rel]; !ok && !placeholder {
 			rp.t.Errorf("drift guard: %s: mrp's resolver runs a fork the replay has no instance for", rel)
 		}

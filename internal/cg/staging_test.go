@@ -19,6 +19,7 @@ func standInSkipped() map[string]string {
 		"post_outer_fork":  "SRC's post fails, as mrp does (TestPostFailsUnderAnOuterForkItDoesNotHold)",
 		"witness_known_inner": "its witness's rows differ in length, where ROW's post fails as mrp's run panics " +
 			"(map filtering an array); its literal is TestMrpDiff's",
+		"gated_sibling_rows": "mrp runs it only with GATE on, which a stand-in holds off (TestPostOfAGatedSiblingRow)",
 	}
 }
 

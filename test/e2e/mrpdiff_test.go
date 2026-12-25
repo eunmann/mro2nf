@@ -323,6 +323,10 @@ type mrpDiffCase struct {
 	// to the finished pipestance anew: it reads a gate before it restores
 	// the forks of the gate's stage (core/fork.go getDisabledSource).
 	reattachPanics bool
+	// unresolved are the stages whose forks mrp cannot resolve, and leaves
+	// disabled in fork dirs of other numbers, as a gate disables each
+	// (post_outer_fork, where none does).
+	unresolved []string
 }
 
 // benchCase reports whether the case is a bench/ fixture's.
@@ -726,6 +730,10 @@ var mrpDiffCases = []mrpDiffCase{
 	// Calls that take different members of one row, whose files two of the
 	// row's elements share.
 	{name: "row_members", cloud: true},
+	// Calls a gate disables over a row one fork of a mapped stage returned.
+	{name: "gated_sibling_rows", cloud: true, unresolved: []string{
+		"GATED_SIBLING_ROWS.ROW.USE", "GATED_SIBLING_ROWS.KEYED_ROW.USE", "GATED_SIBLING_ROWS.WHOLE.USE",
+	}},
 	// Readers of a struct output's members beside readers of the whole, each
 	// staging the files its members hold; and forks that read one output at
 	// their own index and others at every one.

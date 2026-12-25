@@ -91,6 +91,10 @@ func (g *Graph) WriteArgs(spec ArgsSpec) (Instance, core.LazyArgumentMap, error)
 		return in, nil, err
 	}
 
+	if err := g.expandable(st, fork); err != nil {
+		return Instance{}, nil, err
+	}
+
 	args, missing, err := r.args(st, fork)
 	if err != nil {
 		return Instance{}, nil, err
