@@ -1,0 +1,80 @@
+# Files a split names in several chunk defs, or that the stage's args and a
+# chunk def or chunk outs both name. To mrp each is one file at one path, so
+# a stage that drops duplicates by path, as a join merging its chunks' files
+# does, reads it once. main and join each report which of the paths they are
+# given are equal, and the join the size of the files it was given, each path
+# once. The entry file is /dev/null, as mrp passes an invocation's path
+# verbatim, and every host has it. Exercised by TestMrpDiff, and with an entry
+# file its tasks stage by TestCloudSimSplitForwardsStagedEntryFile.
+filetype txt;
+
+struct Pair(
+    txt a,
+    txt b,
+)
+
+stage MAKE(
+    out txt  f,
+    out path d,
+    src py   "stages/make",
+)
+
+stage SHARD(
+    in  txt      f,
+    in  path     d,
+    in  txt      reads,
+    out string[] mains,
+    out string   joined,
+    out int      merged,
+    out txt      kept,
+    out txt[]    returned,
+    src py       "stages/shard",
+) split (
+    in  int      i,
+    in  txt      ref,
+    in  txt      again,
+    in  txt[]    list,
+    in  Pair     pair,
+    in  map<txt> named,
+    in  path     dir,
+    in  txt      own,
+    in  txt      passed,
+    in  txt      inner,
+    in  path     passed_dir,
+    in  txt      passed_reads,
+    out string   seen,
+    out txt      ref_out,
+    out txt      passed_out,
+    out txt      reads_out,
+    out txt      wrote,
+)
+
+pipeline SPLIT_SHARED_FILES(
+    in  txt      reads,
+    out string[] mains,
+    out string   joined,
+    out int      merged,
+    out txt      kept,
+    out txt[]    returned,
+)
+{
+    call MAKE()
+
+    call SHARD(
+        f     = MAKE.f,
+        d     = MAKE.d,
+        reads = self.reads,
+    )
+
+    return (
+        mains    = SHARD.mains,
+        joined   = SHARD.joined,
+        merged   = SHARD.merged,
+        kept     = SHARD.kept,
+        returned = SHARD.returned,
+    )
+}
+
+call SPLIT_SHARED_FILES(
+    reads = "/dev/null",
+)

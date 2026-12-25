@@ -56,6 +56,8 @@ type ArgsSpec struct {
 	// EntryFiles maps each entry file value the task staged to the path it
 	// reads it at (StagedEntryFiles).
 	EntryFiles map[string]string
+	// EntryOrigins are the EntryOrigins of EntryFiles.
+	EntryOrigins map[string]string
 	// Roots are the run's read-only roots, whose paths the args name as they
 	// are.
 	Roots shim.Roots
@@ -186,7 +188,7 @@ func (g *Graph) linkArgs(spec ArgsSpec, args json.Marshaler, callable string) (c
 		return nil, err
 	}
 
-	raw, err := shim.LinkLeaves(spec.Out, payload, params, g.Table(), spec.Roots)
+	raw, err := shim.LinkLeaves(spec.Out, payload, params, g.Table(), shim.Opts{Roots: spec.Roots, Origins: spec.EntryOrigins})
 	if err != nil {
 		return nil, fmt.Errorf("link %s files below %s: %w", types.RoleIn, spec.Out, err)
 	}

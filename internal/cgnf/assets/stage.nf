@@ -1048,10 +1048,11 @@ workflow JOIN_SOURCES {
 // chunked is each chunk a split wrote, cs, with the ordinal dirs its task
 // stages by reference: the instance's, rs, and those of the files its def
 // names by reference (mre stage -out-refs, the split's records in table),
-// where the split task's sources, us and rs, hold them, but those in the
-// instance's items, us, which the chunk's task stages too.
+// where the split task's sources, us and rs, or another of its chunks, for a
+// file several defs name, hold them, but those in the instance's items, us,
+// which the chunk's task stages too.
 def chunked(List us, List rs, List cs, Path table) {
-    return referred(cs, table.text, sources(us, rs, [], [])).collect { e -> [bundlesOf([e])[0], unstaged(rs + refsOf([e]), us)] }
+    return referred(cs, table.text, sources(us, rs, cs, [])).collect { e -> [bundlesOf([e])[0], unstaged(rs + refsOf([e]), us)] }
 }
 
 // joinRefs are the ordinal dirs a split's join stages by reference: the

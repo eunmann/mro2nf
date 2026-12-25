@@ -215,7 +215,10 @@ files and records with `mrp`'s modes.
   file reached by several outputs is one file, published as `mrp` publishes it.
 - **References.** A task that passes on a file it staged names it by
   reference, `@mre:ref:<origin>`, instead of copying it. The reader stages it
-  from the producer's work directory, so a file is uploaded once.
+  from the producer's work directory, so a file is uploaded once. A file
+  several chunk definitions name is written in the first and named by
+  reference in the rest, and a job reads a file at one path whichever of its
+  args, chunk definitions and chunk outs name it.
 - **Linked args.** A task links its args' leaves below its args directory
   rather than copying them.
 - **Shapes.** An object store keeps no empty directory or dangling link, and a

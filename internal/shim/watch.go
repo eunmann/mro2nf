@@ -19,18 +19,24 @@ type watch struct {
 }
 
 // Watch is s recording the files the task holds itself, before its job
-// runs: those of each item it staged as a copy and the links LinkLeaves made
-// in args. An item staged by a link is the producer's own, so a change to it
-// is one to the file a reference names, as under mrp.
-func (s Staged) Watch(args string) (Staged, error) {
+// runs: those of each item it staged as a copy, and those in the dirs own,
+// the links LinkLeaves made in the args and the entry files the task staged.
+// An item staged by a link is the producer's own, so a change to it is one
+// to the file a reference names, as under mrp.
+func (s Staged) Watch(own ...string) (Staged, error) {
 	w := &watch{}
+	dirs := s.absDirs()
 
-	abs, err := filepath.Abs(args)
-	if err != nil {
-		return Staged{}, fmt.Errorf("watch %s: %w", args, err)
+	for _, dir := range own {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return Staged{}, fmt.Errorf("watch %s: %w", dir, err)
+		}
+
+		dirs = append(dirs, abs)
 	}
 
-	for _, dir := range append(s.absDirs(), abs) {
+	for _, dir := range dirs {
 		info, err := os.Lstat(dir)
 		if errors.Is(err, fs.ErrNotExist) || err == nil && !info.IsDir() {
 			continue
@@ -48,10 +54,12 @@ func (s Staged) Watch(args string) (Staged, error) {
 		w.roots = append(w.roots, root)
 	}
 
-	if w.before, err = w.files(); err != nil {
+	before, err := w.files()
+	if err != nil {
 		return Staged{}, err
 	}
 
+	w.before = before
 	s.watch = w
 
 	return s, nil
@@ -144,7 +152,8 @@ func (w *watch) files() (map[string]fs.FileInfo, error) {
 }
 
 // changedByJob reports whether the job changed the file or tree at the
-// absolute path abs, one the task holds itself.
+// absolute path abs, one the task holds itself, or the one it links to, as
+// the args link the task's own copy of an entry file.
 func (s Staged) changedByJob(abs string) (bool, error) {
 	if s.watch == nil || len(s.watch.changed) == 0 {
 		return false, nil
@@ -155,5 +164,14 @@ func (s Staged) changedByJob(abs string) (bool, error) {
 		return false, fmt.Errorf("resolve %s: %w", abs, err)
 	}
 
-	return s.watch.changed[filepath.Join(dir, filepath.Base(abs))], nil
+	if s.watch.changed[filepath.Join(dir, filepath.Base(abs))] {
+		return true, nil
+	}
+
+	target, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return false, fmt.Errorf("resolve %s: %w", abs, err)
+	}
+
+	return s.watch.changed[target], nil
 }

@@ -346,7 +346,7 @@ func writeSelfNamed(t *testing.T, path string) string {
 func linkLeaves(t *testing.T, dir string, payload map[string]any, params []*syntax.StructMember, roots shim.Roots) map[string]any {
 	t.Helper()
 
-	raw, err := shim.LinkLeaves(dir, payload, params, fileTable(t), roots)
+	raw, err := shim.LinkLeaves(dir, payload, params, fileTable(t), shim.Opts{Roots: roots})
 	if err != nil {
 		t.Fatalf("LinkLeaves: %v", err)
 	}
@@ -437,14 +437,14 @@ func TestLinkLeavesFails(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if _, err := shim.LinkLeaves(blocked, payload, one, fileTable(t), shim.Roots{}); err == nil {
+			if _, err := shim.LinkLeaves(blocked, payload, one, fileTable(t), shim.Opts{}); err == nil {
 				t.Error("LinkLeaves with the files dir blocked succeeded")
 			}
 
 			twice := filepath.Join(t.TempDir(), "args")
 			linkLeaves(t, twice, payload, one, shim.Roots{})
 
-			if _, err := shim.LinkLeaves(twice, payload, one, fileTable(t), shim.Roots{}); err == nil {
+			if _, err := shim.LinkLeaves(twice, payload, one, fileTable(t), shim.Opts{}); err == nil {
 				t.Error("LinkLeaves over a dir that holds the leaf's link succeeded")
 			}
 		})
