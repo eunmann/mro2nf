@@ -16,6 +16,7 @@ import (
 	"github.com/eunmann/mro2nf/internal/fileio"
 	"github.com/eunmann/mro2nf/internal/shim"
 	"github.com/google/go-cmp/cmp"
+	"github.com/martian-lang/martian/martian/syntax"
 )
 
 // TestForkElementKeys: GEN's post writes one fork element per map key, the
@@ -525,6 +526,37 @@ func TestPostFailsUnderAnOuterForkItDoesNotHold(t *testing.T) {
 		err := f.g.Post(postedSpec(t, f.g, outs, f.next("forks")))
 		if !errors.Is(err, ErrNotStaged) {
 			t.Errorf("post of SRC at INNER fork %d: %v, want %v", i, err, ErrNotStaged)
+		}
+	}
+}
+
+// TestSplitOfABareReference: a split whose source is a bare reference, which
+// tells no kind of collection, is read as elements of the type its reader
+// takes, a string, a file and an array alike.
+func TestSplitOfABareReference(t *testing.T) {
+	g := loadFixture(t, "gated_split_source").g
+
+	for call, want := range map[string]string{"NAMES": "string", "FILES": "txt[]", "KEYED": "txt"} {
+		st, err := g.Stage("GATED_SPLIT_SOURCE." + call)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var got []string
+
+		for _, b := range g.typedBindings(st) {
+			g.elementSplits(st, b.exp, func(sp *syntax.SplitExp) {
+				typ, err := g.readAs(st, sp)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				got = append(got, typeName(typ))
+			})
+		}
+
+		if d := cmp.Diff([]string{want}, got); d != "" {
+			t.Errorf("types %s's elements are read as (-want +got):\n%s", call, d)
 		}
 	}
 }

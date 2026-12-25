@@ -169,7 +169,7 @@ func (g *Graph) retypeSplit(x *syntax.SplitExp, t syntax.Type) *syntax.SplitExp 
 	out.Type = nil
 
 	if t != nil {
-		if c, err := g.types.AddDim(t, x.Source.CallMode()); err == nil {
+		if c, err := g.types.AddDim(t, splitMode(x)); err == nil {
 			out.Type = c
 		}
 	}
@@ -177,6 +177,18 @@ func (g *Graph) retypeSplit(x *syntax.SplitExp, t syntax.Type) *syntax.SplitExp 
 	out.Value = g.retype(x.Value, out.Type)
 
 	return &out
+}
+
+// splitMode is the kind of collection x splits, an array where x's source
+// does not tell, a bare reference once a gate is bound about it: AddDim adds
+// no dimension for one, and what is read of either kind is an element.
+func splitMode(x *syntax.SplitExp) syntax.CallMode {
+	switch m := x.Source.CallMode(); m {
+	case syntax.ModeUnknownMapCall, syntax.ModeSingleCall:
+		return syntax.ModeArrayCall
+	default:
+		return m
+	}
 }
 
 // elementOf is the type of an element of a collection of type t, nil when
