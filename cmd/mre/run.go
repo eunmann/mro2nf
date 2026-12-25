@@ -309,7 +309,7 @@ func (f *runFlags) bundleOpts(sub string) (shim.Opts, error) {
 		conf = conf.LeaveHostFiles(f.started)
 	}
 
-	return shim.Opts{Confine: conf, Roots: f.roots}, nil
+	return shim.Opts{Confine: conf.Given(f.staged), Roots: f.roots}, nil
 }
 
 // writer writes the bundles a split stage's job, whose metadata dir under

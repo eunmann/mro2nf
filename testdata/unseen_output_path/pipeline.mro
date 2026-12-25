@@ -1,0 +1,50 @@
+# An output naming a file outside the stage's work dir that is not there, a
+# file the stage deleted from /tmp, beside one the stage declared and never
+# wrote, which a second stage passes on. mrp publishes null for each; under
+# --mro2nf_confine, as on a container profile, mro2nf fails GONE, whose path
+# may be a file the container does not see, and never the others
+# (divergences.json, unseen-output-path). Exercised by
+# TestMrpDiffFailureParity.
+filetype txt;
+
+stage NEVER(
+    out txt  never,
+    src py   "stages/never",
+)
+
+stage PASS(
+    in  txt  never,
+    out txt  passed,
+    src py   "stages/pass",
+)
+
+stage GONE(
+    in  txt  after,
+    out txt  gone,
+    src py   "stages/gone",
+)
+
+pipeline UNSEEN(
+    out txt never,
+    out txt passed,
+    out txt gone,
+)
+{
+    call NEVER()
+
+    call PASS(
+        never = NEVER.never,
+    )
+
+    call GONE(
+        after = PASS.passed,
+    )
+
+    return (
+        never  = NEVER.never,
+        passed = PASS.passed,
+        gone   = GONE.gone,
+    )
+}
+
+call UNSEEN()

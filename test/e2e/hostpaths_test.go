@@ -268,8 +268,8 @@ func assertOnlyOutsHolds(t *testing.T, proj string, names ...string) {
 }
 
 // TestDockerInputRoots: a container's stage that returns a path outside its
-// task fails, naming the param that lets it;
-// --mro2nf_input_roots, or its param in a -c config, mounts the
+// task fails, naming the param that lets it, whether or not its container
+// sees the path; --mro2nf_input_roots, or its param in a -c config, mounts the
 // dir into every container beside the config's own docker.runOptions, and the
 // path stays the path, with no copy; and a root no container sees fails PLAN.
 func TestDockerInputRoots(t *testing.T) {
@@ -294,7 +294,8 @@ func TestDockerInputRoots(t *testing.T) {
 		args []string
 		want string
 	}{
-		"mounted": {[]string{"-c", writeOverlay(t, t.TempDir(), "docker.runOptions = \"-v '"+in+"':'"+in+"':ro\"\n")}, "outside the task work dir"},
+		"mounted":   {[]string{"-c", writeOverlay(t, t.TempDir(), "docker.runOptions = \"-v '"+in+"':'"+in+"':ro\"\n")}, "outside the task work dir"},
+		"unmounted": {nil, "names a file the task does not see"},
 	} {
 		t.Run("unlisted "+name, func(t *testing.T) {
 			t.Parallel()

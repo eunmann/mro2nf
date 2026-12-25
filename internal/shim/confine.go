@@ -56,6 +56,9 @@ type Confinement struct {
 	// asked for last changed before that.
 	shared time.Time
 	trees  map[string]bool
+	// bundles are those the task staged (Given), whose unwritten leaves a
+	// stage may pass on (vetUnwritten).
+	bundles Staged
 }
 
 // clockSlack is how far behind the job's clock a file system's may stamp a
@@ -71,6 +74,13 @@ const clockSlack = 2 * time.Second
 // strict confinement leaves none.
 func (c *Confinement) LeaveHostFiles(start time.Time) *Confinement {
 	c.shared, c.trees = start.Add(-clockSlack), map[string]bool{}
+
+	return c
+}
+
+// Given returns c for a task that staged bundles.
+func (c *Confinement) Given(bundles Staged) *Confinement {
+	c.bundles = bundles
 
 	return c
 }

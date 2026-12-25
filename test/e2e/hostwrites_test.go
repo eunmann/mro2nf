@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -183,4 +184,52 @@ func TestMrpDiffHostWrites(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestMrpDiffPathCarriedAsText (path-carried-as-text): a stage that returns a
+// path it was given as a string, for another to read as a file, works as
+// under mrp where the first stage's work dir outlives it, and fails, naming
+// the path and why, where that stage ran in a scratch dir.
+func TestMrpDiffPathCarriedAsText(t *testing.T) {
+	t.Parallel()
+
+	requireTools(t, "nextflow", "java", "python3")
+
+	bin := martianBin(t)
+
+	shardSkip(t)
+
+	const fixture = "path_carried_as_text"
+
+	tmp := t.TempDir()
+	runMrp(t, bin, fixture, tmp)
+
+	t.Run("shared", func(t *testing.T) {
+		t.Parallel()
+
+		proj := transpile(t, fixture)
+		if err := runNextflow(t, proj, mrpPoolArgs(t, proj)...); err != nil {
+			t.Fatalf("nextflow: %v", err)
+		}
+
+		compareMrpToNextflow(t, fixture, tmp, proj)
+	})
+
+	t.Run("scratch", func(t *testing.T) {
+		t.Parallel()
+
+		proj := transpile(t, fixture)
+		writeCloudConfig(t, proj)
+
+		if err := runNextflowAllowingFailedAttempts(t, proj, "-c", "cloud.config"); err == nil {
+			t.Fatal("the run passed on a path in a scratch dir that ended with its task")
+		}
+
+		log := readRunLog(t, proj)
+		for _, want := range []string{"another task's scratch dir", "made.txt", "return it as a file", "CARRY_MAIN"} {
+			if !strings.Contains(log, want) {
+				t.Errorf("the run log lacks %q:\n%s", want, log)
+			}
+		}
+	})
 }

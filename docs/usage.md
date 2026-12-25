@@ -763,6 +763,11 @@ nextflow run main.nf -profile docker --mro2nf_image <image> \
   links to a directory holding the work directory.
 - A link under a root that leads out of it reaches nothing in a container: name
   the directory it leads into as a root too.
+- A returned path that names nothing is null, as under `mrp`, where the task
+  sees that no file is there: in its own work directory, under a root or in an
+  input. Any other fails the task on the container profiles, a file the stage
+  deleted from `/tmp` included, as the file may exist where the container does
+  not see it (divergence `unseen-output-path`).
 - An `s3://` URI in a text file stays a string. A stage that opens files needs
   a path: on `awsbatch` write `/mnt/s3/<bucket>/<key>`.
 - `-resume` keys such a file on its path. Give changed data a new path, or run
@@ -789,6 +794,13 @@ array or map whose type declares it) reach every task that reads them, on
 every profile. A path a stage writes into text, such as JSON, a CSV, an untyped
 `map` or a `string`, is not staged: it opens only where the later task sees
 the same path. Give the file a file type instead.
+
+A `string` output that another stage's input or a pipeline output reads as a
+file is staged by the stage that returns it, while it sees the file. A stage
+that passes on such a path from another stage as a `string` sees it only
+without a scratch directory; where the path lies in another task's scratch
+directory, the stage fails with `another task's scratch dir` (divergence
+`path-carried-as-text`). Declare it a file at each stage it passes through.
 
 | Profile | input path in text | stage output path in text |
 |---|---|---|
@@ -903,7 +915,8 @@ with the fixed code. If tasks that succeeded run that code too, leave out
 | `entry override of a split input must be {"split": [...]} or {"split": {...}}` | pass the split input in Martian's split form |
 | `a head-node path is not staged on this profile; pass an s3:// URI` | `awsbatch` and `healthomics` need inputs on S3 |
 | `is or holds the run's work dir` | pass a directory outside the work directory, or move `-work-dir` |
-| `name its directory in --mro2nf_input_roots` | a stage returned a path no task wrote ([Files a stage names but did not write](#files-a-stage-names-but-did-not-write)) |
+| `name its directory in --mro2nf_input_roots` | a stage returned a path no task wrote, or one that names nothing the task sees ([Files a stage names but did not write](#files-a-stage-names-but-did-not-write)) |
+| `names a file in another task's scratch dir` | declare the path a file type at every stage it passes through ([Paths written into text](#paths-written-into-text)) |
 | `is a link to <path>, which reaches nothing this task sees` | name the directory the link leads into in `--mro2nf_input_roots` too |
 | `input root refused: <dir> holds no file a task sees` | mount the directory at that path in every task, or correct it |
 | `scheme '<scheme>' is not allowed` | pass a path or `s3://` URI, or `--mro2nf_allow_remote_inputs true` |
@@ -961,6 +974,8 @@ Other changes a config or a script may need:
   and the grid, as under `mrp`; before, the task copied it in. A container task
   that returns one still fails, unless
   [`--mro2nf_input_roots`](#files-a-stage-names-but-did-not-write) holds it.
+- **A path a container does not see**, returned as a file, now fails its task;
+  before, the output was null and the run succeeded.
 
 ### From v0.5.0 or earlier
 

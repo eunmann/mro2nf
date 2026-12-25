@@ -27,12 +27,21 @@ func (e confineEnv) leaveHost(t *testing.T, strict bool, start time.Time) *Confi
 	return conf.LeaveHostFiles(start)
 }
 
+// writeOut writes an output "out" holding value as the bundle dir.
+func writeOut(t *testing.T, dir string, conf *Confinement, value string) error {
+	t.Helper()
+
+	_, err := WriteItem(dir, map[string]any{"out": value}, typestest.Fields(t, "out path"), types.NewTable(syntax.NewTypeLookup()), Opts{Confine: conf}, Staged{})
+
+	return err
+}
+
 // written is what WriteItem stores of an output "out" holding value.
 func written(t *testing.T, conf *Confinement, value string) (string, error) {
 	t.Helper()
 
 	bundle := t.TempDir()
-	if _, err := WriteItem(bundle, map[string]any{"out": value}, typestest.Fields(t, "out path"), types.NewTable(syntax.NewTypeLookup()), Opts{Confine: conf}, Staged{}); err != nil {
+	if err := writeOut(t, bundle, conf, value); err != nil {
 		return "", err
 	}
 

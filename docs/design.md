@@ -271,6 +271,11 @@ files and records with `mrp`'s modes.
   `--mro2nf_confine` and on the container profiles either fails the task, since
   another task would not see the path and copying would take in a file the run
   was not given.
+- **Unwritten outputs.** An output that names nothing stays its path, and is
+  null when published. A bundle lists such leaves, so a stage may pass one on;
+  any other that the task cannot tell from a file out of its sight fails it
+  under `--mro2nf_confine`, as does one in another task's scratch dir on every
+  profile.
 - **Read-only roots.** Paths into the pipeline's code, the S3 mount, an input
   read in place and the dirs of `--mro2nf_input_roots` stay paths on every
   profile. PLAN, itself a task, refuses an input root it sees no file under, so

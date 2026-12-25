@@ -403,6 +403,7 @@ func markFiles(m leafMarker, payload map[string]any, params []*syntax.StructMemb
 // one file to mrp, which publishes it once and names that one published
 // path at each (post_process.go moveOutFile, copyOutSymlink), so it is
 // copied or referenced once and every position gets the same marker.
+// missing, if set, collects the leaves that name nothing.
 type leafMarker struct {
 	dir     string
 	conf    *Confinement
@@ -414,6 +415,7 @@ type leafMarker struct {
 	staged  Staged
 	refs    *[]Ref
 	marks   map[string]string
+	missing *[]string
 }
 
 // mark copies the file leaf to its own ordinal dir and returns its marker, or
@@ -429,19 +431,11 @@ func (m leafMarker) mark(leaf string) (string, error) {
 		return leaf, nil
 	}
 
-	// A path that names no file, or a link that reaches none, stays the path
-	// it is: mrp nulls it only when it publishes, and a join may read the
-	// string before.
-	abs, err := kernelPath(src)
+	abs, stays, isDir, err := m.stays(src)
 	if namesNothing(err) {
-		return leaf, nil
+		return leaf, m.unwritten(src)
 	}
 
-	if err != nil {
-		return "", err
-	}
-
-	stays, isDir, err := m.stays(src, abs)
 	if err != nil || stays {
 		return leaf, err
 	}
@@ -470,23 +464,43 @@ func (m leafMarker) mark(leaf string) (string, error) {
 	return m.marks[origin.Path], nil
 }
 
-// stays reports whether the leaf at src, whose absolute path is abs, stays
-// the path it is: it lies under a root, names no file, or is a host file the
-// confinement leaves; and, of any other, whether it is a dir.
-func (m leafMarker) stays(src, abs string) (bool, bool, error) {
+// unwritten records the leaf src, which names no file, as the path it stays:
+// mrp nulls it only when it publishes, and a join may read the string before.
+// It fails where the file may only be out of the task's sight (vetUnwritten).
+func (m leafMarker) unwritten(src string) error {
+	if m.missing != nil {
+		*m.missing = append(*m.missing, src)
+	}
+
+	if m.conf == nil {
+		return nil
+	}
+
+	return m.conf.vetUnwritten(src)
+}
+
+// stays returns the absolute path of the leaf at src, whether it stays the
+// path it is, under a root or as a host file the confinement leaves, and, of
+// any other, whether it is a dir. Its error is namesNothing's where src is
+// under no root and names no file, or is a link that reaches none.
+func (m leafMarker) stays(src string) (string, bool, bool, error) {
+	abs, err := kernelPath(src)
+	if err != nil {
+		return "", false, false, err
+	}
+
 	if held, err := m.roots.Holds(abs); err != nil || held {
-		return held, false, err
+		return abs, held, false, err
 	}
 
 	info, err := os.Stat(src)
 	if err != nil {
-		// Any other error is left to the copy, which reports it.
-		return namesNothing(err), false, nil
+		return "", false, false, fmt.Errorf("stat %s: %w", src, err)
 	}
 
 	left, err := m.conf.leaves(abs)
 
-	return left, info.IsDir(), err
+	return abs, left, info.IsDir(), err
 }
 
 // identify is the marker of the leaf at src, whose absolute path is abs,

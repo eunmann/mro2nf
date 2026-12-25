@@ -407,9 +407,12 @@ func readLink(p string) (string, bool, error) {
 // writes the bundle's skeleton (SkeletonFile), so a record written into
 // dir before it is part of the skeleton.
 func WriteItem(dir string, payload map[string]any, params []*syntax.StructMember, tbl *types.Table, opts Opts, staged Staged) ([]Ref, error) {
-	refs := []Ref{}
+	refs, missing := []Ref{}, []string{}
 
-	m := leafMarker{dir: dir, conf: opts.Confine, roots: opts.Roots, reads: opts.Reads, readAs: opts.ReadAs, staged: staged, refs: &refs, marks: map[string]string{}}
+	m := leafMarker{
+		dir: dir, conf: opts.Confine, roots: opts.Roots, reads: opts.Reads, readAs: opts.ReadAs, staged: staged,
+		refs: &refs, marks: map[string]string{}, missing: &missing,
+	}
 
 	marked, err := markFiles(m, payload, params, tbl)
 	if err != nil {
@@ -417,6 +420,10 @@ func WriteItem(dir string, payload map[string]any, params []*syntax.StructMember
 	}
 
 	if err := writePayload(dir, marked); err != nil {
+		return nil, err
+	}
+
+	if err := writeUnwritten(dir, missing); err != nil {
 		return nil, err
 	}
 
