@@ -187,8 +187,10 @@ whose inputs did not change.
   changed data a new path, or run without `-resume`.
 
 > [!WARNING]
-> Nextflow does not see edits to stage code. After changing stage code, run
-> without `-resume`.
+> Nextflow does not see edits to stage code, so `-resume` reuses the outputs the
+> old code wrote. After changing the code of a stage that has succeeded, run
+> without `-resume`. A stage that failed has no outputs to reuse: fix its code
+> and run with `-resume`.
 
 ### Clean up work/
 
@@ -730,7 +732,7 @@ Settings marked `-c` go in a config passed with `nextflow run -c <file>`.
 | `--monitor` | `--mro2nf_monitor true` |
 | `--autoretry=N` | `-c`: `process.maxRetries = N` |
 | `--psdir` | the launch directory, `-work-dir`, `-output-dir` |
-| `--onfinish` | `-c`: a `workflow.onComplete` handler |
+| `--onfinish=<exec>` | `-c`: `workflow { onComplete = { ['<exec>', workflow.success.toString()].execute().waitFor() } }`, which also runs when the run fails |
 | `--profile=MODE` | `--mro2nf_profile <mode>` |
 | `--inspect`, the UI, `mrstat` | the trace file, `-with-report`, `-with-timeline`, `nextflow log` |
 | `mro graph` | `nextflow run main.nf -with-dag dag.html` |
@@ -778,7 +780,9 @@ mv chnk0 chnk0.failed        # or split/, chnk<N>/, join/
 bash .command.run
 ```
 
-Then run the pipeline with `-resume`, which runs the failed task again itself.
+Then run the pipeline with `-resume`, which runs the failed task again itself,
+with the fixed code. If tasks that succeeded run that code too, leave out
+`-resume`: it would keep their old outputs.
 
 ### Error messages
 
