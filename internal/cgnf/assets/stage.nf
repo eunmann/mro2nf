@@ -249,6 +249,16 @@ def postFlags() {
     return '-fields outs -field-values outs_values -field-refs outs_refs -forks forks -fork-values fork_values -fork-refs fork_refs -gates gates'
 }
 
+// captured sets a shell variable to the content of each file a task emits
+// as a value, of the file's name, which an env output reads. An eval output
+// reads a file as well, but Nextflow 26.04 numbers a run's eval outputs by
+// the modules it loaded before and keys a task on the number, so a
+// sub-pipeline call added to the .mro would re-run every task of those after
+// it (nextflow-io/nextflow#7572, fixed by 26.10).
+def captured(List files) {
+    return files.collect { f -> "${f}=\$(cat ${f})" }.join('\n')
+}
+
 // resources reads the table a split writes (mre stage -phase split): per
 // chunk, by its name, and for the join, the cpus, memory and special its
 // job is scheduled with, those its _jobinfo records. The table is a file
@@ -309,7 +319,7 @@ process STAGE {
     tuple val(meta), val(key), val(forks), val(values), path(ups, stageAs: 'in/u?', arity: '0..*'), path(refs, stageAs: 'refs/?/f/*', arity: '0..*'), val(leaves), path(entry, stageAs: 'entry/?/*', arity: '0..*'), path(cf, stageAs: 'call.b64', arity: '0..*')
 
     output:
-    tuple val(key), path('outs/*', type: 'dir', arity: '0..*'), eval('cat outs_values'), eval('cat outs_refs'), path('forks/*/*', type: 'dir', arity: '0..*'), eval('cat fork_values'), eval('cat fork_refs'), eval('cat gates'), emit: posted
+    tuple val(key), path('outs/*', type: 'dir', arity: '0..*'), env('outs_values'), env('outs_refs'), path('forks/*/*', type: 'dir', arity: '0..*'), env('fork_values'), env('fork_refs'), env('gates'), emit: posted
 
     script:
     """
@@ -318,6 +328,7 @@ process STAGE {
     ${recordsFile('leaves', leaves)}
     mkdir -p in refs
     ${mreStage(task, meta, 'main', "${args(meta, forks, values, leaves)} -args args ${postFlags()}")}
+    ${captured(['outs_values', 'outs_refs', 'fork_values', 'fork_refs', 'gates'])}
     """
 }
 
@@ -355,7 +366,7 @@ process STAGE_MAIN {
     tuple val(meta), val(key), val(forks), val(values), path(ups, stageAs: 'in/u?', arity: '0..*'), path(refs, stageAs: 'refs/?/f/*', arity: '0..*'), val(leaves), path(entry, stageAs: 'entry/?/*', arity: '0..*'), val(name), path(chunk, stageAs: 'chunk/*'), path(cf, stageAs: 'call.b64', arity: '0..*')
 
     output:
-    tuple val(meta), val(key), path('chunkout/*', type: 'dir'), eval('cat chunkout_refs'), emit: chunk
+    tuple val(meta), val(key), path('chunkout/*', type: 'dir'), env('chunkout_refs'), emit: chunk
 
     script:
     """
@@ -364,6 +375,7 @@ process STAGE_MAIN {
     ${recordsFile('leaves', leaves)}
     mkdir -p in refs
     ${mreStage(task, meta, 'main', "${args(meta, forks, values, leaves)} -args args -chunk ${shq(chunk)} -o ${shq('chunkout/' + name)} -out-refs chunkout_refs")}
+    ${captured(['chunkout_refs'])}
     """
 }
 
@@ -377,7 +389,7 @@ process STAGE_JOIN {
     tuple val(meta), val(key), val(forks), val(values), path(ups, stageAs: 'in/u?', arity: '0..*'), path(refs, stageAs: 'refs/?/f/*', arity: '0..*'), val(leaves), path(entry, stageAs: 'entry/?/*', arity: '0..*'), path(chunks, stageAs: 'chunks/*', arity: '0..*'), path('chunks/join.json'), path(couts, stageAs: 'chunkouts/*', arity: '0..*'), path(cf, stageAs: 'call.b64', arity: '0..*')
 
     output:
-    tuple val(key), path('outs/*', type: 'dir', arity: '0..*'), eval('cat outs_values'), eval('cat outs_refs'), path('forks/*/*', type: 'dir', arity: '0..*'), eval('cat fork_values'), eval('cat fork_refs'), eval('cat gates'), emit: posted
+    tuple val(key), path('outs/*', type: 'dir', arity: '0..*'), env('outs_values'), env('outs_refs'), path('forks/*/*', type: 'dir', arity: '0..*'), env('fork_values'), env('fork_refs'), env('gates'), emit: posted
 
     script:
     """
@@ -386,6 +398,7 @@ process STAGE_JOIN {
     ${recordsFile('leaves', leaves)}
     mkdir -p in refs
     ${mreStage(task, meta, 'join', "${args(meta, forks, values, leaves)} -args args -chunks chunks -chunkouts chunkouts ${postFlags()}")}
+    ${captured(['outs_values', 'outs_refs', 'fork_values', 'fork_refs', 'gates'])}
     """
 }
 

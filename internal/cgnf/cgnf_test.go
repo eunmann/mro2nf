@@ -345,8 +345,8 @@ func TestEmitCarriesValueOutputs(t *testing.T) {
 // postedOutput is the one output of a posting process: its outs dirs,
 // value records and refs, its fork dirs, value records and refs, and its
 // gates.
-const postedOutput = "tuple val(key), path('outs/*', type: 'dir', arity: '0..*'), eval('cat outs_values'), eval('cat outs_refs'), " +
-	"path('forks/*/*', type: 'dir', arity: '0..*'), eval('cat fork_values'), eval('cat fork_refs'), eval('cat gates'), emit: posted"
+const postedOutput = "tuple val(key), path('outs/*', type: 'dir', arity: '0..*'), env('outs_values'), env('outs_refs'), " +
+	"path('forks/*/*', type: 'dir', arity: '0..*'), env('fork_values'), env('fork_refs'), env('gates'), emit: posted"
 
 // TestEmitPostsOneOutput (#559): every output a process declares costs
 // Nextflow's DAG an edge, consumed or not, and most nodes' forks and
@@ -644,7 +644,7 @@ func TestEmitSplitNamesFilesByReference(t *testing.T) {
 		"-args args -o chunks -out-refs chunk_refs\")}",
 		"-o ${shq('chunkout/' + name)} -out-refs chunkout_refs\")}",
 		"path('chunks/resources.tsv'), path('chunk_refs'), emit: split",
-		"tuple val(meta), val(key), path('chunkout/*', type: 'dir'), eval('cat chunkout_refs'), emit: chunk",
+		"tuple val(meta), val(key), path('chunkout/*', type: 'dir'), env('chunkout_refs'), emit: chunk",
 		"return referred(cs, table.text, sources(us, rs, [], [])).collect { e -> [bundlesOf([e])[0], unstaged(rs + refsOf([e]), us)] }",
 		"refsOf(referred([o], recs, sources(us, c[1], [], []) + [('chunk/' + o.name): c[0]]))",
 		"return unstaged(rs + chunked.collectMany { e -> e[1] } + outs, us + chunked.collect { e -> e[0] } + os.collect { o -> o[0] })",

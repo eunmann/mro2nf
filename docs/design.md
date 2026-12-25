@@ -147,7 +147,10 @@ and resources, the mro2nf build, its staged inputs and value records, and the
 launch parameters its script reads, carried in its `meta` input
 ([`gen.go`](../internal/cgnf/gen.go)). A changed entry value re-runs every
 task, as `mrp` refuses to resume a changed invocation. Every staged list is
-sorted by instance key or chunk name, never completion order.
+sorted by instance key or chunk name, never completion order. A stage process
+emits its small values as `env` outputs, not `eval` ones: Nextflow 26.04 keys a
+task on a number it gives each `eval` output by the modules loaded before it
+([nextflow#7572](https://github.com/nextflow-io/nextflow/issues/7572)).
 
 **Code drift.** A stage task compiles the call over the code at its
 transpile-time path. If its node's spec digest differs from PLAN's, the task
