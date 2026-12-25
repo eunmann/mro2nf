@@ -662,8 +662,11 @@ func TestForkRange(t *testing.T) {
 	}
 }
 
-func TestOnlyMissing(t *testing.T) {
+// TestMrpRuns: a job runs despite the errors of core's own that leave it a
+// value, and despite none of the store's.
+func TestMrpRuns(t *testing.T) {
 	missing := &elementError{element: "array index 3", inner: ErrNoElement}
+	mistyped := &elementError{element: "split array", inner: json.Unmarshal([]byte("1"), &[]int{})}
 	other := &elementError{element: "stage X"}
 
 	for _, tc := range []struct {
@@ -677,9 +680,15 @@ func TestOnlyMissing(t *testing.T) {
 		{errors.Join(missing, fmt.Errorf("wrapped: %w", missing)), true},
 		{errors.Join(missing, other), false},
 		{errNotReady, false},
+		{mistyped, true},
+		{syntax.ErrorList{mistyped, missing, errUnmapped}, true},
+		{syntax.ErrorList{mistyped, other}, false},
+		{storeError(mistyped), false},
+		{storeError(missing), true},
+		{&elementError{element: "index 0", inner: storeError(mistyped)}, false},
 	} {
-		if got := onlyMissing(tc.err); got != tc.want {
-			t.Errorf("onlyMissing(%v) = %v, want %v", tc.err, got, tc.want)
+		if got := mrpRuns(tc.err); got != tc.want {
+			t.Errorf("mrpRuns(%v) = %v, want %v", tc.err, got, tc.want)
 		}
 	}
 }

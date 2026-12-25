@@ -100,6 +100,10 @@ func benchLanes() []benchLane {
 		// file, and NOTE's none.
 		{key: "memberreads_w4", dir: "memberreads", mro: "pipeline_w4.mro", probe: "MRE_BENCH_MEMBERREADS_PROBE", producers: 1 + 3*4, mrpJobs: 3 + 4, valueGathers: []string{"NOTE"}},
 		{key: "memberreads_w8", dir: "memberreads", mro: "pipeline_w8.mro", probe: "MRE_BENCH_MEMBERREADS_PROBE", producers: 1 + 3*8, mrpJobs: 3 + 8, valueGathers: []string{"NOTE"}},
+		// A and B, then per row a USE per file and a WHOLE of the row: each
+		// USE task stages its one file.
+		{key: "rowmembers_w4", dir: "rowmembers", mro: "pipeline_w4.mro", probe: "MRE_BENCH_ROWMEMBERS_PROBE", producers: 2 * 2 * 4, mrpJobs: 2 + 2*4 + 2 + 2, gathers: []string{"WHOLE"}},
+		{key: "rowmembers_w8", dir: "rowmembers", mro: "pipeline_w8.mro", probe: "MRE_BENCH_ROWMEMBERS_PROBE", producers: 2 * 2 * 8, mrpJobs: 2 + 2*8 + 2 + 2, gathers: []string{"WHOLE"}},
 		// MKREF, then per sample ALIGN's split, 2 chunks and join, whose
 		// chunks and join read MKREF's ref.
 		{key: "splitbroadcast_w4", dir: "splitbroadcast", mro: "pipeline_w4.mro", probe: "MRE_BENCH_SPLITBROADCAST_PROBE", producers: 1, mrpJobs: 1 + 4*4},

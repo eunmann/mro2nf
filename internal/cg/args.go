@@ -14,8 +14,9 @@ import (
 )
 
 var (
-	errNoForkPart = errors.New("no staged fork element for fork root")
-	errAmbiguous  = errors.New("staged fork elements disagree on")
+	errNoForkPart  = errors.New("no staged fork element for fork root")
+	errNoForkCount = errors.New("no staged fork element records the fork count of")
+	errAmbiguous   = errors.New("staged fork elements disagree on")
 )
 
 // ErrSpecDrift reports a task whose code is not the code its run was
@@ -92,6 +93,10 @@ func (g *Graph) WriteArgs(spec ArgsSpec) (Instance, core.LazyArgumentMap, error)
 		return in, nil, err
 	}
 
+	if err := g.expandable(st, fork); err != nil {
+		return Instance{}, nil, err
+	}
+
 	args, missing, err := r.args(st, fork)
 	if err != nil {
 		return Instance{}, nil, err
@@ -145,7 +150,8 @@ func reportMissing(log io.Writer, missing error) error {
 
 // instanceFork assembles the instance's fork, and each part's fork count,
 // root by root from the parts the staged fork elements record, which must
-// agree on one index per root.
+// agree on one index per root. An element of a row-fed root records no count
+// of its outer roots (rowLevel), whose own elements do.
 func instanceFork(st *syntax.CallGraphStage, s *stagedStore) (Fork, []int, error) {
 	fork := make(Fork, 0, len(st.ForkRoots()))
 	lens := make([]int, 0, len(st.ForkRoots()))
@@ -162,15 +168,19 @@ func instanceFork(st *syntax.CallGraphStage, s *stagedStore) (Fork, []int, error
 				continue
 			}
 
+			n = max(n, el.Lens[i])
+
 			if p := el.Fork[i]; !slices.ContainsFunc(found, func(q Part) bool { return indexEqual(q.Index, p.Index) }) {
-				found, n = append(found, p), el.Lens[i]
+				found = append(found, p)
 			}
 		}
 
-		switch len(found) {
-		case 0:
+		switch {
+		case len(found) == 0:
 			return nil, nil, fmt.Errorf("%w %s", errNoForkPart, root.Fqid)
-		case 1:
+		case n == 0:
+			return nil, nil, fmt.Errorf("%w %s", errNoForkCount, root.Fqid)
+		case len(found) == 1:
 			fork, lens = append(fork, Part{Root: root, Index: found[0].Index}), append(lens, n)
 		default:
 			return nil, nil, fmt.Errorf("%w root %s: %d indices", errAmbiguous, root.Fqid, len(found))

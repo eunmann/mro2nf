@@ -27,7 +27,8 @@ type stubSpec struct {
 	Fail      *Fail                  `json:"fail"`
 	Seed      uint64                 `json:"seed,omitempty"`
 
-	PathStrings bool `json:"path_strings,omitempty"`
+	PathStrings bool   `json:"path_strings,omitempty"`
+	Lengths     string `json:"lengths,omitempty"`
 }
 
 // Fixture files are only read back by the user who runs the differential.
@@ -71,6 +72,7 @@ func (p *Program) writeStage(dir string, s *Stage, structs map[string][][2]strin
 		Fail:      s.Fail,
 
 		PathStrings: s.PathStrings,
+		Lengths:     s.Lengths,
 	})
 }
 

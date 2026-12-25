@@ -91,9 +91,9 @@ type genLeg struct {
 
 // genLegsOf are the legs prog runs: only one whose map calls read an
 // element at several types, or whose calls read a struct both whole and by a
-// member, pays for the cloud leg.
+// member, or the rows of two stages, pays for the cloud leg.
 func genLegsOf(prog *gen.Program) []genLeg {
-	if f := gen.Features(prog); f[gen.FeatureElementReads] || f[gen.FeatureMemberReads] {
+	if f := gen.Features(prog); f[gen.FeatureElementReads] || f[gen.FeatureMemberReads] || f[gen.FeatureRowZips] {
 		return genLegs
 	}
 

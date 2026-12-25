@@ -91,6 +91,24 @@ func (f Fork) project(roots syntax.ForkRootList, ref map[*syntax.CallStm]syntax.
 	return out, nil
 }
 
+// within reports whether a reference at the fork outer, of the indices ref,
+// may name the instance at f: project gives no other index of a root of f's,
+// though it may give none, where the reference is to every fork.
+func (f Fork) within(outer Fork, ref map[*syntax.CallStm]syntax.CollectionIndex) bool {
+	for _, p := range f {
+		ix := ref[p.Root.Call()]
+		if o, ok := outer.part(p.Root.Call()); ok {
+			ix = o.Index
+		}
+
+		if ix != nil && ix.IndexSource() == nil && !indexEqual(ix, p.Index) {
+			return false
+		}
+	}
+
+	return true
+}
+
 // restrict is f's parts for roots, and false when f lacks one.
 func (f Fork) restrict(roots syntax.ForkRootList) (Fork, bool) {
 	out := make(Fork, 0, len(roots))

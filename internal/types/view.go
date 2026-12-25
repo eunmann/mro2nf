@@ -3,6 +3,7 @@ package types
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/martian-lang/martian/martian/syntax"
 )
@@ -97,6 +98,98 @@ func (t *Table) narrows(at string, typ, as syntax.Type) []string {
 			out = append(out, t.narrows(at, typ, taken)...)
 		case isFileKind(typ.IsFile()):
 			out = append(out, "-"+at)
+		}
+	}
+
+	return out
+}
+
+// Leaf is a member of a value that is no struct: its dotted path, by way of
+// any array or typed map, "" for the value itself, and whether it holds a
+// file.
+type Leaf struct {
+	Path string
+	File bool
+}
+
+// Leaves are the leaves a reader taking a value of type typ as an as reads
+// of it, in the order typ declares them: every one, and a file where typ
+// declares it one, where as is nil or takes the value as it is.
+func (t *Table) Leaves(typ, as syntax.Type) []Leaf {
+	if as != nil && !as.CanFilter() && !isFileKind(as.IsFile()) {
+		as = nil
+	}
+
+	if elem := t.Elem(typ); elem != nil {
+		return t.Leaves(elem, t.Elem(as))
+	}
+
+	from, ok := typ.(*syntax.StructType)
+	if !ok {
+		return []Leaf{{File: isFileKind(typ.IsFile()) || as != nil && isFileKind(as.IsFile())}}
+	}
+
+	var out []Leaf
+
+	to, taken := as.(*syntax.StructType)
+
+	for _, m := range from.Members {
+		var in syntax.Type
+
+		if taken {
+			if in = t.member(to, m.Id); in == nil {
+				continue
+			}
+		}
+
+		for _, l := range t.Leaves(t.lookup.Get(m.Tname), in) {
+			l.Path = strings.TrimSuffix(m.Id+"."+l.Path, ".")
+			out = append(out, l)
+		}
+	}
+
+	return out
+}
+
+// Take is v, of type typ, with null for each struct member that holds none
+// of the leaves at paths: a reader of those leaves alone reads of it what it
+// would of v, in the same member order, as the key stays (keep). A value
+// whose shape disagrees with its type stays as it is.
+func (t *Table) Take(v any, typ syntax.Type, paths []string) any {
+	if slices.Contains(paths, "") {
+		return v
+	}
+
+	if elem := t.Elem(typ); elem != nil {
+		// The callback returns no error.
+		out, _ := eachElem(v, typ, func(e any) (any, error) { return t.Take(e, elem, paths), nil })
+
+		return out
+	}
+
+	o, ok := v.(Object)
+	if !ok {
+		return v
+	}
+
+	out := slices.Clone(o)
+
+	for i, m := range out {
+		from := t.member(typ, m.Key)
+		if from == nil {
+			continue
+		}
+
+		var below []string
+
+		for _, p := range paths {
+			if id, rest, _ := strings.Cut(p, "."); id == m.Key {
+				below = append(below, rest)
+			}
+		}
+
+		if out[i].Value = nil; len(below) > 0 {
+			out[i].Value = t.Take(m.Value, from, below)
 		}
 	}
 

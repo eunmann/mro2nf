@@ -40,9 +40,10 @@ type partner struct {
 	outer syntax.ForkRootList
 	split *syntax.SplitExp
 	ref   *syntax.RefExp
-	// reads are the types the inputs that read the elements take them as
-	// (indexPartners).
-	reads []syntax.Type
+	// reads are the members nodes take of the elements, and nodes the elements
+	// each of those nodes reads (indexPartners).
+	reads []elementRead
+	nodes map[string]Elements
 }
 
 // zipsOf calls visit with each partner st's bindings split, and the splits
@@ -68,7 +69,7 @@ func (g *Graph) elementSplits(st *syntax.CallGraphStage, e syntax.Exp, visit fun
 	walkSplits(e, func(sp *syntax.SplitExp) bool {
 		visit(sp)
 
-		return !g.servedSplit(st, sp)
+		return !g.servedSplit(st, sp) && !g.servedLiteral(st, sp)
 	})
 }
 
@@ -84,6 +85,54 @@ func (g *Graph) servedSplit(st *syntax.CallGraphStage, sp *syntax.SplitExp) bool
 	r := rootOn(st, sp.Call)
 
 	return ok && r != nil && g.ownSource(r, src)
+}
+
+// servedLiteral reports whether staged elements serve sp, a split of the
+// rows of a literal's collections, at every element of the literal that
+// reads a stage: each is a partner of the row (bindingWalk.nested).
+func (g *Graph) servedLiteral(st *syntax.CallGraphStage, sp *syntax.SplitExp) bool {
+	rows := false
+
+	var served func(v syntax.Exp, outers []*syntax.SplitExp) bool
+
+	each := func(v syntax.Exp, outers []*syntax.SplitExp) bool {
+		return served(v, outers[:len(outers)-1])
+	}
+
+	served = func(v syntax.Exp, outers []*syntax.SplitExp) bool {
+		switch x := v.(type) {
+		case *syntax.SplitExp:
+			return served(x.Value, append(slices.Clip(outers), x))
+		case *syntax.ArrayExp:
+			if len(outers) > 0 {
+				return !slices.ContainsFunc(x.Value, func(e syntax.Exp) bool { return !each(e, outers) })
+			}
+		case *syntax.MapExp:
+			if len(outers) > 0 {
+				return !slices.ContainsFunc(slices.Collect(maps.Values(x.Value)), func(e syntax.Exp) bool { return !each(e, outers) })
+			}
+		}
+
+		if len(v.FindRefs()) == 0 {
+			return true
+		}
+
+		rows = rows || len(outers) > 0
+
+		for _, o := range slices.Backward(outers) {
+			row := *o
+			row.Value = v
+			v = &row
+		}
+
+		at := *sp
+		at.Value = v
+		_, ok := g.partnerOf(st, &at)
+
+		return ok
+	}
+
+	return served(sp.Value, nil) && rows
 }
 
 // splitSource is the stage output a split takes its elements from: ref,
@@ -142,16 +191,22 @@ func partnerSource(sp *syntax.SplitExp) (*syntax.RefExp, *syntax.RefExp, bool) {
 // node's posted forks: those of the output's own elements, or, of a row
 // depth calls chose, of every row's.
 func PartnerDir(root, node, output string, depth int) string {
+	return Elements{Of: partnerName(root, node, output, depth)}.Dir()
+}
+
+// partnerName names root's partner elements of node's output, whichever
+// members of them a node takes (Elements), at any length.
+func partnerName(root, node, output string, depth int) string {
 	at := "@"
 	if depth > 0 {
 		at += strconv.Itoa(depth) + "@"
 	}
 
-	return PathName(root + at + node + "." + output)
+	return root + at + node + "." + output
 }
 
-func (p partner) dir() string {
-	return PartnerDir(p.root.Fqid, p.ref.Id, p.ref.OutputId, len(p.outer))
+func (p partner) name() string {
+	return partnerName(p.root.Fqid, p.ref.Id, p.ref.OutputId, len(p.outer))
 }
 
 // tokens name the indices path alike in a partner's element dirs and in its
@@ -231,7 +286,16 @@ func (g *Graph) ownSource(root *syntax.CallGraphStage, src splitSource) bool {
 
 	own, ok := splitSourceOf(root.Split().Value)
 
-	return ok && len(own.gates) == 0 && own.same(src)
+	return ok && len(own.gates) == 0 && own.same(src) && g.splitsForkSource(root.Split())
+}
+
+// splitsForkSource reports whether sp splits the output it forks over, not
+// another zipped with it.
+func (g *Graph) splitsForkSource(sp *syntax.SplitExp) bool {
+	own, ok := splitSourceOf(sp.Value)
+	src, forks := g.forkSource(sp)
+
+	return !ok || forks && own.same(src)
 }
 
 // literalRefs are the stage outputs root's forks come from where its split
@@ -381,13 +445,14 @@ type nodePartners struct {
 // every stage's bindings.
 func (g *Graph) indexPartners() map[string]nodePartners {
 	found := map[string]map[string]partner{}
+	taken := map[string]map[string][]syntax.Type{}
 	errs := map[string][]error{}
 
 	for _, fqid := range slices.Sorted(maps.Keys(g.stages)) {
 		g.zipsOf(g.stages[fqid], func(p partner, _ []splitCtx) {
 			node := p.ref.Id
 
-			was, ok := found[node][p.dir()]
+			was, ok := found[node][p.name()]
 			if ok && !sameRef(was.ref, p.ref) {
 				errs[node] = append(errs[node], fmt.Errorf("%w: %s.%s over %s", errPartnerSources, p.ref.Id, p.ref.OutputId, p.root.Fqid))
 			}
@@ -401,23 +466,42 @@ func (g *Graph) indexPartners() map[string]nodePartners {
 				errs[node] = append(errs[node], err)
 			}
 
-			p.reads = addType(was.reads, t)
-			found[node][p.dir()] = p
+			if !ok {
+				taken[p.name()] = map[string][]syntax.Type{}
+			}
+
+			taken[p.name()][fqid] = addType(taken[p.name()][fqid], t)
+			found[node][p.name()] = p
 		})
 	}
 
+	return g.partnersRead(found, taken, errs)
+}
+
+// partnersRead are the partners found of each node, by dir, whose elements
+// the nodes of taken read as the types it gives, or the node's errors.
+func (g *Graph) partnersRead(found map[string]map[string]partner, taken map[string]map[string][]syntax.Type, errs map[string][]error) map[string]nodePartners {
 	out := make(map[string]nodePartners, len(found))
 
 	for node, byDir := range found {
+		list := make([]partner, 0, len(byDir))
+
+		for _, d := range slices.Sorted(maps.Keys(byDir)) {
+			p := byDir[d]
+
+			t, err := g.elementOfRef(p.ref, len(p.outer))
+			if err != nil {
+				errs[node] = append(errs[node], err)
+			}
+
+			p.reads, p.nodes = g.elementReads(d, []syntax.Type{t}, taken[d])
+			list = append(list, p)
+		}
+
 		if err := errors.Join(errs[node]...); err != nil {
 			out[node] = nodePartners{err: err}
 
 			continue
-		}
-
-		list := make([]partner, 0, len(byDir))
-		for _, d := range slices.Sorted(maps.Keys(byDir)) {
-			list = append(list, byDir[d])
 		}
 
 		out[node] = nodePartners{list: list}
@@ -474,17 +558,17 @@ func (w forkWriter) partner(p partner, fork Fork) error {
 		return err
 	}
 
-	typ, err := w.r.g.elementType(p.ref, len(p.outer), p.reads)
+	as, err := w.r.g.elementsAs(p.ref, len(p.outer), p.reads)
 	if err != nil {
 		return err
 	}
 
-	return w.partnerRow(p, v, typ, nil)
+	return w.partnerRow(p, v, as, nil)
 }
 
 // partnerRow writes the partner elements of v, p's output or the row of it
-// at the indices path, and its absent record.
-func (w forkWriter) partnerRow(p partner, v json.Marshaler, typ elementType, path []syntax.CollectionIndex) error {
+// at the indices path, as each of as, and its absent record beside each.
+func (w forkWriter) partnerRow(p partner, v json.Marshaler, as []elementAs, path []syntax.CollectionIndex) error {
 	over := append(slices.Clone(p.outer), p.root)[len(path)]
 
 	c, err := indexedOf(v, over.Split().Source.CallMode())
@@ -503,7 +587,7 @@ func (w forkWriter) partnerRow(p partner, v json.Marshaler, typ elementType, pat
 		at := append(slices.Clip(path), ix)
 
 		if len(at) <= len(p.outer) {
-			if err := w.partnerRow(p, el, typ, at); err != nil {
+			if err := w.partnerRow(p, el, as, at); err != nil {
 				return err
 			}
 
@@ -513,14 +597,20 @@ func (w forkWriter) partnerRow(p partner, v json.Marshaler, typ elementType, pat
 		held := rec
 		held.At = encodeIndices(at)
 
-		if err := w.item(p.dir(), tokens(at), el, typ, valueJSON{Partner: &held}); err != nil {
+		if err := w.items(as, tokens(at), el, valueJSON{Partner: &held}); err != nil {
 			return err
 		}
 	}
 
 	rec.At, rec.Null = encodeIndices(path), c.null && len(path) == 0
 
-	return w.record(p.dir()+"/"+absentName(path), valueJSON{Partner: &rec})
+	for _, a := range as {
+		if err := w.record(a.dir+"/"+absentName(path), valueJSON{Partner: &rec}); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // absentName names the absent record of the collection at the indices path.

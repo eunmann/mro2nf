@@ -1,0 +1,251 @@
+# Map calls over rows zipped from the nested outputs of two stages, with an
+# inner call over the second stage's row: the first stage fixes the outer
+# forks, the second the inner forks of each, and neither waits for the other.
+# Rows of arrays and of a typed map; the second output with rows no outer fork
+# takes, empty and null rows; three deep; the inner call zipped with the first
+# stage's row, or with a sibling's outs over the second's; the first stage
+# reading the second's outs; the second disabled; and both within a map call.
+filetype txt;
+
+stage ROWS(
+    in  string     name,
+    in  int        extra,
+    in  string     after,
+    out txt[][]    fss,
+    out map<txt[]> keyed,
+    out txt[][][]  deep,
+    out string     done,
+    src py         "stages/rows",
+)
+
+stage FLAG(
+    out bool off,
+    src py   "stages/flag",
+)
+
+stage USE(
+    in  txt    f,
+    out string s,
+    out txt    copy,
+    src py     "stages/use",
+)
+
+stage TWO(
+    in  txt    f,
+    in  txt    g,
+    out string s,
+    src py     "stages/two",
+)
+
+stage TOT(
+    in  string[] ss,
+    out string   s,
+    src py       "stages/tot",
+)
+
+pipeline ROW(
+    in  txt[]    fs,
+    in  txt[]    gs,
+    out string   tot,
+    out string[] both,
+    out string[] chain,
+    out string[] first,
+)
+{
+    map call USE as FIRST(
+        f = split self.fs,
+    )
+
+    map call USE(
+        f = split self.gs,
+    )
+
+    map call TWO(
+        f = split self.gs,
+        g = split self.fs,
+    )
+
+    map call TWO as CHAIN(
+        f = split self.gs,
+        g = split USE.copy,
+    )
+
+    call TOT(
+        ss = USE.s,
+    )
+
+    return (
+        tot   = TOT.s,
+        both  = TWO.s,
+        chain = CHAIN.s,
+        first = FIRST.s,
+    )
+}
+
+pipeline SECOND(
+    in  txt[]    fs,
+    in  txt[]    gs,
+    out string   tot,
+    out string[] ss,
+    out string[] first,
+)
+{
+    map call USE as FIRST(
+        f = split self.fs,
+    )
+
+    map call USE(
+        f = split self.gs,
+    )
+
+    call TOT(
+        ss = USE.s,
+    )
+
+    return (
+        tot   = TOT.s,
+        ss    = USE.s,
+        first = FIRST.s,
+    )
+}
+
+pipeline TABLE(
+    in  txt[][]  fss,
+    in  txt[][]  gss,
+    out SECOND[] rows,
+    out string   tot,
+)
+{
+    map call SECOND(
+        fs = split self.fss,
+        gs = split self.gss,
+    )
+
+    call TOT(
+        ss = SECOND.tot,
+    )
+
+    return (
+        rows = SECOND,
+        tot  = TOT.s,
+    )
+}
+
+pipeline GATED(
+    out txt[][] fss,
+)
+{
+    call FLAG()
+
+    call ROWS(
+        name  = "off",
+        extra = 0,
+        after = null,
+    ) using (
+        disabled = FLAG.off,
+    )
+
+    return (
+        fss = ROWS.fss,
+    )
+}
+
+pipeline WITHIN(
+    in  string   name,
+    out SECOND[] mine,
+)
+{
+    call ROWS as A(
+        name  = self.name,
+        extra = 0,
+        after = null,
+    )
+
+    call ROWS as B(
+        name  = self.name,
+        extra = 1,
+        after = null,
+    )
+
+    map call SECOND(
+        fs = split A.fss,
+        gs = split B.fss,
+    )
+
+    return (
+        mine = SECOND,
+    )
+}
+
+pipeline ROW_ZIPS(
+    out ROW[]       rows,
+    out map<SECOND> keyed,
+    out TABLE[]     deep,
+    out SECOND[]    longer,
+    out SECOND[]    off,
+    out WITHIN[]    within,
+)
+{
+    call ROWS as B(
+        name  = "b",
+        extra = 0,
+        after = null,
+    )
+
+    call ROWS as A(
+        name  = "a",
+        extra = 0,
+        after = B.done,
+    )
+
+    call ROWS as LONG(
+        name  = "long",
+        extra = 2,
+        after = null,
+    )
+
+    call GATED()
+
+    map call ROW(
+        fs = split A.fss,
+        gs = split B.fss,
+    )
+
+    map call SECOND as KEYED(
+        fs = split A.keyed,
+        gs = split LONG.keyed,
+    )
+
+    map call TABLE(
+        fss = split A.deep,
+        gss = split LONG.deep,
+    )
+
+    map call SECOND as LONGER(
+        fs = split A.fss,
+        gs = split LONG.fss,
+    )
+
+    map call SECOND as OFF(
+        fs = split A.fss,
+        gs = split GATED.fss,
+    )
+
+    map call WITHIN(
+        name = split [
+            "w0",
+            "w1",
+        ],
+    )
+
+    return (
+        rows   = ROW,
+        keyed  = KEYED,
+        deep   = TABLE,
+        longer = LONGER,
+        off    = OFF,
+        within = WITHIN,
+    )
+}
+
+call ROW_ZIPS()

@@ -300,6 +300,178 @@ func TestCountOfManyKeys(t *testing.T) {
 	}
 }
 
+// TestPostRowsAnotherStageForks: of rows zipped from two stages' outs, the
+// second's post writes the forks of every row it holds, by the row's own
+// index, without the first's outs: each an element that carries no count of
+// the outer forks, and a count per row, an empty and a null row's too. A
+// post of no row still records that it ran.
+func TestPostRowsAnotherStageForks(t *testing.T) {
+	const use = "ROW_ZIPS.LONGER.USE"
+
+	f := loadFixture(t, "row_zips")
+	file := filepath.Join(t.TempDir(), "x")
+
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	names := func(outs string) [][]string {
+		forks := f.post(f.outs("ROW_ZIPS.LONG", nil, outs))
+
+		return [][]string{itemNames(elementItems(t, forks, use)), itemNames(elementItems(t, forks, CountNode(use)))}
+	}
+
+	got := names(fmt.Sprintf(`{"fss":[[%[1]q,%[1]q],[],null,[%[1]q]],"keyed":null,"deep":null,"done":""}`, file))
+	if d := cmp.Diff([][]string{{"0.0000", "0.0001", "3.0000"}, {"0.0000", "1.0000", "2.0000", "3.0000", AbsentName}}, got); d != "" {
+		t.Errorf("USE's elements and counts (-want +got):\n%s", d)
+	}
+
+	if d := cmp.Diff([][]string{{}, {AbsentName}}, names(`{"fss":null,"keyed":null,"deep":null,"done":""}`)); d != "" {
+		t.Errorf("USE's elements and counts of a null output (-want +got):\n%s", d)
+	}
+
+	forks := f.post(f.outs("ROW_ZIPS.LONG", nil, fmt.Sprintf(`{"fss":[[%q]],"keyed":null,"deep":null,"done":""}`, file)))
+	if _, _, err := f.g.WriteArgs(withItems(ArgsSpec{Node: use, Out: f.next("args")}, elementItems(t, forks, use)...)); !errors.Is(err, errNoForkCount) {
+		t.Errorf("USE without the outer fork's own record: %v, want errNoForkCount", err)
+	}
+}
+
+// TestTopologyRowZips: the forks of a call over the second stage's row are
+// that stage's alone, joined by the outer forks' index tokens under every
+// root those are forked on, and no node waits for the first stage.
+func TestTopologyRowZips(t *testing.T) {
+	topo := fixtureTopology(t, "row_zips")
+
+	want := map[string]TopoRoot{
+		"ROW_ZIPS.ROW.USE":          {Outer: []string{"ROW_ZIPS.ROW"}, Producers: []string{"ROW_ZIPS.B"}, Rows: []string{"ROW_ZIPS.ROW"}},
+		"ROW_ZIPS.ROW.FIRST":        {Outer: []string{"ROW_ZIPS.ROW"}, Producers: []string{"ROW_ZIPS.A"}},
+		"ROW_ZIPS.TABLE.SECOND.USE": {Outer: []string{"ROW_ZIPS.TABLE", "ROW_ZIPS.TABLE.SECOND"}, Producers: []string{"ROW_ZIPS.LONG"}, Rows: []string{"ROW_ZIPS.TABLE", "ROW_ZIPS.TABLE.SECOND"}},
+		"ROW_ZIPS.WITHIN.SECOND.USE": {
+			Outer: []string{"ROW_ZIPS.WITHIN", "ROW_ZIPS.WITHIN.SECOND"}, Producers: []string{"ROW_ZIPS.WITHIN.B"}, Rows: []string{"ROW_ZIPS.WITHIN.SECOND"},
+		},
+	}
+
+	got := map[string]TopoRoot{}
+
+	for _, r := range topo.Roots {
+		if _, ok := want[r.Fqid]; ok {
+			got[r.Fqid] = TopoRoot{Outer: r.Outer, Producers: r.Producers, Rows: r.Rows}
+		}
+	}
+
+	if d := cmp.Diff(want, got); d != "" {
+		t.Errorf("roots (-want +got):\n%s", d)
+	}
+
+	if b := nodeOf(t, topo, "ROW_ZIPS.B"); len(b.Reads) > 0 {
+		t.Errorf("B reads %v, want nothing of A", b.Reads)
+	}
+}
+
+// TestTopologyRowSiblings: the forks of a call mapped over a row zipped with
+// a sibling call's outs over that row are fixed by the row's stage, not by the
+// sibling, which is forked as it is: by no stage where the row is a literal's.
+func TestTopologyRowSiblings(t *testing.T) {
+	topo := fixtureTopology(t, "row_siblings")
+
+	for _, r := range topo.Roots {
+		want := []string{"ROW_SIBLINGS.ROWS"}
+
+		switch {
+		case r.Fqid == "ROW_SIBLINGS.MIXED", strings.HasPrefix(r.Fqid, "ROW_SIBLINGS.KNOWN"):
+			want = nil
+		case strings.HasPrefix(r.Fqid, "ROW_SIBLINGS.MIXED."):
+			want = []string{"ROW_SIBLINGS.NUM"}
+		}
+
+		if d := cmp.Diff(want, r.Producers); d != "" {
+			t.Errorf("%s's feeders (-want +got):\n%s", r.Fqid, d)
+		}
+	}
+
+	if two := nodeOf(t, topo, "ROW_SIBLINGS.ROW.TWO"); len(two.Elements) != 1 || len(two.Reads) != 1 || two.Reads[0].Node != "ROW_SIBLINGS.ROW.USE" {
+		t.Errorf("TWO reads %v and elements %v, want USE's outs and its own element", two.Reads, two.Elements)
+	}
+}
+
+// TestTopologySiblingOuts: a call mapped over a sibling call's outs alone has
+// its forks from the sibling's own post, gated or not, and one zipped with the
+// row the sibling maps over from what fixes the row: a literal, by PLAN.
+func TestTopologySiblingOuts(t *testing.T) {
+	const mro = `stage SRC(out int[][] xss, src py "stages/src",)
+stage FLAG(out bool off, src py "stages/flag",)
+stage ONE(in int x, out int y, src py "stages/one",)
+stage TWO(in int x, in int y, out int z, src py "stages/two",)
+pipeline ROW(in int[] xs, out int[] zs,)
+{
+    call FLAG()
+    map call ONE(x = split self.xs,) using (disabled = FLAG.off,)
+    map call TWO(x = split ONE.y, y = 1,)
+    return (zs = TWO.z,)
+}
+pipeline ZIP(in int[] xs, out int[] zs,)
+{
+    map call ONE(x = split self.xs,)
+    map call TWO(x = split self.xs, y = split ONE.y,)
+    return (zs = TWO.z,)
+}
+pipeline P(out ROW[] rows, out ZIP[] zips,)
+{
+    call SRC()
+    map call ROW(xs = split SRC.xss,)
+    map call ZIP(xs = split [[1, 2], [3]],)
+    return (rows = ROW, zips = ZIP,)
+}
+call P()
+`
+
+	src, err := readSource(mro, "pipeline.mro", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, topo, err := src.Witness(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := map[string][]string{"P.ROW.TWO": {"P.ROW.ONE"}, "P.ZIP.TWO": nil}
+	got := map[string][]string{}
+
+	for _, r := range topo.Roots {
+		if _, ok := want[r.Fqid]; ok {
+			got[r.Fqid] = r.Producers
+		}
+	}
+
+	if d := cmp.Diff(want, got); d != "" {
+		t.Errorf("feeders (-want +got):\n%s", d)
+	}
+
+	if _, err := MakePlan(src, src.Invocation, nil, t.TempDir(), ReadInPlace{Host: true}); err != nil {
+		t.Errorf("plan the literal's forks: %v", err)
+	}
+}
+
+// TestTopologyRowLiteral: a fork of a call over the rows of a literal of
+// stage outputs reads its own element of the output its outermost fork takes.
+func TestTopologyRowLiteral(t *testing.T) {
+	const root = "ROW_LITERAL.TABLE.ROW.TWO"
+
+	at := func(ord int) []ReadPattern {
+		return []ReadPattern{{When: map[string][]int{"ROW_LITERAL.TABLE": {ord}}}}
+	}
+	want := []Zip{
+		{Root: root, Outer: []string{"ROW_LITERAL.TABLE.ROW"}, Node: "ROW_LITERAL.A", Output: "fss", Patterns: at(1)},
+		{Root: root, Outer: []string{"ROW_LITERAL.TABLE.ROW"}, Node: "ROW_LITERAL.B", Output: "fss", Patterns: at(0)},
+	}
+
+	two := nodeOf(t, fixtureTopology(t, "row_literal"), root)
+	if d := cmp.Diff(want, two.Zips); d != "" || len(two.Reads) > 0 {
+		t.Errorf("TWO's zips (-want +got):\n%s\nreads %v, want none", d, two.Reads)
+	}
+}
+
 // TestTopologyRows: an inner fork's node reads only its own elements, and a
 // gather's the count and the gathered outs; of a deep row the partner names
 // both calls that chose it.
@@ -307,7 +479,7 @@ func TestTopologyRows(t *testing.T) {
 	topo := fixtureTopology(t, "row_reads")
 
 	use := nodeOf(t, topo, "P.ROW.USE")
-	if d := cmp.Diff([]string{"P.ROW.USE"}, use.Elements); d != "" || len(use.Reads)+len(use.Zips) > 0 {
+	if d := cmp.Diff([]Elements{{Of: "P.ROW.USE"}}, use.Elements); d != "" || len(use.Reads)+len(use.Zips) > 0 {
 		t.Errorf("USE elements (-want +got):\n%s\nreads %v, zips %v; want none", d, use.Reads, use.Zips)
 	}
 
@@ -324,7 +496,7 @@ func TestTopologyRows(t *testing.T) {
 		t.Errorf("TOT reads (-want +got):\n%s", d)
 	}
 
-	if d := cmp.Diff([]string{"P.READ_ROW", "P.READ_ROW.EACH"}, nodeOf(t, topo, "P.READ_ROW.EACH").Elements); d != "" {
+	if d := cmp.Diff([]Elements{{Of: "P.READ_ROW"}, {Of: "P.READ_ROW.EACH"}}, nodeOf(t, topo, "P.READ_ROW.EACH").Elements); d != "" {
 		t.Errorf("EACH, which reads its row, elements (-want +got):\n%s", d)
 	}
 

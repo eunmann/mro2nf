@@ -262,8 +262,14 @@ func (t *TopNode) Indices(root *syntax.CallGraphStage, outerRoots syntax.ForkRoo
 		}
 
 		p, err := f.forkId.matchPart(root.Call())
-		if err != nil {
+		if err != nil && len(f.forkId) != len(roots) {
 			return nil, fmt.Errorf("forks of %s: %w", root.Fqid, err)
+		}
+
+		if err != nil {
+			// Forks that are another map call's are that call's parts, each
+			// in root's place (Fork.expandForkFromRef).
+			p = f.forkId[len(outerRoots)]
 		}
 
 		switch {
@@ -290,10 +296,9 @@ func (t *TopNode) splitRemoved(root *syntax.CallGraphStage, fork ForkId) bool {
 }
 
 // Inputs resolves the input bindings of stage fqid at fork as the job's
-// _args resolve them (core Node.resolveInputs). An input that reads only
-// elements its collection lacks keeps the value resolved around them, as
-// mrp runs the job with them null, and that error is returned second; any
-// other error fails, returned third.
+// _args resolve them (core Node.resolveInputs). An error mrp runs the job
+// despite (mrpRuns) is returned second, beside the values resolved around
+// it; any other fails, returned third.
 func (t *TopNode) Inputs(fqid string, fork ForkId) (MarshalerMap, error, error) {
 	node, err := t.node(fqid)
 	if err != nil {
@@ -307,7 +312,7 @@ func (t *TopNode) Inputs(fqid string, fork ForkId) (MarshalerMap, error, error) 
 	switch {
 	case err == nil:
 		return args, nil, nil
-	case onlyMissing(err):
+	case mrpRuns(err):
 		return args, err, nil
 	default:
 		return nil, nil, fmt.Errorf("resolve inputs of %s at %s: %w", fqid, fork.GoString(), t.withUnstaged(err))
@@ -324,24 +329,31 @@ func (t *TopNode) withUnstaged(err error) error {
 	return fmt.Errorf("%w (%w)", err, t.notReady())
 }
 
-// onlyMissing reports whether every error err holds is a missing element:
-// each of a joined or listed error's, and along a single chain its leaf.
-func onlyMissing(err error) bool {
+// mrpRuns reports whether mrp runs a job though its bindings resolve with
+// err, each error err holds one it logs: a missing element, a value not of
+// the type the binding reads it as, which it passes as it is, or a merge
+// over a source of unknown kind that forks nothing (unmapped), which it
+// passes as null.
+func mrpRuns(err error) bool {
 	var multi interface{ Unwrap() []error }
 	if errors.As(err, &multi) {
-		return allMissing(multi.Unwrap())
+		return allRun(multi.Unwrap())
 	}
 
 	if list, ok := errors.AsType[syntax.ErrorList](err); ok {
-		return len(list) > 0 && allMissing(list)
+		return len(list) > 0 && allRun(list)
 	}
 
-	return errors.Is(err, ErrNoElement)
+	if _, mistyped := errors.AsType[*json.UnmarshalTypeError](err); mistyped {
+		return true
+	}
+
+	return errors.Is(err, ErrNoElement) || errors.Is(err, errUnmapped)
 }
 
-func allMissing(errs []error) bool {
+func allRun(errs []error) bool {
 	for _, e := range errs {
-		if !onlyMissing(e) {
+		if !mrpRuns(e) {
 			return false
 		}
 	}

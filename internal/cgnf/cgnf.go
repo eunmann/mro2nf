@@ -62,6 +62,8 @@ type project struct {
 	roots   map[string]cg.TopoRoot
 	readers map[string]bool
 	inputs  []launchParam
+	// joined are the roots whose rows a node before defined (rows).
+	joined map[string]bool
 }
 
 // Emit writes the project for the entry .mro at entry into opts.OutDir.
@@ -191,7 +193,7 @@ func newProject(src cg.Source, opts Options) (*project, error) {
 		return nil, fmt.Errorf("emit: %w", err)
 	}
 
-	p := &project{opts: opts, src: src, g: g, topo: topo, index: map[string]int{}, roots: map[string]cg.TopoRoot{}, readers: readers}
+	p := &project{opts: opts, src: src, g: g, topo: topo, index: map[string]int{}, roots: map[string]cg.TopoRoot{}, readers: readers, joined: map[string]bool{}}
 
 	if err := p.checkOutNames(); err != nil {
 		return nil, err

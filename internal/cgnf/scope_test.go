@@ -20,7 +20,7 @@ import (
 func TestScopeName(t *testing.T) {
 	plain := []string{"SC_RNA_COUNTER", "_BASIC_SC_RNA_COUNTER", "A", "W", "WIDE", "SPLIT", "X2", "STAGES"}
 	taken := []string{
-		"READ", "JOIN", "GATE", "PLAN", "OUTS", "HELD", "STAGE", "STAGE_MAIN", "W0", "W12", "URL", "UUID", "ALIGN_SPLIT", "ALIGN_MAIN", "_MAIN", "ALIGN_JOIN",
+		"READ", "JOIN", "GATE", "PLAN", "OUTS", "HELD", "ROWS", "STAGE", "STAGE_MAIN", "W0", "W12", "URL", "UUID", "ALIGN_SPLIT", "ALIGN_MAIN", "_MAIN", "ALIGN_JOIN",
 		"new", "nodes", "node_runs", "o1_outs", "wiring0", "shq", "Align", "String", "_x", "A_", "A__", "READ_",
 	}
 

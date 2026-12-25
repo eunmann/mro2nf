@@ -264,7 +264,7 @@ trace.fields = 'hash,name,status,exit,cpus,memory'
 // oddNames are names of pipeline calls that Nextflow, Groovy or the
 // generated code uses too, or that scopeName's underscore could make equal.
 var oddNames = []string{
-	"READ", "JOIN", "PLAN", "OUTS", "HELD", "STAGE", "SPLIT", "MID_MAIN", "W0", "wiring0", "nodes", "node_runs", "entry", "shq", "A", "A_",
+	"READ", "JOIN", "PLAN", "OUTS", "HELD", "ROWS", "STAGE", "SPLIT", "MID_MAIN", "W0", "wiring0", "nodes", "node_runs", "entry", "shq", "A", "A_",
 	"new", "params", "workflow", "channel", "Channel", "String", "URL", "UUID", "_UNDER", "_lower",
 }
 

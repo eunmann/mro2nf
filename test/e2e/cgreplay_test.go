@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -81,7 +82,7 @@ func TestMrpCallGraph(t *testing.T) {
 				rp.overrides = filepath.Join(dir, tc.overrides)
 			}
 
-			rp.reattachPanics = tc.reattachPanics
+			rp.reattachPanics, rp.unresolved = tc.reattachPanics, tc.unresolved
 			rp.run()
 		})
 	}
@@ -118,8 +119,9 @@ type cgReplay struct {
 	// fork of a stage whose fork root has no fork under the forks of the
 	// roots before it, where mrp keeps a disabled placeholder.
 	placeholderDirs map[string]bool
-	// reattachPanics is the case's (mrpDiffCase).
+	// reattachPanics and unresolved are the case's (mrpDiffCase).
 	reattachPanics bool
+	unresolved     []string
 	topo           cg.Topology
 	nodes          map[string]cg.TopoNode
 	roots          map[string]cg.TopoRoot
@@ -321,7 +323,7 @@ func (rp *cgReplay) instances(st *syntax.CallGraphStage, n cg.TopoNode, i int, p
 
 	var found []replayInstance
 
-	for _, f := range rp.rootForks(rp.roots[n.Roots[i]], slices.Contains(n.Elements, n.Roots[i])) {
+	for _, f := range rp.rootForks(rp.roots[n.Roots[i]], n.Elements) {
 		if !slices.Equal(f.outer, outer) {
 			continue
 		}
@@ -359,13 +361,10 @@ type rootFork struct {
 }
 
 // rootForks are r's forks its feeders posted, its producers and, where the
-// entry fixes any, PLAN: each with its element where the node reads it,
-// valued, else without, where its feeder posted it so.
-func (rp *cgReplay) rootForks(r cg.TopoRoot, valued bool) []rootFork {
-	dirs := []string{cg.BareDir(r.Fqid), r.Fqid}
-	if valued {
-		slices.Reverse(dirs)
-	}
+// entry fixes any, PLAN: each with its element where the node reads it, of
+// elements, its Elements, else without, where its feeder posted it so.
+func (rp *cgReplay) rootForks(r cg.TopoRoot, elements []cg.Elements) []rootFork {
+	dirs := append(cg.ElementDirs(elements, r.Fqid), cg.BareDir(r.Fqid), r.Fqid)
 
 	var out []rootFork
 
@@ -378,6 +377,10 @@ func (rp *cgReplay) rootForks(r cg.TopoRoot, valued bool) []rootFork {
 
 // producedForks are the items of r r's producers posted in dirs.
 func (rp *cgReplay) producedForks(r cg.TopoRoot, dirs []string) []rootFork {
+	if len(r.Rows) > 0 {
+		return rp.rowForks(r, dirs)
+	}
+
 	out := make([]rootFork, 0, len(r.Producers))
 
 	for _, p := range r.Producers {
@@ -385,6 +388,82 @@ func (rp *cgReplay) producedForks(r cg.TopoRoot, dirs []string) []rootFork {
 	}
 
 	return out
+}
+
+// rowForks are the forks of r, posted by row, as ROWS gives them: under each
+// fork of its outer roots, those of the row its index tokens of r's Rows
+// name.
+func (rp *cgReplay) rowForks(r cg.TopoRoot, dirs []string) []rootFork {
+	var out []rootFork
+
+	own := rp.nodes[r.Producers[0]].Roots
+
+	for _, o := range rp.outerForks(r) {
+		var row []string
+
+		for i, name := range r.Outer {
+			if slices.Contains(r.Rows, name) {
+				row = append(row, cg.IndexToken(o.fork[i].Index))
+			}
+		}
+
+		for _, p := range rp.posted[r.Producers[0]] {
+			if !slices.Equal(p.key, at(o.key, positions(r.Outer, own))) {
+				continue
+			}
+
+			items := make([][]string, len(dirs))
+			for i, dir := range dirs {
+				items[i] = rp.postedItems(p.forks, p.forkValues, dir)
+			}
+
+			seen := map[string]bool{}
+
+			for _, item := range slices.Concat(items...) {
+				name, _, _ := strings.Cut(itemName(item), "@")
+
+				ord, ok := strings.CutPrefix(name, strings.Join(row, ".")+".")
+				if !ok || strings.Contains(ord, ".") || seen[name] {
+					continue
+				}
+
+				seen[name] = true
+				out = append(out, rootFork{outer: o.key, own: ordinals(rp.t, ord)[0], item: item})
+			}
+		}
+	}
+
+	return out
+}
+
+// outerForks are the forks of r's outer roots, joined as instances joins a
+// node's.
+func (rp *cgReplay) outerForks(r cg.TopoRoot) []replayInstance {
+	cur := []replayInstance{{}}
+
+	var elements []cg.Elements
+	for _, n := range rp.topo.Nodes {
+		elements = append(elements, n.Elements...)
+	}
+
+	for _, name := range r.Outer {
+		var next []replayInstance
+
+		root := rp.roots[name]
+
+		for _, p := range cur {
+			for _, f := range rp.rootForks(root, elements) {
+				if slices.Equal(f.outer, at(p.key, positions(r.Outer, root.Outer))) {
+					el := rp.element(f.item)
+					next = append(next, replayInstance{fork: append(slices.Clip(p.fork), el.Fork[len(el.Fork)-1]), key: append(slices.Clip(p.key), f.own)})
+				}
+			}
+		}
+
+		cur = next
+	}
+
+	return cur
 }
 
 // postedForks are the forks of a root feeders posted in dirs, as ELEMENTS
@@ -845,8 +924,15 @@ func (rp *cgReplay) zips(n cg.TopoNode, in replayInstance) []string {
 			}
 
 			byName := map[string]string{}
-			for _, item := range rp.postedItems(pi.forks, pi.forkValues, z.Dir()) {
-				byName[itemName(item)] = item
+
+			for _, dir := range z.Dirs() {
+				if len(byName) > 0 {
+					break
+				}
+
+				for _, item := range rp.postedItems(pi.forks, pi.forkValues, dir) {
+					byName[itemName(item)] = item
+				}
 			}
 
 			names := []string{strings.Join(path, ".")}
@@ -1196,7 +1282,7 @@ func orNull(raw json.RawMessage) json.RawMessage {
 // placeholder (merge_sub_root's P0.ST1), where the driver drops every fork
 // the outs give it.
 func (rp *cgReplay) mrpDisabledAt(st *syntax.CallGraphStage, rel string) bool {
-	if rp.mrpDisabled(rel) {
+	if rp.mrpDisabled(rel) || rp.leftUnresolved(rel) {
 		return true
 	}
 
@@ -1215,6 +1301,40 @@ func (rp *cgReplay) mrpDisabled(rel string) bool {
 	return err == nil
 }
 
+// leftUnresolved reports whether the fork dir rel is of a stage whose forks
+// mrp cannot resolve (unresolved), and requires mrp to have run none.
+func (rp *cgReplay) leftUnresolved(rel string) bool {
+	i := slices.IndexFunc(rp.unresolved, func(fqid string) bool {
+		return strings.HasPrefix(rel, strings.ReplaceAll(fqid, ".", "/")+"/")
+	})
+	if i < 0 {
+		return false
+	}
+
+	dir := filepath.Join(rp.ps, filepath.Join(strings.Split(rp.unresolved[i], ".")...))
+	kept := 0
+
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+
+		switch d.Name() {
+		case "_disabled":
+			kept++
+		case "_jobinfo", argsFile:
+			rp.t.Errorf("mrp ran a fork of %s, which a gate should disable: %s", rp.unresolved[i], p)
+		}
+
+		return nil
+	})
+	if err != nil || kept == 0 {
+		rp.t.Errorf("mrp left no disabled fork of %s: %v", rp.unresolved[i], err)
+	}
+
+	return true
+}
+
 // checkCore is the drift guard: mrp's own resolver, reattached to the same
 // pipestance, must hold exactly the forks the replay ran, plus only the
 // disabled placeholder mrp keeps for a stage whose map call has no forks
@@ -1229,20 +1349,21 @@ func (rp *cgReplay) checkCore() {
 		c, ok := cf[rel]
 
 		switch {
+		case o.disabled && rp.leftUnresolved(rel):
 		case !ok:
 			rp.t.Errorf("drift guard: %s: mrp's resolver has no such fork", rel)
 		case o.disabled:
-		case !c.ready:
-			rp.t.Errorf("drift guard: %s: mrp's resolver is still waiting on its inputs", rel)
 		default:
+			// An input mrp gives up on (COUNT's of gated_split_source) reads
+			// as waiting on it too, though its value is the job's.
 			if g, w := normJSON(rp.t, o.args, leafNamed), normJSON(rp.t, c.args, leafNamed); g != w {
-				rp.t.Errorf("drift guard: %s: _args differ from mrp's resolver\nmrp resolver:\n%s\nmre stage:\n%s", rel, w, g)
+				rp.t.Errorf("drift guard: %s: _args differ from mrp's resolver (ready: %t)\nmrp resolver:\n%s\nmre stage:\n%s", rel, c.ready, w, g)
 			}
 		}
 	}
 
 	for _, rel := range sortedKeys(cf) {
-		placeholder := rp.placeholderDirs[rel] && rp.mrpDisabled(rel)
+		placeholder := (rp.placeholderDirs[rel] || rp.leftUnresolved(rel)) && rp.mrpDisabled(rel)
 		if _, ok := rp.ours[rel]; !ok && !placeholder {
 			rp.t.Errorf("drift guard: %s: mrp's resolver runs a fork the replay has no instance for", rel)
 		}

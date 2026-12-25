@@ -283,6 +283,10 @@ func (c counted) with(p Part, n int) counted {
 
 // root writes root's forks under the parts of fixed, the posting instance.
 func (w forkWriter) root(root *syntax.CallGraphStage, fixed counted) error {
+	if src, ok := w.r.g.rowFed[root.Fqid]; ok {
+		return w.rowForks(root, src, fixed)
+	}
+
 	dir := filepath.Join(w.dir, root.Fqid)
 	if err := os.MkdirAll(dir, fileio.DirPerm); err != nil {
 		return fmt.Errorf("create %s: %w", dir, err)
@@ -298,7 +302,7 @@ func (w forkWriter) root(root *syntax.CallGraphStage, fixed counted) error {
 // root's, but for those the writer's own outs fix, which it fails on.
 func (w forkWriter) level(root *syntax.CallGraphStage, fixed, prefix counted, rest syntax.ForkRootList, names []string) error {
 	if len(rest) == 0 {
-		return w.elements(root, prefix, names)
+		return w.elements(root, fixed.fork, prefix, names)
 	}
 
 	o := rest[0]
@@ -307,8 +311,7 @@ func (w forkWriter) level(root *syntax.CallGraphStage, fixed, prefix counted, re
 		return w.level(root, fixed, prefix.with(Part{Root: o, Index: fixed.fork[i].Index}, fixed.lens[i]), rest[1:], names)
 	}
 
-	at := prefix.fork.indexMap()
-	if fixing := w.r.g.countAt(o, at).stages; len(fixing) > 0 && !slices.Contains(fixing, w.node) && !slices.Contains(w.r.g.countAt(root, at).stages, w.node) {
+	if len(w.r.g.countAt(o, prefix.fork.indexMap()).stages) > 0 && !w.fixes(o, fixed.fork, prefix.fork) && !w.fixes(root, fixed.fork, prefix.fork) {
 		return nil
 	}
 
@@ -327,9 +330,88 @@ func (w forkWriter) level(root *syntax.CallGraphStage, fixed, prefix counted, re
 	return nil
 }
 
-func (w forkWriter) elements(root *syntax.CallGraphStage, outerAt counted, names []string) error {
+// fixes reports whether the outs of w's node at the fork own, the posting
+// instance's, fix root's forks under prefix, or some fork's of it. Of a gated
+// root, the instance another fork's row is the outs of writes that row's
+// (siblingRow); of one no gate can disable, which mrp fails on, w fails
+// reading it.
+func (w forkWriter) fixes(root *syntax.CallGraphStage, own, prefix Fork) bool {
+	c := w.r.g.countAt(root, prefix.indexMap())
+	if !slices.Contains(c.stages, w.node) {
+		return false
+	}
+
+	named := false
+
+	for _, r := range c.reads {
+		if r.ref.Id != w.node {
+			continue
+		}
+
+		if named = true; own.within(prefix, r.ref.Forks) {
+			return true
+		}
+	}
+
+	return !named || len(root.Disabled()) == 0
+}
+
+// siblingRow is the stage output root's forks under outer come from where
+// Martian names it at one fork of a map call root's forks do not vary with,
+// `split self.row` where row is an element of what a map call of several
+// forks returned, and nil for any other. mrp matches every fork of the stage
+// to it (core/fork.go:1564 expandForkFromRef, getUnmatchedForkParts), so it
+// runs the call only where a gate disables it, whose forks it does not
+// expand (core/fork.go:1385 expandForkPart).
+func (g *Graph) siblingRow(root *syntax.CallGraphStage, outer Fork) *syntax.RefExp {
+	for _, r := range g.countAt(root, outer.indexMap()).reads {
+		if st, ok := g.stages[r.ref.Id]; ok && !r.gate && slices.ContainsFunc(st.ForkRoots(), func(over *syntax.CallGraphStage) bool {
+			ix := r.ref.Forks[over.Call()]
+			_, varies := outer.part(over.Call())
+
+			return !varies && ix != nil && ix.IndexSource() == nil && over.Split() != nil && knownForks(over.Split().Source) > 1
+		}) {
+			return r.ref
+		}
+	}
+
+	return nil
+}
+
+// knownForks is the number of forks of a map call over src, 0 where the call
+// graph does not fix it.
+func knownForks(src syntax.MapCallSource) int {
+	if !src.KnownLength() {
+		return 0
+	}
+
+	return max(src.ArrayLength(), len(src.Keys()))
+}
+
+// expandable fails where mrp cannot expand the forks of a call the instance
+// of st at fork is under (siblingRow).
+func (g *Graph) expandable(st *syntax.CallGraphStage, fork Fork) error {
+	for _, root := range st.ForkRoots() {
+		outer, ok := fork.restrict(g.outerRoots(root))
+		if !ok {
+			continue
+		}
+
+		if ref := g.siblingRow(root, outer); ref != nil {
+			return fmt.Errorf("%w: %s maps over a row %s.%s holds at one fork of another map call, whose forks mrp cannot resolve unless a gate disables it", errShape, root.Fqid, ref.Id, ref.OutputId)
+		}
+	}
+
+	return nil
+}
+
+func (w forkWriter) elements(root *syntax.CallGraphStage, fixed Fork, outerAt counted, names []string) error {
 	outer := outerAt.fork
 	if !w.r.g.writes(w.node, root, outer) {
+		return nil
+	}
+
+	if slices.Contains(w.r.g.countAt(root, outer.indexMap()).stages, w.node) && !w.fixes(root, fixed, outer) {
 		return nil
 	}
 
@@ -357,10 +439,10 @@ func (w forkWriter) elements(root *syntax.CallGraphStage, outerAt counted, names
 	}
 
 	el := elementWriter{forkWriter: w, root: root.Fqid}
-	if reads := w.r.g.own.types[root.Fqid]; source != nil && len(reads) > 0 {
+	if reads := w.r.g.own.reads[root.Fqid]; source != nil && len(reads) > 0 {
 		el.source = &c
 
-		if el.typ, err = w.r.g.elementType(source.ref, len(source.outer), reads); err != nil {
+		if el.as, err = w.r.g.elementsAs(source.ref, len(source.outer), reads); err != nil {
 			return err
 		}
 	}
@@ -380,14 +462,14 @@ func (w forkWriter) elements(root *syntax.CallGraphStage, outerAt counted, names
 }
 
 // elementWriter writes the fork elements of root under one fork of its
-// outer roots. Their values are those of source, of type typ, where a node
-// reads them and the posting instance's outs hold them.
+// outer roots. Their values are those of source, written as each of as, where
+// a node reads them and the posting instance's outs hold them.
 type elementWriter struct {
 	forkWriter
 
 	root   string
 	source *indexed
-	typ    elementType
+	as     []elementAs
 }
 
 // BareDir names the dir of root's fork records without their elements,
@@ -423,40 +505,39 @@ func (w elementWriter) write(name string, ix syntax.CollectionIndex, el Element)
 		return err
 	}
 
-	return w.item(w.root, name, v, w.typ, valueJSON{Fork: &rec})
+	return w.items(w.as, name, v, valueJSON{Fork: &rec})
 }
 
-// item writes el, an element of type typ that rec names, as a reader gets
+// item writes raw, an element of type typ that rec names, as a reader gets
 // it: a value record named <sub>/<name> when the post carries it as a value
 // (small), its readers reading no file of it, or else the dir
 // <sub>/<name>/ below the writer's, which holds it as a bundle (bundle),
-// and rec's record of it.
-func (w forkWriter) item(sub, name string, el json.Marshaler, typ elementType, rec valueJSON) error {
-	raw, err := marshal(el)
-	if err != nil {
-		return err
-	}
-
+// and rec's record of it. It reports whether it wrote a bundle.
+func (w forkWriter) item(sub, name string, raw json.RawMessage, typ elementType, rec valueJSON) (bool, error) {
 	v, err := types.DecodeJSON(raw)
 	if err != nil {
-		return fmt.Errorf("decode element: %w", err)
+		return false, fmt.Errorf("decode element: %w", err)
+	}
+
+	if typ.paths != nil {
+		v = w.tbl.Take(v, typ.declared, typ.paths)
 	}
 
 	reads, err := w.r.g.leaves(raw, v, typ)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	if reads == nil {
 		val, ok, err := small(v)
 		if err != nil {
-			return err
+			return false, err
 		}
 
 		if ok {
 			rec.Value = val
 
-			return w.record(sub+"/"+name, rec)
+			return false, w.record(sub+"/"+name, rec)
 		}
 
 		reads = func(string) bool { return false }
@@ -464,15 +545,15 @@ func (w forkWriter) item(sub, name string, el json.Marshaler, typ elementType, r
 
 	dir := filepath.Join(w.dir, sub, name)
 	if err := w.bundle(dir, v, typ, reads); err != nil {
-		return err
+		return false, err
 	}
 
 	file, r := rec.elementRecord()
 	if err := fileio.WriteJSON(filepath.Join(dir, file), r); err != nil {
-		return fmt.Errorf("write element %s: %w", dir, err)
+		return false, fmt.Errorf("write element %s: %w", dir, err)
 	}
 
-	return nil
+	return true, nil
 }
 
 // record adds rec, named name, to the post's value records.

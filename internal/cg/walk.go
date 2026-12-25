@@ -25,6 +25,9 @@ type bindingWalk struct {
 	// count, if set, is called in visit's place with each root whose counts
 	// serve a read of the collection its forks come from (countedBy), ref.
 	count func(root *syntax.CallGraphStage, ref *syntax.RefExp, ctx []splitCtx)
+	// gathers are the calls whose forks the merges about the expression
+	// walked gather.
+	gathers []*syntax.CallStm
 }
 
 // readRef is a reference to stage outs and the type its reader takes it as,
@@ -158,13 +161,29 @@ func (w *bindingWalk) split(x *syntax.SplitExp, ctx []splitCtx) {
 // It reads what counting them reads (Graph.countAt), not the source's
 // every value. Its fork node only names the node whose forks it gathers and
 // constrains them (core/resolve.go:330-348 resolveMerge), so no value of it
-// is read.
+// is read. A merge of a call whose fork one about it gathers reads that fork
+// alone, taken as the whole t, as mrp does: a map call over a mapped call's
+// outs, gathered where it hands them on.
 func (w *bindingWalk) merge(x *syntax.MergeExp, t syntax.Type, ctx []splitCtx) {
 	if w.g.mergeGathersNone(x, w.reader.forkRoots()) {
 		return
 	}
 
+	if slices.Contains(w.gathers, x.GetCall()) {
+		w.exp(boundExp{x.Value, t}, ctx)
+
+		return
+	}
+
+	outer := w.gathers
+	if root, ok := w.g.mergeCounted(x, w.reader.forkRoots()); ok {
+		w.gathers = append(slices.Clip(outer), root.Call())
+	}
+
 	w.exp(boundExp{x.Value, w.g.elementOf(t)}, ctx)
+
+	w.gathers = outer
+
 	w.countReads(x, ctx)
 }
 
@@ -175,13 +194,15 @@ func (w *bindingWalk) merge(x *syntax.MergeExp, t syntax.Type, ctx []splitCtx) {
 // roots split. Of the collection the forks come from it reads the forks'
 // count alone, where a post writes it (countedBy).
 func (w *bindingWalk) countReads(x *syntax.MergeExp, ctx []splitCtx) {
-	root, ok := w.g.mergeCounted(x, w.reader.forkRoots())
-	if !ok {
-		return
+	if root, ok := w.g.mergeCounted(x, w.reader.forkRoots()); ok {
+		w.rootReads(root, mergeConstraint(x), ctx)
 	}
+}
 
-	constraint := mergeConstraint(x)
-
+// rootReads is countReads of root's forks at the indices constraint fixes.
+// Where another map call gathers the collection they come from, they are as
+// many as that call's, whose count it visits in place of the collection.
+func (w *bindingWalk) rootReads(root *syntax.CallGraphStage, constraint *syntax.RefExp, ctx []splitCtx) {
 	fixed := map[*syntax.CallStm]syntax.CollectionIndex{}
 	if constraint != nil {
 		maps.Copy(fixed, constraint.Forks)
@@ -193,29 +214,43 @@ func (w *bindingWalk) countReads(x *syntax.MergeExp, ctx []splitCtx) {
 			continue
 		}
 
-		at := *r.ref
-		at.Forks = maps.Clone(r.ref.Forks)
+		at := constrained(r.ref, fixed)
 
-		if at.Forks == nil {
-			at.Forks = map[*syntax.CallStm]syntax.CollectionIndex{}
-		}
+		own, counted := w.g.countedBy(root, r)
+		by := w.g.forksAs(root.Split(), r.ref)
 
-		if constraint != nil {
-			for c, ix := range constraint.Forks {
-				if ix != nil && ix.IndexSource() == nil {
-					if was, ok := at.Forks[c]; !ok || was == nil || was.IndexSource() != nil {
-						at.Forks[c] = ix
-					}
-				}
-			}
-		}
-
-		if own, ok := w.g.countedBy(root, r); ok && w.count != nil {
-			w.count(own, &at, in)
-		} else {
-			w.visit(readRef{exp: &at}, in)
+		switch {
+		case counted && w.count != nil:
+			w.count(own, at, in)
+		case !r.gate && by != nil && w.count != nil:
+			w.rootReads(by, constraint, in)
+		default:
+			w.visit(readRef{exp: at}, in)
 		}
 	}
+}
+
+// constrained is ref at the indices fixed names of the calls it is at every
+// fork of.
+func constrained(ref *syntax.RefExp, fixed map[*syntax.CallStm]syntax.CollectionIndex) *syntax.RefExp {
+	at := *ref
+	at.Forks = maps.Clone(ref.Forks)
+
+	if at.Forks == nil {
+		at.Forks = map[*syntax.CallStm]syntax.CollectionIndex{}
+	}
+
+	for c, ix := range fixed {
+		if ix == nil || ix.IndexSource() != nil {
+			continue
+		}
+
+		if was := at.Forks[c]; was == nil || was.IndexSource() != nil {
+			at.Forks[c] = ix
+		}
+	}
+
+	return &at
 }
 
 // within is ctx and the elements at that the reader's roots split, and
@@ -303,20 +338,40 @@ func (w *bindingWalk) element(r forked, v syntax.Exp, ctx []splitCtx) {
 		return
 	}
 
+	if !w.partner(r, v, ctx) {
+		w.collection(r, v, ctx)
+	}
+}
+
+// partner visits v, the collection r's split forks at one element of a
+// literal, where it is a stage output, or a row of one, r's split is a
+// partner of: only its gates. It is false for any other.
+func (w *bindingWalk) partner(r forked, v syntax.Exp, ctx []splitCtx) bool {
 	p, ok := w.reader.element(&syntax.SplitExp{Value: v, Call: r.root.Call(), Type: r.typ, Source: r.root.Split().Source})
 	if !ok {
-		w.collection(r, v, ctx)
-
-		return
+		return false
 	}
 
 	if w.zip != nil {
 		w.zip(p, ctx)
 	}
 
-	if d, ok := v.(*syntax.DisabledExp); ok {
-		w.gate(d.Disabled, ctx)
+	src, _ := splitSourceOf(v)
+	for _, gate := range src.gates {
+		w.gate(gate, ctx)
 	}
+
+	return true
+}
+
+// rowOf is the row of v the splits over outers, the innermost root's first,
+// choose.
+func rowOf(v syntax.Exp, outers []forked) syntax.Exp {
+	for _, o := range slices.Backward(outers) {
+		v = &syntax.SplitExp{Value: v, Call: o.root.Call(), Type: o.typ, Source: o.root.Split().Source}
+	}
+
+	return v
 }
 
 // nested visits v, what the splits over the reader roots outers fork, the
@@ -326,6 +381,10 @@ func (w *bindingWalk) nested(r forked, outers []forked, v syntax.Exp, ctx []spli
 	if len(outers) == 0 {
 		w.element(r, v, ctx)
 
+		return
+	}
+
+	if _, ok := splitSourceOf(v); ok && w.reader.element != nil && w.partner(r, rowOf(v, outers), ctx) {
 		return
 	}
 

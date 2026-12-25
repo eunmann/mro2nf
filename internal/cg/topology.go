@@ -32,51 +32,96 @@ type Topology struct {
 // any fork and whose outs every consumer already reads as null. Zips are
 // the stage outputs it splits over one of its roots other than the one the
 // root's forks come from, each staged as the one partner element at its
-// index. Elements are its roots whose fork elements it reads: of any other
-// it gets the fork alone (BareDir).
+// index. Elements are the fork elements it reads, each of one of its roots,
+// holding the members it takes of them: of any other root it gets the fork
+// alone (BareDir). Of two of one root, which it reads in different
+// invocations, it takes the first the run's posts write.
 // Preflights are the preflight stages every instance of it waits for, each
 // at every fork. Collapsible is whether an invocation's entry can fork it
 // on fewer of its roots (Source.Witness), where it runs once per fork of
 // those it keeps (PlanNode.Collapse).
 type TopoNode struct {
-	Fqid        string   `json:"fqid"`
-	Stage       string   `json:"stage"`
-	Split       bool     `json:"split"`
-	Roots       []string `json:"roots"`
-	Reads       []Read   `json:"reads"`
-	Zips        []Zip    `json:"zips"`
-	Elements    []string `json:"elements"`
-	Gates       []Gate   `json:"gates"`
-	Preflights  []string `json:"preflights"`
-	Off         bool     `json:"off"`
-	Collapsible bool     `json:"collapsible,omitempty"`
+	Fqid        string     `json:"fqid"`
+	Stage       string     `json:"stage"`
+	Split       bool       `json:"split"`
+	Roots       []string   `json:"roots"`
+	Reads       []Read     `json:"reads"`
+	Zips        []Zip      `json:"zips"`
+	Elements    []Elements `json:"elements"`
+	Gates       []Gate     `json:"gates"`
+	Preflights  []string   `json:"preflights"`
+	Off         bool       `json:"off"`
+	Collapsible bool       `json:"collapsible,omitempty"`
 }
 
 // Zip is a node's split over its root Root of node Node's output Output,
 // which Node's post writes element by element (partner). Outer are the
 // node's roots whose forks chose the row of the output it splits, the
-// outermost collection's first, none for the output itself. Patterns, where
-// set, limit it to the node's instances that read the output: those at the
-// elements that name it of a literal of stage outputs.
+// outermost collection's first, none for the output itself. Members names
+// the members the node takes of the elements (Elements), and Others those it takes in other invocations: it takes the first the
+// run's posts write. Patterns, where set, limit it to the node's instances
+// that read the output: those at the elements that name it of a literal of
+// stage outputs.
 type Zip struct {
 	Root     string        `json:"root"`
 	Outer    []string      `json:"outer,omitempty"`
 	Node     string        `json:"node"`
 	Output   string        `json:"output"`
+	Members  string        `json:"members,omitempty"`
+	Others   []string      `json:"others,omitempty"`
 	Patterns []ReadPattern `json:"patterns,omitempty"`
 }
 
 // Dir names the dir of the partner elements z reads (PartnerDir).
-func (z Zip) Dir() string { return PartnerDir(z.Root, z.Node, z.Output, len(z.Outer)) }
+func (z Zip) Dir() string { return z.elements()[0].Dir() }
+
+// Dirs are Dir and those of Others.
+func (z Zip) Dirs() []string {
+	return dirsOf(z.elements())
+}
+
+func dirsOf(es []Elements) []string {
+	out := make([]string, len(es))
+	for i, e := range es {
+		out[i] = e.Dir()
+	}
+
+	return out
+}
 
 // Path are the node's roots at whose indices z reads its element, the
 // outermost collection's first.
 func (z Zip) Path() []string { return append(slices.Clone(z.Outer), z.Root) }
 
-// same reports whether z and o are the same elements read at the same
-// indices, whatever instances read them.
+// elements are the elements z reads, those of Members and then of Others.
+func (z Zip) elements() []Elements {
+	out := make([]Elements, 1, 1+len(z.Others))
+	out[0] = Elements{Of: z.name(), Members: z.Members}
+
+	for _, m := range z.Others {
+		out = append(out, Elements{Of: z.name(), Members: m})
+	}
+
+	return out
+}
+
+func (z Zip) name() string { return partnerName(z.Root, z.Node, z.Output, len(z.Outer)) }
+
+// same reports whether z and o are of the same elements read at the same
+// indices, whatever instances read them, and whichever members of them.
 func (z Zip) same(o Zip) bool {
-	return z.Dir() == o.Dir() && slices.Equal(z.Outer, o.Outer)
+	return z.name() == o.name() && slices.Equal(z.Outer, o.Outer)
+}
+
+// or is z with the members o, one of the same elements, reads too.
+func (z Zip) or(o Zip) Zip {
+	for _, m := range append([]string{o.Members}, o.Others...) {
+		if m != z.Members && !slices.Contains(z.Others, m) {
+			z.Others = append(slices.Clip(z.Others), m)
+		}
+	}
+
+	return z
 }
 
 // Gate is a stage whose outs a disable binding of a node reads. Each fork
@@ -123,6 +168,9 @@ type Read struct {
 // Entry is whether PLAN writes forks of a root stages feed: those the entry
 // fixes under some outer fork (Graph.writers), or every one, in an
 // invocation where no stage fixes any (Source.Witness).
+// Rows are the outer roots whose index tokens name its forks, where its
+// producer posts them by the rows of an output, which the driver gives the
+// outer forks other stages' outs fix (rowFeeder); none for any other root.
 type TopoRoot struct {
 	Fqid      string   `json:"fqid"`
 	Outer     []string `json:"outer"`
@@ -131,6 +179,7 @@ type TopoRoot struct {
 	Single    bool     `json:"single,omitempty"`
 	Empty     bool     `json:"empty,omitempty"`
 	Entry     bool     `json:"entry,omitempty"`
+	Rows      []string `json:"rows,omitempty"`
 }
 
 // planned reports whether PLAN writes forks of r.
@@ -183,6 +232,10 @@ func (g *Graph) topoRoot(root *syntax.CallGraphStage) (TopoRoot, error) {
 	r.Single = single(root)
 	r.Empty = sp != nil && emptySource(sp, sp.Source)
 
+	if src, ok := g.rowFed[root.Fqid]; ok {
+		r = g.joinRows(r, root, src)
+	}
+
 	return r, nil
 }
 
@@ -194,23 +247,32 @@ func single(root *syntax.CallGraphStage) bool {
 }
 
 // soleFeeders fails unless one writer, a stage's post or PLAN, enumerates
-// root's forks under each outer fork (Graph.writers) of a root whose forks
-// several stages fix, or whose forks the call graph fixes under some outer
-// fork and a stage under another. A stage enumerates the forks of the outer
-// roots it is not forked on, so the entry or its own outs must fix those,
-// and it posts each of its elements once, so it is forked on no other root.
+// root's forks under each outer fork (Graph.writers). A stage enumerates the
+// forks of the outer roots it is not forked on, so the entry or its own outs
+// must fix those, or the driver give each its row (rowFeeder), and it posts
+// each of its elements once, so it is forked on no other root.
 func (g *Graph) soleFeeders(root *syntax.CallGraphStage) error {
 	c := g.rootCount(root)
 	if c.joint {
 		return sharedForks(root, c.stages, "the count of one fork reads several of them")
 	}
 
+	if _, ok := g.rowFed[root.Fqid]; ok {
+		return nil
+	}
+
 	outer := g.outerRoots(root)
 
-	if len(c.stages) > 1 || c.static {
-		if err := g.enumerate(root, c.stages, outer); err != nil {
-			return err
+	if len(c.stages) == 1 && !c.static {
+		if o := g.otherOuter(c.stages[0], outer); o != nil {
+			return sharedForks(root, c.stages, "%s is not forked on %s, whose forks another stage's outs fix", c.stages[0], o.Fqid)
 		}
+
+		return nil
+	}
+
+	if err := g.enumerate(root, c.stages, outer); err != nil {
+		return err
 	}
 
 	if len(c.stages) > 0 && !c.static {
@@ -234,6 +296,23 @@ func (g *Graph) soleFeeders(root *syntax.CallGraphStage) error {
 func sharedForks(root *syntax.CallGraphStage, stages []string, format string, args ...any) error {
 	return fmt.Errorf("%w: the forks of %s are fixed by the outs of %s: %s; map over a collection one stage returns", ErrShapeUnsupported,
 		root.Fqid, strings.Join(stages, " and "), fmt.Sprintf(format, args...))
+}
+
+// otherOuter is the first of outer, the outer roots of a root node alone
+// feeds, whose forks node's post cannot enumerate: node is not forked on it,
+// and a stage whose outs the post does not hold fixes them. It is nil where
+// the post enumerates all, or fails on a root node is forked on that the
+// fed one does not vary with, which has one fork or none it can tell.
+func (g *Graph) otherOuter(node string, outer syntax.ForkRootList) *syntax.CallGraphStage {
+	own, held := fqids(g.stages[node].ForkRoots()), append(g.postGates(node), node)
+
+	for _, o := range outer {
+		if !slices.Contains(own, o.Fqid) && !subset(held, g.rootCountRefs(o)) {
+			return o
+		}
+	}
+
+	return nil
 }
 
 // enumerate fails unless each of stages enumerates the forks of the outer
@@ -311,9 +390,14 @@ func (g *Graph) topoNode(st *syntax.CallGraphStage) (TopoNode, error) {
 	n := TopoNode{Fqid: st.Fqid, Stage: s.Id, Split: s.Split, Roots: fqids(st.ForkRoots())}
 
 	for i, r := range st.ForkRoots() {
-		for _, o := range g.outerRoots(r) {
-			if !slices.Contains(n.Roots[:i], o.Fqid) {
-				return TopoNode{}, fmt.Errorf("%w: %s is forked on %s before %s, whose forks vary with it", ErrShapeUnsupported, st.Fqid, r.Fqid, o.Fqid)
+		outer := fqids(g.outerRoots(r))
+		if _, ok := g.rowFed[r.Fqid]; ok {
+			outer = g.allOuter(r)
+		}
+
+		for _, o := range outer {
+			if !slices.Contains(n.Roots[:i], o) {
+				return TopoNode{}, fmt.Errorf("%w: %s is forked on %s before %s, whose forks vary with it", ErrShapeUnsupported, st.Fqid, r.Fqid, o)
 			}
 		}
 	}
@@ -384,6 +468,8 @@ func (g *Graph) nodeZips(st *syntax.CallGraphStage) []Zip {
 			z.Outer = fqids(p.outer)
 		}
 
+		z.Members = g.zipMembers(st, p)
+
 		k := strings.Join(append(z.Path(), z.Dir()), "\x00")
 		if at[k] == nil {
 			at[k], zips[k] = &aligner{}, z
@@ -398,6 +484,19 @@ func (g *Graph) nodeZips(st *syntax.CallGraphStage) []Zip {
 	}
 
 	return slices.SortedFunc(maps.Values(zips), compareZips)
+}
+
+// zipMembers names the members of the elements of p that st reads, "" where
+// the partners of p's stage cannot be told, which fails its post (partners).
+func (g *Graph) zipMembers(st *syntax.CallGraphStage, p partner) string {
+	list := g.partnered[p.ref.Id].list
+
+	i := slices.IndexFunc(list, func(q partner) bool { return q.name() == p.name() })
+	if i < 0 {
+		return ""
+	}
+
+	return list[i].nodes[st.Fqid].Members
 }
 
 func compareZips(a, b Zip) int {
@@ -429,8 +528,7 @@ func (g *Graph) elementwise(st *syntax.CallGraphStage) error {
 }
 
 // walkSplits calls visit on every split in e, but, of what a split visit
-// returns false for takes its elements from (splitSourceOf), only on those in
-// the gates.
+// returns false for takes its elements from, only on those in the gates.
 func walkSplits(e syntax.Exp, visit func(*syntax.SplitExp) bool) {
 	switch x := e.(type) {
 	case *syntax.SplitExp:
@@ -440,10 +538,7 @@ func walkSplits(e syntax.Exp, visit func(*syntax.SplitExp) bool) {
 			return
 		}
 
-		src, _ := splitSourceOf(x.Value)
-		for _, gate := range src.gates {
-			walkSplits(gate, visit)
-		}
+		walkGates(x.Value, visit)
 	case *syntax.ArrayExp:
 		for _, v := range x.Value {
 			walkSplits(v, visit)
@@ -457,6 +552,25 @@ func walkSplits(e syntax.Exp, visit func(*syntax.SplitExp) bool) {
 	case *syntax.DisabledExp:
 		walkSplits(x.Disabled, visit)
 		walkSplits(x.Value, visit)
+	}
+}
+
+// walkGates is walkSplits of the gates around the collections of e.
+func walkGates(e syntax.Exp, visit func(*syntax.SplitExp) bool) {
+	switch x := e.(type) {
+	case *syntax.SplitExp:
+		walkGates(x.Value, visit)
+	case *syntax.ArrayExp:
+		for _, v := range x.Value {
+			walkGates(v, visit)
+		}
+	case *syntax.MapExp:
+		for _, v := range x.Value {
+			walkGates(v, visit)
+		}
+	case *syntax.DisabledExp:
+		walkSplits(x.Disabled, visit)
+		walkGates(x.Value, visit)
 	}
 }
 
@@ -718,7 +832,8 @@ var errUncovered = errors.New("the invocation's call graph is not within the tra
 // stage nodes of r with the same stage, forked on t's roots or, where t's
 // node is Collapsible, fewer, reading no stage outs and gated by no stage
 // t's does not, and every fork root fed by no stage t's is not, or by PLAN
-// where PLAN feeds t's (Entry), varying with the same outer roots. A node
+// where PLAN feeds t's (Entry), varying with the same outer roots, its forks
+// posted by row where t's are (Rows). A node
 // forked on fewer is one Martian found constant across the others, which an
 // entry value can make it (#621); the driver runs it once per fork of those
 // it keeps (PlanNode.Collapse), which it is wired for only where a variant
@@ -736,7 +851,7 @@ func (t Topology) Covers(r Topology) error {
 	for _, rr := range r.Roots {
 		if live[rr.Fqid] && !slices.ContainsFunc(t.Roots, func(x TopoRoot) bool {
 			return x.Fqid == rr.Fqid && subset(x.Producers, rr.Producers) && (x.planned() || !rr.planned()) &&
-				(slices.Equal(x.Outer, rr.Outer) || (len(rr.Producers) == 0 && subset(x.Outer, rr.Outer)))
+				(slices.Equal(x.Outer, rr.Outer) && slices.Equal(x.Rows, rr.Rows) || (len(rr.Producers) == 0 && subset(x.Outer, rr.Outer)))
 		}) {
 			errs = append(errs, fmt.Errorf("%w: fork root %s fed by %q varying with %v", errUncovered, rr.Fqid, rr.Producers, rr.Outer))
 		}
@@ -779,9 +894,22 @@ func (t Topology) withVariant(v Topology) Topology {
 
 		n := &t.Nodes[x]
 		n.Reads = mergeReads(n.Reads, vn.Reads, sh)
-		n.Elements = slices.DeleteFunc(slices.Clone(n.Roots), func(r string) bool {
-			return !slices.Contains(n.Elements, r) && !slices.Contains(vn.Elements, r)
-		})
+		n.Elements = slices.Clone(n.Elements)
+
+		for _, e := range vn.Elements {
+			if !slices.Contains(n.Elements, e) {
+				n.Elements = append(n.Elements, e)
+			}
+		}
+
+		n.Zips = slices.Clone(n.Zips)
+
+		for y, z := range n.Zips {
+			if i := slices.IndexFunc(vn.Zips, z.same); i >= 0 {
+				n.Zips[y] = z.or(vn.Zips[i])
+			}
+		}
+
 		n.Collapsible = n.Collapsible || (len(vn.Roots) < len(n.Roots) && subset(n.Roots, vn.Roots))
 	}
 
@@ -898,7 +1026,7 @@ func (t Topology) coverNodes(rs []TopoNode, sh shape) ([]error, map[string]bool)
 
 	var errs []error
 
-	live := map[string]bool{}
+	live, posted := map[string]bool{}, elementsPosted(rs)
 
 	for _, rn := range rs {
 		n, ok := nodes[rn.Fqid]
@@ -911,9 +1039,9 @@ func (t Topology) coverNodes(rs []TopoNode, sh shape) ([]error, map[string]bool)
 			errs = append(errs, fmt.Errorf("%w: %s is stage %s forked on %v, not %s forked on %v", errUncovered, rn.Fqid, rn.Stage, rn.Roots, n.Stage, n.Roots))
 		case !readsCovered(n.Reads, rn.Reads, sh) || !gatesCovered(n.Gates, rn.Gates, sh):
 			errs = append(errs, fmt.Errorf("%w: %s reads %v and is gated by %v, beyond %v and %v", errUncovered, rn.Fqid, rn.Reads, rn.Gates, n.Reads, n.Gates))
-		case !zipsCovered(n.Zips, rn.Zips, sh) || !subset(n.Preflights, rn.Preflights):
+		case !zipsCovered(n.Zips, rn.Zips, sh, posted) || !subset(n.Preflights, rn.Preflights):
 			errs = append(errs, fmt.Errorf("%w: %s zips %v and waits for %v, beyond %v and %v", errUncovered, rn.Fqid, rn.Zips, rn.Preflights, n.Zips, n.Preflights))
-		case !subset(n.Elements, rn.Elements):
+		case !elementsCovered(n.Elements, rn.Elements, posted):
 			errs = append(errs, fmt.Errorf("%w: %s reads the elements of %v, beyond %v", errUncovered, rn.Fqid, rn.Elements, n.Elements))
 		}
 
@@ -923,6 +1051,40 @@ func (t Topology) coverNodes(rs []TopoNode, sh shape) ([]error, map[string]bool)
 	}
 
 	return errs, live
+}
+
+// elementsPosted are the dirs of the elements the posts of a run of nodes
+// write.
+func elementsPosted(nodes []TopoNode) map[string]bool {
+	posted := map[string]bool{}
+
+	for _, n := range nodes {
+		for _, e := range n.Elements {
+			posted[e.Dir()] = true
+		}
+
+		for _, z := range n.Zips {
+			posted[z.Dir()] = true
+		}
+	}
+
+	return posted
+}
+
+// elementsCovered reports whether a node that takes the first of have of
+// each root that the run posts takes those of want.
+func elementsCovered(have, want []Elements, posted map[string]bool) bool {
+	return !slices.ContainsFunc(want, func(w Elements) bool {
+		return !takes(slices.DeleteFunc(slices.Clone(have), func(h Elements) bool { return h.Of != w.Of }), posted, w)
+	})
+}
+
+// takes reports whether the first of have in posted, the elements a node
+// takes, hold what it reads of those of want.
+func takes(have []Elements, posted map[string]bool, want Elements) bool {
+	i := slices.IndexFunc(have, func(h Elements) bool { return posted[h.Dir()] })
+
+	return i >= 0 && have[i].hold(want)
 }
 
 // runs reports whether the project runs r, an invocation's node, as its
@@ -954,11 +1116,11 @@ func readsCovered(have, want []Read, sh shape) bool {
 	return true
 }
 
-// zipsCovered is readsCovered of zips.
-func zipsCovered(have, want []Zip, sh shape) bool {
+// zipsCovered is readsCovered of zips, in a run that posts the dirs posted.
+func zipsCovered(have, want []Zip, sh shape, posted map[string]bool) bool {
 	return !slices.ContainsFunc(want, func(w Zip) bool {
 		return !slices.ContainsFunc(have, func(h Zip) bool {
-			return h.same(w) && sh.patternsCovered(h.Patterns, w.Patterns, w.Node)
+			return h.same(w) && takes(h.elements(), posted, w.elements()[0]) && sh.patternsCovered(h.Patterns, w.Patterns, w.Node)
 		})
 	})
 }
@@ -1038,6 +1200,14 @@ func dependencyOrder(nodes map[string]TopoNode, roots []TopoRoot) []TopoNode {
 	producers := map[string][]string{}
 	for _, r := range roots {
 		producers[r.Fqid] = r.Producers
+	}
+
+	for _, r := range roots {
+		if len(r.Rows) > 0 {
+			for _, o := range r.Outer {
+				producers[r.Fqid] = union(slices.Clip(producers[r.Fqid]), producers[o])
+			}
+		}
 	}
 
 	done := map[string]bool{}

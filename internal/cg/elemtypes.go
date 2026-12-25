@@ -21,10 +21,13 @@ var errUntypedRead = errors.New("the type a split is read as is unknown")
 // walk an element for its file leaves, by the type its stage declares and by
 // each its readers take it as, since a reader may take a string as a file;
 // reads are those readers' types, whose filter of the element holds the
-// leaves they stage.
+// leaves they stage; and an element, a declared, holds the members at paths
+// alone, or every one where nil.
 type elementType struct {
-	params []*syntax.StructMember
-	reads  []syntax.Type
+	params   []*syntax.StructMember
+	reads    []syntax.Type
+	declared syntax.Type
+	paths    []string
 }
 
 // leaves is whether each file leaf of raw, an element of type t, is in what
@@ -166,7 +169,7 @@ func (g *Graph) retypeSplit(x *syntax.SplitExp, t syntax.Type) *syntax.SplitExp 
 	out.Type = nil
 
 	if t != nil {
-		if c, err := g.types.AddDim(t, x.Source.CallMode()); err == nil {
+		if c, err := g.types.AddDim(t, splitMode(x)); err == nil {
 			out.Type = c
 		}
 	}
@@ -174,6 +177,18 @@ func (g *Graph) retypeSplit(x *syntax.SplitExp, t syntax.Type) *syntax.SplitExp 
 	out.Value = g.retype(x.Value, out.Type)
 
 	return &out
+}
+
+// splitMode is the kind of collection x splits, an array where x's source
+// does not tell, a bare reference once a gate is bound about it: AddDim adds
+// no dimension for one, and what is read of either kind is an element.
+func splitMode(x *syntax.SplitExp) syntax.CallMode {
+	switch m := x.Source.CallMode(); m {
+	case syntax.ModeUnknownMapCall, syntax.ModeSingleCall:
+		return syntax.ModeArrayCall
+	default:
+		return m
+	}
 }
 
 // elementOf is the type of an element of a collection of type t, nil when
@@ -208,17 +223,18 @@ func (g *Graph) readAs(st *syntax.CallGraphStage, sp *syntax.SplitExp) (syntax.T
 	return t, nil
 }
 
-// ownReads is, by root, what reads its fork elements: the types the inputs
-// that do take them as, the nodes those are of, and whether a node forked
-// on it reads none (bare).
+// ownReads is, by root, what reads its fork elements: the members nodes take
+// of them, the elements each of those nodes reads, and whether a node forked on
+// it reads none (bare).
 type ownReads struct {
-	types map[string][]syntax.Type
-	nodes map[string]map[string]bool
+	reads map[string][]elementRead
+	nodes map[string]map[string]Elements
 	bare  map[string]bool
 }
 
 func (g *Graph) indexOwnReads() (ownReads, error) {
-	out := ownReads{types: map[string][]syntax.Type{}, nodes: map[string]map[string]bool{}, bare: map[string]bool{}}
+	out := ownReads{reads: map[string][]elementRead{}, nodes: map[string]map[string]Elements{}, bare: map[string]bool{}}
+	taken := map[string]map[string][]syntax.Type{}
 
 	var errs []error
 
@@ -237,28 +253,67 @@ func (g *Graph) indexOwnReads() (ownReads, error) {
 					errs = append(errs, err)
 				}
 
-				out.types[r.Fqid] = addType(out.types[r.Fqid], t)
-
-				if out.nodes[r.Fqid] == nil {
-					out.nodes[r.Fqid] = map[string]bool{}
+				if taken[r.Fqid] == nil {
+					taken[r.Fqid] = map[string][]syntax.Type{}
 				}
 
-				out.nodes[r.Fqid][fqid] = true
+				taken[r.Fqid][fqid] = addType(taken[r.Fqid][fqid], t)
 			})
 		}
 
 		for _, r := range st.ForkRoots() {
-			out.bare[r.Fqid] = out.bare[r.Fqid] || !out.nodes[r.Fqid][fqid]
+			if _, reads := taken[r.Fqid][fqid]; !reads {
+				out.bare[r.Fqid] = true
+			}
 		}
+	}
+
+	for _, root := range slices.Sorted(maps.Keys(taken)) {
+		declared, err := g.ownDeclared(g.roots[root])
+		if err != nil {
+			errs = append(errs, err)
+		}
+
+		out.reads[root], out.nodes[root] = g.elementReads(root, declared, taken[root])
 	}
 
 	return out, errors.Join(errs...)
 }
 
-// ownElements are the roots of st whose fork elements it reads, in its
-// order.
-func (g *Graph) ownElements(st *syntax.CallGraphStage) []string {
-	return slices.DeleteFunc(fqids(st.ForkRoots()), func(r string) bool { return !g.own.nodes[r][st.Fqid] })
+// ownDeclared are the types root's fork elements are declared as: its own
+// source's element, or those of its literal's (literalRefs).
+func (g *Graph) ownDeclared(root *syntax.CallGraphStage) ([]syntax.Type, error) {
+	if src, ok := splitSourceOf(root.Split().Value); ok {
+		t, err := g.elementOfRef(src.ref, len(src.outer))
+
+		return []syntax.Type{t}, err
+	}
+
+	var out []syntax.Type
+
+	for _, ref := range g.literalRefs(root) {
+		t, err := g.elementOfRef(ref, 0)
+		if err != nil {
+			return nil, err
+		}
+
+		out = append(out, t)
+	}
+
+	return out, nil
+}
+
+// ownElements are the fork elements st reads, in the order of its roots.
+func (g *Graph) ownElements(st *syntax.CallGraphStage) []Elements {
+	out := []Elements{}
+
+	for _, r := range st.ForkRoots() {
+		if e, ok := g.own.nodes[r.Fqid][st.Fqid]; ok {
+			out = append(out, e)
+		}
+	}
+
+	return out
 }
 
 func rootOn(st *syntax.CallGraphStage, call *syntax.CallStm) *syntax.CallGraphStage {
@@ -324,20 +379,19 @@ func typeNames(ts []syntax.Type) []string {
 	return out
 }
 
-// elementType is the type of the elements of ref's output, or, below 0
-// depth, of the rows depth calls choose of it, whose readers take them as
-// reads.
-func (g *Graph) elementType(ref *syntax.RefExp, depth int, reads []syntax.Type) (elementType, error) {
+// elementOfRef is the type of the elements of ref's output, or, below 0
+// depth, of the rows depth calls choose of it.
+func (g *Graph) elementOfRef(ref *syntax.RefExp, depth int) (syntax.Type, error) {
 	up, err := g.Stage(ref.Id)
 	if err != nil {
-		return elementType{}, err
+		return nil, err
 	}
 
 	outs := syntax.ResolvedBinding{Exp: &syntax.NullExp{}, Type: g.types.Get(syntax.TypeId{Tname: up.Call().DecId})}
 
 	b, err := outs.BindingPath(ref.OutputId, nil, g.types)
 	if err != nil {
-		return elementType{}, fmt.Errorf("type of %s.%s: %w", ref.Id, ref.OutputId, err)
+		return nil, fmt.Errorf("type of %s.%s: %w", ref.Id, ref.OutputId, err)
 	}
 
 	t := g.elementOf(b.Type)
@@ -346,15 +400,22 @@ func (g *Graph) elementType(ref *syntax.RefExp, depth int, reads []syntax.Type) 
 	}
 
 	if t == nil {
-		return elementType{}, fmt.Errorf("%w: %s.%s is no collection %d deep", errShape, ref.Id, ref.OutputId, depth+1)
+		return nil, fmt.Errorf("%w: %s.%s is no collection %d deep", errShape, ref.Id, ref.OutputId, depth+1)
 	}
 
-	params := []*syntax.StructMember{{Id: elementField, Tname: t.TypeId()}}
-	for _, r := range reads {
-		params = append(params, &syntax.StructMember{Id: elementField, Tname: r.TypeId()})
+	return t, nil
+}
+
+// elementTypeOf is the elementType of a t whose readers take r of it.
+func elementTypeOf(t syntax.Type, r elementRead) elementType {
+	params := make([]*syntax.StructMember, 1, 1+len(r.types))
+	params[0] = &syntax.StructMember{Id: elementField, Tname: t.TypeId()}
+
+	for _, as := range r.types {
+		params = append(params, &syntax.StructMember{Id: elementField, Tname: as.TypeId()})
 	}
 
-	return elementType{params: params, reads: reads}, nil
+	return elementType{params: params, reads: r.types, declared: t, paths: r.paths}
 }
 
 // bundle writes v, an element of type typ, as the element bundle dir, its

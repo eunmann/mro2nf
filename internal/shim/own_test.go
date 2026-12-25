@@ -47,10 +47,11 @@ func TestOwnLeavesItsReceiver(t *testing.T) {
 	ab := own(a, "b")
 	ac := own(a, "c")
 	abc := own(ab, "c")
+	acb := own(ac, "b")
 
 	got := map[string][]string{}
 
-	for name, s := range map[string]shim.Staged{"a": a, "ab": ab, "ac": ac, "abc": abc} {
+	for name, s := range map[string]shim.Staged{"a": a, "ab": ab, "ac": ac, "abc": abc, "acb": acb} {
 		refs, err := shim.WriteItem("read_"+name, files, typestest.Fields(t, "a file", "b file", "c file"), fileTable(t), shim.Opts{}, s)
 		if err != nil {
 			t.Fatal(err)
@@ -61,7 +62,7 @@ func TestOwnLeavesItsReceiver(t *testing.T) {
 		}
 	}
 
-	if d := cmp.Diff(map[string][]string{"a": {"a"}, "ab": {"a", "b"}, "ac": {"a", "c"}, "abc": {"a", "b", "c"}}, got); d != "" {
+	if d := cmp.Diff(map[string][]string{"a": {"a"}, "ab": {"a", "b"}, "ac": {"a", "c"}, "abc": {"a", "b", "c"}, "acb": {"a", "b", "c"}}, got); d != "" {
 		t.Errorf("the bundles each names files of (-want +got):\n%s", d)
 	}
 }

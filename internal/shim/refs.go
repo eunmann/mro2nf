@@ -30,8 +30,8 @@ var (
 // Staged are the dirs a task staged, each one item, its producer's bundle,
 // or a dir of items, by the path the task was given it at: the item a file
 // it names by reference lies in is named by that path. Own adds the
-// bundles the task wrote itself, own's first owned additions, and Watch records what the task's job
-// changes of the files it holds itself.
+// bundles the task wrote itself, own's first owned additions, and Watch
+// records what the task's job changes of the files it holds itself.
 type Staged struct {
 	dirs  []stagedDir
 	own   *ownLeaves
@@ -90,8 +90,9 @@ func (s Staged) Leaves() (Refs, error) {
 // path: a bundle the task writes after names a leaf of the same origin by
 // reference to the bundle it lies in, so its file is written, and uploaded
 // from an object-store work dir, once. A post's outs items name the files
-// they share this way, its fork and partner elements those of its outs, and
-// a split's chunk defs those of the defs before them.
+// they share this way, its fork and partner elements those of its outs, an
+// element's bundles, one per set of members read, those of the first, and a
+// split's chunk defs those of the defs before them.
 func (s Staged) Own(bundle string) (Staged, error) {
 	ordinals, err := ordinalsIn(bundle)
 	if err != nil {
@@ -173,12 +174,17 @@ type ownLeaf struct {
 }
 
 // ownLeaves are the leaves the bundles a task wrote hold, by origin record,
-// each with the addition that brought it, of n. The Stageds an Own returns
-// in turn share one, each reading the additions it was made with (Staged.
-// ownRef), so a task writing many bundles copies no set per bundle.
+// each with the addition that brought it, of n, beside the first at
+// additions of before. The Stageds an Own returns in turn share one, each
+// reading the additions it was made with (Staged.ownRef), and one more made
+// from an earlier of them starts its own: neither a task writing many
+// bundles in turn nor one writing each fork's beside its outs' copies a set
+// per bundle.
 type ownLeaves struct {
-	refs map[string]addedRef
-	n    int
+	refs   map[string]addedRef
+	n      int
+	before *ownLeaves
+	at     int
 }
 
 type addedRef struct {
@@ -191,21 +197,14 @@ type addedRef struct {
 // every Staged made from it are as they were.
 func (s Staged) owning(leaves []ownLeaf) Staged {
 	if s.own == nil || s.own.n != s.owned {
-		own := &ownLeaves{refs: map[string]addedRef{}, n: s.owned}
-
-		if s.own != nil {
-			maps.Copy(own.refs, s.own.refs)
-			maps.DeleteFunc(own.refs, func(_ string, r addedRef) bool { return r.added > s.owned })
-		}
-
-		s.own = own
+		s.own, s.owned = &ownLeaves{refs: map[string]addedRef{}, before: s.own, at: s.owned}, 0
 	}
 
 	s.own.n++
 	s.owned = s.own.n
 
 	for _, l := range leaves {
-		if _, ok := s.own.refs[l.origin.record()]; !ok {
+		if _, ok := s.ownRef(l.origin); !ok {
 			s.own.refs[l.origin.record()] = addedRef{l.at, s.owned}
 		}
 	}
@@ -216,13 +215,15 @@ func (s Staged) owning(leaves []ownLeaf) Staged {
 // ownRef is the reference that names the leaf of origin o s owns, and false
 // where it owns none.
 func (s Staged) ownRef(o Origin) (Ref, bool) {
-	if s.own == nil {
-		return Ref{}, false
+	record := o.record()
+
+	for own, at := s.own, s.owned; own != nil; own, at = own.before, own.at {
+		if r, ok := own.refs[record]; ok && r.added <= at {
+			return r.Ref, true
+		}
 	}
 
-	r, ok := s.own.refs[o.record()]
-
-	return r.Ref, ok && r.added <= s.owned
+	return Ref{}, false
 }
 
 // ordinals are the absolute paths below the items s holds, items in the

@@ -65,6 +65,10 @@ func TestIndexNamesFit(t *testing.T) {
 		"partner element":            tokens(append(slices.Clone(arrays), key)),
 		"absent record under a key":  absentName(append([]syntax.CollectionIndex{key}, arrays[1:]...)),
 		"fork element of a map call": elementName(ords, forks-1, forks, key),
+		// A row-fed root's names hold a token per outer root (rowLevel), of
+		// which one more can be a key's: Martian's compiler refuses a third
+		// keyed call around a stage.
+		"fork element by row": elementName(append([]string{IndexToken(key)}, slices.Repeat([]string{"999"}, maxDepth-1)...), 999, 1000, key),
 	} {
 		if len(name) > maxPathName {
 			t.Errorf("%s: %d bytes, want at most %d: %s", what, len(name), maxPathName, name)

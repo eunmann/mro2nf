@@ -52,7 +52,7 @@ know the invocation. [`Source.Witness`](../internal/cg/source.go) compiles a
 made-up one: every collection two elements long, nested ones of different
 lengths, every bool `false`, nothing null. Its call graph holds every node and
 fork root a real invocation can have. Variants add the shapes Martian builds
-only for some values ([`addVariants`](../internal/cg/variants.go)): one input
+only for some values ([`addVariants`](../internal/cg/members.go)): one input
 null, one flag true, uniform nested lengths, and for each distinct set of gates,
 every input at once that leaves those gates alone. The last finds a stage that
 drops a fork root only when several flags are true, without compiling each
@@ -158,10 +158,23 @@ split self.fs)` within a map call over `split ROWS.fss`) reads its element of
 the row, not the row. `ROWS`'s post writes, per fork, the element at its index
 of each collection; the row's own fork without the row, for nodes that do not
 read it; and how many forks each row fixes
-([`internal/cg/counts.go`](../internal/cg/counts.go)). `mrp` counts a map
+([`internal/cg/counts.go`](../internal/cg/counts.go)). Where nodes take
+different members of an element, a struct, the post writes it once per set of
+members, each with the others null, a file two of them hold only once
+([`internal/cg/members.go`](../internal/cg/members.go)): a call over a row's
+files that also takes the row's id stages none of the other files, whatever
+else reads the row. `mrp` counts a map
 call's forks by resolving the collection they come from; a stage that gathers
 them is given the count instead, and fails if it has neither the count nor a
 gate that explains why there is none.
+
+Over rows zipped from two stages (`map call ROW(as = split A.xss, bs = split
+B.xss)`), `A` fixes the forks of `ROW` and `B` those of a call over `self.bs`.
+`B` does not wait for `A`, as under `mrp`: its post writes the forks of every
+row it holds, by the row's index, and the driver gives each fork of `ROW` the
+row at its index ([`internal/cg/rowfed.go`](../internal/cg/rowfed.go), `ROWS`
+in `stage.nf`). A row no fork of `ROW` takes is dropped; one `B` lacks fails the
+run, as it does under `mrp`.
 
 **Split stages.** The split task writes chunk definitions and a
 `resources.tsv` that sizes each chunk and the join. Each chunk is a task; the
@@ -300,8 +313,8 @@ when the plumbing task count differs between widths, a lane's stage tasks
 differ from `mrp`'s job count, the most bytes one stage task stages grows with
 the width, a file is copied or uploaded once more per fork, a plumbing task
 touches a published file's bytes, or a lane exceeds `bench/baseline.json`.
-`make test-scale` runs the shapes but `chain`, `mapgather`, `maprows` and
-`memberreads`, and a wide fan-in, at up to 10,000 forks or chunks.
+`make test-scale` runs the shapes but `chain`, `mapgather`, `maprows`,
+`memberreads` and `rowmembers`, and a wide fan-in, at up to 10,000 forks or chunks.
 `make gen-diff` and `TestCorpusStubDiff` hold every run's stage tasks to the
 jobs `mrp` ran. `TestStandInStagesOnlyWhatItReads` holds to the staging rule
 every fixture and every invocation of the real-world `.mro` corpus

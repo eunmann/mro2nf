@@ -1,0 +1,100 @@
+# Calls mapped over a stage's outs, that stage and each call disabled by one
+# gate, which is on: over strings, over files, and over a map of files. The
+# gate about the split leaves it a bare reference, whose collection kind
+# Martian does not record, so mrp runs these only where the gate is on
+# ("invalid fork mode unknown" where it is off). COUNT gathers a call no gate
+# disables, which forks nothing: mrp gives it null ("mapping is unknown").
+filetype txt;
+
+stage GATE(
+    in  bool v,
+    out bool off,
+    src py   "stages/gate",
+)
+
+stage MAKE(
+    out string[] names,
+    out txt[][]  files,
+    out map<txt> keyed,
+    src py       "stages/make",
+)
+
+stage USE(
+    in  string   name,
+    in  txt[]    files,
+    in  txt      file,
+    in  string[] names,
+    out string   s,
+    src py       "stages/use",
+)
+
+stage COUNT(
+    in  string[] all,
+    out int      n,
+    src py       "stages/count",
+)
+
+pipeline GATED_SPLIT_SOURCE(
+    out string[]    names,
+    out string[]    files,
+    out map<string> keyed,
+    out bool        off,
+    out int         n,
+)
+{
+    call GATE(
+        v = true,
+    )
+
+    call MAKE() using (
+        disabled = GATE.off,
+    )
+
+    map call USE as NAMES(
+        name  = split MAKE.names,
+        files = null,
+        file  = null,
+        names = MAKE.names,
+    ) using (
+        disabled = GATE.off,
+    )
+
+    map call USE as FILES(
+        name  = null,
+        files = split MAKE.files,
+        file  = null,
+        names = MAKE.names,
+    ) using (
+        disabled = GATE.off,
+    )
+
+    map call USE as KEYED(
+        name  = null,
+        files = null,
+        file  = split MAKE.keyed,
+        names = MAKE.names,
+    ) using (
+        disabled = GATE.off,
+    )
+
+    map call USE as OPEN(
+        name  = split MAKE.names,
+        files = null,
+        file  = null,
+        names = MAKE.names,
+    )
+
+    call COUNT(
+        all = OPEN.s,
+    )
+
+    return (
+        names = NAMES.s,
+        files = FILES.s,
+        keyed = KEYED.s,
+        off   = GATE.off,
+        n     = COUNT.n,
+    )
+}
+
+call GATED_SPLIT_SOURCE()

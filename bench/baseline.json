@@ -7,8 +7,8 @@
     "mrp_jobs": 5,
     "processes": 7,
     "multiplier": 5.0,
-    "wchar_bytes": 1425715,
-    "restaged_bytes": 354
+    "wchar_bytes": 1425919,
+    "restaged_bytes": 357
   },
   "forkdisabled_w16": {
     "refs": 48,
@@ -18,7 +18,7 @@
     "mrp_jobs": 49,
     "processes": 7,
     "multiplier": 1.5,
-    "wchar_bytes": 8914739,
+    "wchar_bytes": 8913715,
     "restaged_bytes": 0
   },
   "forkdisabled_w4": {
@@ -29,7 +29,7 @@
     "mrp_jobs": 13,
     "processes": 7,
     "multiplier": 1.5,
-    "wchar_bytes": 2337484,
+    "wchar_bytes": 2337382,
     "restaged_bytes": 0
   },
   "forks_w16": {
@@ -62,7 +62,7 @@
     "mrp_jobs": 130,
     "processes": 12,
     "multiplier": 2.0,
-    "wchar_bytes": 27910758,
+    "wchar_bytes": 27909324,
     "restaged_bytes": 0
   },
   "mapchain_w4": {
@@ -73,7 +73,7 @@
     "mrp_jobs": 34,
     "processes": 12,
     "multiplier": 2.0,
-    "wchar_bytes": 7166361,
+    "wchar_bytes": 7165644,
     "restaged_bytes": 0
   },
   "mapdisabled_w4": {
@@ -84,7 +84,7 @@
     "mrp_jobs": 4,
     "processes": 3,
     "multiplier": 1.0,
-    "wchar_bytes": 719257,
+    "wchar_bytes": 719155,
     "restaged_bytes": 0
   },
   "mapdisabled_w8": {
@@ -95,7 +95,7 @@
     "mrp_jobs": 8,
     "processes": 3,
     "multiplier": 1.0,
-    "wchar_bytes": 1439232,
+    "wchar_bytes": 1439334,
     "restaged_bytes": 0
   },
   "mapgather_w16": {
@@ -106,7 +106,7 @@
     "mrp_jobs": 65,
     "processes": 7,
     "multiplier": 2.0,
-    "wchar_bytes": 11760332,
+    "wchar_bytes": 11759616,
     "restaged_bytes": 0
   },
   "mapgather_w4": {
@@ -117,7 +117,7 @@
     "mrp_jobs": 17,
     "processes": 7,
     "multiplier": 2.0,
-    "wchar_bytes": 3046195,
+    "wchar_bytes": 3046092,
     "restaged_bytes": 0
   },
   "mapnested_w2": {
@@ -139,7 +139,7 @@
     "mrp_jobs": 16,
     "processes": 3,
     "multiplier": 1.0,
-    "wchar_bytes": 2879180,
+    "wchar_bytes": 2879078,
     "restaged_bytes": 0
   },
   "maprows_w4": {
@@ -150,7 +150,7 @@
     "mrp_jobs": 21,
     "processes": 5,
     "multiplier": 1.062,
-    "wchar_bytes": 4817369,
+    "wchar_bytes": 4818087,
     "restaged_bytes": 0
   },
   "maprows_w8": {
@@ -161,7 +161,7 @@
     "mrp_jobs": 73,
     "processes": 5,
     "multiplier": 1.016,
-    "wchar_bytes": 17215327,
+    "wchar_bytes": 17215247,
     "restaged_bytes": 0
   },
   "mapsplit_w4": {
@@ -183,7 +183,7 @@
     "mrp_jobs": 32,
     "processes": 5,
     "multiplier": 1.0,
-    "wchar_bytes": 5707161,
+    "wchar_bytes": 5707263,
     "restaged_bytes": 0
   },
   "memberreads_w4": {
@@ -194,7 +194,7 @@
     "mrp_jobs": 7,
     "processes": 6,
     "multiplier": 0.462,
-    "wchar_bytes": 2105036,
+    "wchar_bytes": 2104934,
     "restaged_bytes": 0
   },
   "memberreads_w8": {
@@ -205,7 +205,7 @@
     "mrp_jobs": 11,
     "processes": 6,
     "multiplier": 0.4,
-    "wchar_bytes": 3560652,
+    "wchar_bytes": 3560550,
     "restaged_bytes": 0
   },
   "refsplit_w16": {
@@ -216,7 +216,7 @@
     "mrp_jobs": 58,
     "processes": 7,
     "multiplier": 1.208,
-    "wchar_bytes": 10480640,
+    "wchar_bytes": 10481664,
     "restaged_bytes": 0
   },
   "refsplit_w4": {
@@ -230,6 +230,28 @@
     "wchar_bytes": 2874060,
     "restaged_bytes": 0
   },
+  "rowmembers_w4": {
+    "refs": 12,
+    "plumbing_tasks": 2,
+    "tasks": 16,
+    "stage_tasks": 14,
+    "mrp_jobs": 14,
+    "processes": 8,
+    "multiplier": 0.75,
+    "wchar_bytes": 3573759,
+    "restaged_bytes": 0
+  },
+  "rowmembers_w8": {
+    "refs": 20,
+    "plumbing_tasks": 2,
+    "tasks": 24,
+    "stage_tasks": 22,
+    "mrp_jobs": 22,
+    "processes": 8,
+    "multiplier": 0.625,
+    "wchar_bytes": 6103449,
+    "restaged_bytes": 0
+  },
   "split_c16": {
     "refs": 19,
     "plumbing_tasks": 2,
@@ -238,7 +260,7 @@
     "mrp_jobs": 19,
     "processes": 6,
     "multiplier": 19.0,
-    "wchar_bytes": 3901675,
+    "wchar_bytes": 3901369,
     "restaged_bytes": 0
   },
   "split_c4": {
@@ -249,7 +271,7 @@
     "mrp_jobs": 7,
     "processes": 6,
     "multiplier": 7.0,
-    "wchar_bytes": 1776450,
+    "wchar_bytes": 1776404,
     "restaged_bytes": 0
   },
   "splitbroadcast_w4": {
@@ -271,7 +293,7 @@
     "mrp_jobs": 33,
     "processes": 6,
     "multiplier": 33.0,
-    "wchar_bytes": 6141542,
+    "wchar_bytes": 6141337,
     "restaged_bytes": 0
   },
   "zip_w16": {
@@ -282,7 +304,7 @@
     "mrp_jobs": 18,
     "processes": 5,
     "multiplier": 1.062,
-    "wchar_bytes": 4285018,
+    "wchar_bytes": 4285542,
     "restaged_bytes": 0
   },
   "zip_w4": {
@@ -315,7 +337,7 @@
     "mrp_jobs": 7,
     "processes": 6,
     "multiplier": 1.25,
-    "wchar_bytes": 1518899,
+    "wchar_bytes": 1518489,
     "restaged_bytes": 0
   }
 }

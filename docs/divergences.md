@@ -228,3 +228,7 @@ sub-pipeline, it logs `Error resolving input argument bindings` and runs the
 stage with that parameter `null`. mro2nf fails the run, as `mrp --strict=error`
 does ([#606](https://github.com/eunmann/mro2nf/issues/606)). No entry covers
 it: the generative differential skips such a run.
+
+An element a mapped sub-pipeline hands on, itself an element of a mapped
+stage's outs, `mrp` logs the same error for but passes to a stage that gathers
+it, and mro2nf does too (`gathered_elements`).

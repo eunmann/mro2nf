@@ -118,11 +118,12 @@ func isFileKind(fk syntax.FileKind) bool {
 func (t *Table) walk(v any, typ syntax.Type, fn Transform) (any, error) {
 	switch tv := v.(type) {
 	case []any:
-		if _, ok := typ.(*syntax.ArrayType); !ok {
+		arr, ok := typ.(*syntax.ArrayType)
+		if !ok {
 			return v, nil
 		}
 
-		return t.walkSlice(tv, t.Elem(typ), fn)
+		return t.walkSlice(tv, arr, fn)
 	case map[string]any:
 		nv, err := t.walk(sortedObject(tv), typ, fn)
 
@@ -164,10 +165,19 @@ func (t *Table) walkString(s string, typ syntax.Type, fn Transform) (any, error)
 	return nv, err
 }
 
-func (t *Table) walkSlice(arr []any, elem syntax.Type, fn Transform) (any, error) {
+// walkSlice walks arr's elements. A string in place of an inner array is an
+// element of the innermost type: mrp publishes such a file (core
+// post_process.go moveOutArrayDir), which it passes where a map call over a
+// mapped call's arrays hands them on.
+func (t *Table) walkSlice(arr []any, typ *syntax.ArrayType, fn Transform) (any, error) {
 	out := make([]any, len(arr))
 
 	for i, e := range arr {
+		elem := t.Elem(typ)
+		if _, ok := e.(string); ok {
+			elem = typ.Elem
+		}
+
 		nv, err := t.walk(e, elem, fn)
 		if err != nil {
 			return nil, err

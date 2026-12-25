@@ -323,6 +323,10 @@ type mrpDiffCase struct {
 	// to the finished pipestance anew: it reads a gate before it restores
 	// the forks of the gate's stage (core/fork.go getDisabledSource).
 	reattachPanics bool
+	// unresolved are the stages whose forks mrp cannot resolve, and leaves
+	// disabled in fork dirs of other numbers, as a gate disables each
+	// (post_outer_fork, where none does).
+	unresolved []string
 }
 
 // benchCase reports whether the case is a bench/ fixture's.
@@ -681,6 +685,7 @@ var mrpDiffCases = []mrpDiffCase{
 	{name: "bench/mapgather", mro: "pipeline_w4.mro"},
 	{name: "bench/maprows", mro: "pipeline_w4.mro"},
 	{name: "bench/memberreads", mro: "pipeline_w4.mro"},
+	{name: "bench/rowmembers", mro: "pipeline_w4.mro", cloud: true},
 	// #464: a map call zipping splits forks over its master source, and the
 	// other sources read null past their end.
 	{name: "zip_runtime"},
@@ -722,6 +727,27 @@ var mrpDiffCases = []mrpDiffCase{
 	// from a scratch dir too, where an element or a row a task reads and did
 	// not stage is no file.
 	{name: "row_reads", cloud: true},
+	// A row zipped with a sibling map call's outs over the same row, whose
+	// forks the rows' stage fixes; and the rows of a literal's outputs zipped
+	// with one stage's, each fork staging its own element alone.
+	{name: "row_siblings", cloud: true},
+	{name: "row_literal", cloud: true},
+	// Rows zipped from two stages' outputs, whose inner forks the second
+	// fixes and whose outer forks the first does.
+	{name: "row_zips", cloud: true},
+	// Calls that take different members of one row, whose files two of the
+	// row's elements share.
+	{name: "row_members", cloud: true},
+	// A mapped stage's elements handed on by a sub-pipeline mapped over them,
+	// gathered by a stage and by the pipeline outs.
+	{name: "gathered_elements", cloud: true},
+	// Calls one gate disables with the stage whose outs they split; and calls
+	// a gate disables over a row one fork of a mapped stage returned.
+	{name: "gated_split_source", cloud: true},
+	{name: "gated_sibling_rows", cloud: true, unresolved: []string{
+		"GATED_SIBLING_ROWS.ROW.USE", "GATED_SIBLING_ROWS.KEYED_ROW.USE", "GATED_SIBLING_ROWS.WHOLE.USE",
+	}},
+	{name: "gated_row_chain", cloud: true, unresolved: []string{"GATED_ROW_CHAIN.ROW.SUM"}},
 	// Readers of a struct output's members beside readers of the whole, each
 	// staging the files its members hold; and forks that read one output at
 	// their own index and others at every one.

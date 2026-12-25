@@ -279,7 +279,7 @@ func (tc mrpDiffCase) goldens() []goldenCase {
 	var cases []goldenCase
 
 	for _, g := range goldenCases {
-		if d, ok := g.diffedBy(); ok && d == tc {
+		if d, ok := g.diffedBy(); ok && d.label() == tc.label() {
 			cases = append(cases, g)
 		}
 	}

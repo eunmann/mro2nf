@@ -1,0 +1,160 @@
+# A call mapped over a row zipped with the outs of another call mapped over
+# the same row, within a map call over the rows: the second call forks as the
+# first does, over the row, so the rows' stage fixes its forks. Over rows
+# from an array and a typed map, with the row or the sibling's outs named
+# first, a third call in the chain, and gathers of both calls; and over rows
+# of a literal, every one's length known, or some a stage's, the second call
+# over the first's outs alone, whole.
+filetype txt;
+
+stage NUM(
+    in  int   n,
+    in  int   k,
+    out int   m,
+    out int[] ns,
+    src py    "stages/num",
+)
+
+stage ROWS(
+    out txt[][]    fss,
+    out map<txt[]> keyed,
+    src py         "stages/rows",
+)
+
+stage USE(
+    in  txt    f,
+    out string s,
+    out txt    copy,
+    src py     "stages/use",
+)
+
+stage TWO(
+    in  txt    f,
+    in  txt    g,
+    out string s,
+    out txt    both,
+    src py     "stages/two",
+)
+
+stage TOT(
+    in  string[] ss,
+    out string   s,
+    src py       "stages/tot",
+)
+
+pipeline ROW(
+    in  txt[]    fs,
+    out string   tot,
+    out string[] ss,
+    out txt[]    boths,
+)
+{
+    map call USE(
+        f = split self.fs,
+    )
+
+    map call TWO(
+        f = split self.fs,
+        g = split USE.copy,
+    )
+
+    map call TWO as THREE(
+        f = split self.fs,
+        g = split TWO.both,
+    )
+
+    call TOT(
+        ss = THREE.s,
+    )
+
+    return (
+        tot   = TOT.s,
+        ss    = TWO.s,
+        boths = THREE.both,
+    )
+}
+
+stage WHOLE(
+    in  NUM    n,
+    out string s,
+    src py     "stages/whole",
+)
+
+pipeline KNOWN(
+    in  int[]    ns,
+    out string[] ss,
+    out int[]    zipped,
+)
+{
+    map call NUM(
+        n = split self.ns,
+        k = 1,
+    )
+
+    map call WHOLE(
+        n = split NUM,
+    )
+
+    map call NUM as ZIPPED(
+        n = split self.ns,
+        k = split NUM.m,
+    )
+
+    return (
+        ss     = WHOLE.s,
+        zipped = ZIPPED.m,
+    )
+}
+
+pipeline ROW_SIBLINGS(
+    out ROW[]      rows,
+    out map<ROW>   keyed,
+    out KNOWN[]    known,
+    out map<KNOWN> mixed,
+)
+{
+    call ROWS()
+
+    call NUM(
+        n = 7,
+        k = 0,
+    )
+
+    map call KNOWN(
+        ns = split [
+            [
+                3,
+                4,
+            ],
+            [],
+            [5],
+        ],
+    )
+
+    map call KNOWN as MIXED(
+        ns = split {
+            "lit": [
+                6,
+                8,
+            ],
+            "stage": NUM.ns,
+        },
+    )
+
+    map call ROW(
+        fs = split ROWS.fss,
+    )
+
+    map call ROW as KEYED(
+        fs = split ROWS.keyed,
+    )
+
+    return (
+        rows  = ROW,
+        keyed = KEYED,
+        known = KNOWN,
+        mixed = MIXED,
+    )
+}
+
+call ROW_SIBLINGS()

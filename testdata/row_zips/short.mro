@@ -1,0 +1,64 @@
+# The second output holds one row, the first two: no row fixes the inner forks
+# of the second outer fork, where mrp fails too ("Error computing forking").
+filetype txt;
+
+stage ROWS(
+    in  string  name,
+    in  int     rows,
+    out txt[][] fss,
+    src py      "stages/short",
+)
+
+stage USE(
+    in  txt    f,
+    out string s,
+    out txt    copy,
+    src py     "stages/use",
+)
+
+pipeline ROW(
+    in  txt[]    fs,
+    in  txt[]    gs,
+    out string[] first,
+    out string[] ss,
+)
+{
+    map call USE as FIRST(
+        f = split self.fs,
+    )
+
+    map call USE(
+        f = split self.gs,
+    )
+
+    return (
+        first = FIRST.s,
+        ss    = USE.s,
+    )
+}
+
+pipeline SHORT(
+    out ROW[] rows,
+)
+{
+    call ROWS as A(
+        name = "a",
+        rows = 2,
+    )
+
+    call ROWS as B(
+        name = "b",
+        rows = 1,
+    )
+
+    map call ROW(
+        fs = split A.fss,
+        gs = split B.fss,
+    )
+
+    return (
+        rows = ROW,
+    )
+}
+
+call SHORT()

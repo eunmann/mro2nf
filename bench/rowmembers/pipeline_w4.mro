@@ -1,0 +1,5 @@
+@include "common.mro"
+
+call GRID(
+    n = 4,
+)
