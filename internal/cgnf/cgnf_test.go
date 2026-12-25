@@ -231,7 +231,7 @@ func TestEmitAliases(t *testing.T) {
 	for _, want := range []string{
 		"include { STAGE as N<GEN> } from './stage.nf'",
 		"include { STAGE as N<DBL> } from './stage.nf'",
-		"i<DBL> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<GEN>_forks, ['MFU.DBL', 'MFU.DBL@fork'], [], true), [], false)",
+		"i<DBL> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<GEN>_forks, nodes, 'MFU.DBL', 'MFU.DBL', [], true), [], false)",
 	} {
 		if !strings.Contains(up, want) {
 			t.Errorf("map_fork_upstream's main.nf lacks %q:\n%s", want, up)
@@ -385,8 +385,8 @@ func TestEmitCarriesValueElements(t *testing.T) {
 
 	for _, want := range []string{
 		"o<TWO>_forks = POSTED(N<TWO>.out.posted, b<TWO>.skip, r<TWO>, 4)",
-		"ELEMENTS(o<TWO>_forks, ['ZIP_RUNTIME.LONG', 'ZIP_RUNTIME.LONG@fork'], [], false)",
-		"ZIP(i<LONG>, o<THREE>_forks, [], ['ZIP_RUNTIME.LONG@ZIP_RUNTIME.THREE.xs'], [0], 'none', [])",
+		"ELEMENTS(o<TWO>_forks, nodes, 'ZIP_RUNTIME.LONG', 'ZIP_RUNTIME.LONG', [], false)",
+		"ZIP(i<LONG>, o<THREE>_forks, nodes, [], 'ZIP_RUNTIME.LONG', 'ZIP_RUNTIME.LONG@ZIP_RUNTIME.THREE.xs', [0], 'none', [])",
 	} {
 		if !strings.Contains(main, want) {
 			t.Errorf("zip_runtime's main.nf lacks %q:\n%s", want, main)
@@ -394,9 +394,9 @@ func TestEmitCarriesValueElements(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"ds.findAll { e -> itemParent(e) in dirs }",
+		"ds.findAll { e -> rootItem(e, root) }",
 		"def name = itemName(e)",
-		"(partners.findResult { d -> by[d] } ?: []).collectEntries { e -> [(itemName(e)): e] }",
+		"ds.findAll { e -> itemParent(e) == dir }.collectEntries { e -> [(itemName(e)): e] }",
 		"def items = v[3] + readItems(v, fields)\n    return [v[4], v[1], v[2], recordsOf(items), bundlesOf(items), refsOf(items), ids, entries, callStaged(v[4])]",
 	} {
 		if !strings.Contains(stageModule, want) {
@@ -965,8 +965,8 @@ func TestEmitWritesEntryIndicesToAFile(t *testing.T) {
 // zip_runtime_map: BY_AX zips ABC.m by key token).
 func TestEmitZipsByToken(t *testing.T) {
 	for _, c := range []struct{ fixture, fork, zip string }{
-		{"zip_runtime", "i<LONG> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<TWO>_forks, ['ZIP_RUNTIME.LONG', 'ZIP_RUNTIME.LONG@fork'], [], false), [], true)", "i<LONG> = ZIP(i<LONG>, o<THREE>_forks, [], ['ZIP_RUNTIME.LONG@ZIP_RUNTIME.THREE.xs'], [0], 'none', [])"},
-		{"zip_runtime_map", "i<BY_AX> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<AX>_forks, ['ZIP_RUNTIME_MAP.BY_AX', 'ZIP_RUNTIME_MAP.BY_AX@fork'], [], true), [], true)", "i<BY_AX> = ZIP(i<BY_AX>, o<ABC>_forks, [], ['ZIP_RUNTIME_MAP.BY_AX@ZIP_RUNTIME_MAP.ABC.m'], [0], 'none', [])"},
+		{"zip_runtime", "i<LONG> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<TWO>_forks, nodes, 'ZIP_RUNTIME.LONG', 'ZIP_RUNTIME.LONG', [], false), [], true)", "i<LONG> = ZIP(i<LONG>, o<THREE>_forks, nodes, [], 'ZIP_RUNTIME.LONG', 'ZIP_RUNTIME.LONG@ZIP_RUNTIME.THREE.xs', [0], 'none', [])"},
+		{"zip_runtime_map", "i<BY_AX> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<AX>_forks, nodes, 'ZIP_RUNTIME_MAP.BY_AX', 'ZIP_RUNTIME_MAP.BY_AX', [], true), [], true)", "i<BY_AX> = ZIP(i<BY_AX>, o<ABC>_forks, nodes, [], 'ZIP_RUNTIME_MAP.BY_AX', 'ZIP_RUNTIME_MAP.BY_AX@ZIP_RUNTIME_MAP.ABC.m', [0], 'none', [])"},
 	} {
 		main := byNode(t, c.fixture)
 
@@ -1013,7 +1013,7 @@ func TestEmitGatesBySet(t *testing.T) {
 	mains := wiringMains()
 
 	for name, want := range map[string]string{
-		"NODES":   "[(f[0]): [f[1], f[2], f[3].tokenize(',').toSet()] + f.subList(4, 8) + [f[8] == '-' ? [] : f[8].tokenize(',').collect { x -> x as int }]]",
+		"NODES":   "[(f[0]): [f[1], f[2], f[3].tokenize(',').toSet()] + f.subList(4, 8) + [f[8] == '-' ? [] : f[8].tokenize(',').collect { x -> x as int }, f[9] == '-' ? [:] : f[9].tokenize(',').collate(2).collectEntries()]]",
 		"GATE":    "r[1] == '1' || r[2].contains(k[r[7]].join('.'))",
 		"GATES":   "posted.map { v -> [v[0], v[7].tokenize(' ').toSet()] }.mix(skip.map { v -> [v[1], [].toSet()] })",
 		"ENABLED": "skip: disabled(v, gates)",
@@ -1139,11 +1139,11 @@ func TestEmitStagesNoRow(t *testing.T) {
 	main := byNode(t, "row_reads")
 
 	for _, want := range []string{
-		"i<ROW.USE> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<ROWS>_forks, ['P.ROW@fork', 'P.ROW'], [], false), [], false)\n" +
-			"    i<ROW.USE> = FORK(i<ROW.USE>, ELEMENTS(o<ROWS>_forks, ['P.ROW.USE', 'P.ROW.USE@fork'], [-1], false), [0], false)",
-		"i<ZIP_ROW.TWO> = ZIP(i<ZIP_ROW.TWO>, o<ROWS>_forks, [], ['P.ZIP_ROW.TWO@1@P.ROWS.gss'], [0, 1], 'none', [])",
+		"i<ROW.USE> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<ROWS>_forks, nodes, 'P.ROW.USE', 'P.ROW', [], false), [], false)\n" +
+			"    i<ROW.USE> = FORK(i<ROW.USE>, ELEMENTS(o<ROWS>_forks, nodes, 'P.ROW.USE', 'P.ROW.USE', [-1], false), [0], false)",
+		"i<ZIP_ROW.TWO> = ZIP(i<ZIP_ROW.TWO>, o<ROWS>_forks, nodes, [], 'P.ZIP_ROW.TWO', 'P.ZIP_ROW.TWO@1@P.ROWS.gss', [0, 1], 'none', [])",
 		"COUNTS(o<ROWS>_forks, 'P.ROW.USE@count', [-1])",
-		"i<READ_ROW.EACH> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<ROWS>_forks, ['P.READ_ROW', 'P.READ_ROW@fork'], [], false), [], false)",
+		"i<READ_ROW.EACH> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<ROWS>_forks, nodes, 'P.READ_ROW.EACH', 'P.READ_ROW', [], false), [], false)",
 	} {
 		if !strings.Contains(main, want) {
 			t.Errorf("row_reads' wiring lacks %q:\n%s", want, main)
@@ -1161,7 +1161,7 @@ func TestEmitStagesNoRow(t *testing.T) {
 func TestEmitJoinsRowsOnce(t *testing.T) {
 	main := byNode(t, "row_zips")
 
-	join := regexp.MustCompile(`(rows\d+) = ROWS\(f\S+, o<LONG>_forks, \[\], \['ROW_ZIPS\.LONGER\.USE@count', 'ROW_ZIPS\.LONGER\.USE@fork', 'ROW_ZIPS\.LONGER\.USE'\], 'ROW_ZIPS\.LONGER\.USE'\)`)
+	join := regexp.MustCompile(`(rows\d+) = ROWS\(f\S+, o<LONG>_forks, \[\], 'ROW_ZIPS\.LONGER\.USE'\)`)
 
 	found := join.FindAllStringSubmatch(main, -1)
 	if len(found) != 1 {
@@ -1169,7 +1169,7 @@ func TestEmitJoinsRowsOnce(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"ELEMENTS(" + found[0][1] + ", ['ROW_ZIPS.LONGER.USE', 'ROW_ZIPS.LONGER.USE@fork'], [0], false)",
+		"ELEMENTS(" + found[0][1] + ", nodes, 'ROW_ZIPS.LONGER.USE', 'ROW_ZIPS.LONGER.USE', [0], false)",
 		"COUNTS(" + found[0][1] + ", 'ROW_ZIPS.LONGER.USE@count', [0])",
 	} {
 		if !strings.Contains(main, want) {

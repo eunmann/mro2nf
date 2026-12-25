@@ -39,7 +39,9 @@ type Plan struct {
 // OffRoots, those the binding varies with. Collapse are the positions of
 // the witness node's roots the invocation's node is not forked on: its job
 // is the same at every fork of them, which runs at their ordinal 0 only and
-// serves the rest. Files are the entry files its instances read. Stage is
+// serves the rest. Takes are the dirs of the fork and partner elements it
+// reads, each by the dir's name but for the members it takes of them, which
+// the run's posts write for this invocation alone. Files are the entry files its instances read. Stage is
 // the stage it runs, which the pipeline outs' node has none of.
 type PlanNode struct {
 	Fqid     string
@@ -48,6 +50,7 @@ type PlanNode struct {
 	OffAt    []string
 	OffRoots []int
 	Collapse []int
+	Takes    map[string]string
 	Files    []PlanFiles
 	Stage    *syntax.Stage
 }
@@ -113,11 +116,18 @@ func MakePlan(src Source, inv *core.InvocationData, mroPaths []string, scratch s
 		}
 	}
 
+	takes := make(map[string]map[string]string, len(rt.Nodes))
+	for _, n := range rt.Nodes {
+		takes[n.Fqid] = n.takes()
+	}
+
 	for _, n := range wt.Nodes {
 		pn, err := g.planNode(n, wt, planned, leaves)
 		if err != nil {
 			return Plan{}, err
 		}
+
+		pn.Takes = takes[n.Fqid]
 
 		if pn.Stage, err = w.decl(n.Fqid); err != nil {
 			return Plan{}, err

@@ -1,7 +1,7 @@
 package cg
 
 import (
-	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -165,30 +165,6 @@ call P()
 	}
 }
 
-// TestHoldsMembers: elements hold what a node reads of others of the same
-// members or of fewer, but a string the whole element carries as text is not
-// the file a node takes it as.
-func TestHoldsMembers(t *testing.T) {
-	for _, tc := range []struct {
-		have, want string
-		holds      bool
-	}{
-		{"P.Q", "P.Q", true},
-		{"P.Q", "P.Q@of-id", true},
-		{"P.Q", "P.Q@of-name=f", false},
-		{"P.Q@of-id", "P.Q", false},
-		{"P.Q@of-id+n.x", "P.Q@of-n.x", true},
-		{"P.Q@of-id", "P.Q@of-id+n.x", false},
-		{"P.Q@of-name", "P.Q@of-name=f", false},
-		{"P.Q@of-0123", "P.Q@of-0123", true},
-		{"P.Q@of-0123", "P.Q@of-id", false},
-	} {
-		if got := holdsMembers(tc.have, tc.want); got != tc.holds {
-			t.Errorf("holdsMembers(%s, %s) = %v", tc.have, tc.want, got)
-		}
-	}
-}
-
 // TestPlanCoversFewerMembers: a launch value that disables the call through
 // which a node reads a row whole leaves it the row's id, of elements the
 // call splits itself or zipped with them: the project runs it.
@@ -254,33 +230,46 @@ func withoutFirst(mro func(string) string) func(string) string {
 	}
 }
 
-// TestCoversTheElementsPosted: an invocation whose node reads other files of
-// an element than the project gives it is not covered: the driver would find
-// no such element, or one that lacks a file. Of two the project knows, it
-// takes the first the invocation's posts write.
-func TestCoversTheElementsPosted(t *testing.T) {
-	topo := func(first string, more ...string) Topology {
-		return Topology{
-			Nodes: []TopoNode{
-				{Fqid: "P.A", Stage: "A", Roots: []string{"P.Q"}, Elements: append([]string{first}, more...)},
-				{Fqid: "P.B", Stage: "B", Roots: []string{"P.Q"}, Elements: []string{"P.Q@of-f"}},
-			},
-			Roots: []TopoRoot{{Fqid: "P.Q", Producers: []string{"P.S"}}},
-		}
+// TestPlanTakesTheMembersRead: a run whose launch values leave a node fewer
+// members of its element than any value alone does is PLAN's to run, and its
+// record names the elements this invocation's posts write.
+func TestPlanTakesTheMembersRead(t *testing.T) {
+	dir := filepath.Join("..", "..", "testdata", "fewer_members")
+
+	mro, err := os.ReadFile(filepath.Join(dir, "pipeline.mro"))
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	for _, tc := range []struct {
-		project, run Topology
-		covered      bool
-	}{
-		{topo("P.Q"), topo("P.Q"), true},
-		{topo("P.Q"), topo("P.Q@of-id"), false},
-		{topo("P.Q", "P.Q@of-id"), topo("P.Q@of-id"), true},
-		{topo("P.Q@of-f", "P.Q@of-id"), topo("P.Q@of-id"), false},
-		{topo("P.Q@of-f+id", "P.Q@of-f"), topo("P.Q@of-f"), true},
+	source := func(noA, noB string) Source {
+		src, err := readSource(strings.NewReplacer("no_a = false", "no_a = "+noA, "no_b = false", "no_b = "+noB).Replace(string(mro)), "pipeline.mro", []string{dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return src
+	}
+
+	const own, zipped = "FEWER_MEMBERS.EACH", "FEWER_MEMBERS.ZIPPED@FEWER_MEMBERS.OTHER.recs"
+
+	for _, tc := range []struct{ noA, noB, members string }{
+		{"false", "false", ""},
+		{"true", "false", "@of-b+id"},
+		{"false", "true", "@of-a+id"},
+		{"true", "true", "@of-id"},
 	} {
-		if err := tc.project.Covers(tc.run); (err == nil) != tc.covered || err != nil && !errors.Is(err, errUncovered) {
-			t.Errorf("%v runs %v: %v, want covered %v", tc.project.Nodes[0].Elements, tc.run.Nodes[0].Elements, err, tc.covered)
+		for _, project := range []Source{source("false", "false"), source("true", "true")} {
+			p, err := MakePlan(project, source(tc.noA, tc.noB).Invocation, []string{dir}, t.TempDir(), ReadInPlace{Host: true})
+			if err != nil {
+				t.Fatalf("no_a = %s, no_b = %s: %v", tc.noA, tc.noB, err)
+			}
+
+			for node, dir := range map[string]string{"FEWER_MEMBERS.EACH.USE": own, "FEWER_MEMBERS.ZIPPED.EACH.USE": zipped} {
+				i := slices.IndexFunc(p.Nodes, func(n PlanNode) bool { return n.Fqid == node })
+				if d := cmp.Diff(map[string]string{dir: dir + tc.members}, p.Nodes[i].Takes); d != "" {
+					t.Errorf("no_a = %s, no_b = %s: elements %s takes (-want +got):\n%s", tc.noA, tc.noB, node, d)
+				}
+			}
 		}
 	}
 }

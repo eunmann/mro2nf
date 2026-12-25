@@ -528,8 +528,8 @@ workflow CALL {
 // PLAN's records, as the driver reads them. NODES maps each node to its
 // digest, its off flag, the set of its statically disabled fork keys, the
 // cpus and memory its first task is scheduled with, its own overrides, the
-// positions of its collapsed roots and the positions of the roots its
-// disabled keys are over, paired with the meta every task shares, so a
+// positions of its collapsed roots, the positions of the roots its disabled
+// keys are over and the dirs of the elements it takes (taken), paired with the meta every task shares, so a
 // node reads both from one channel.
 workflow NODES {
     take:
@@ -537,7 +537,7 @@ workflow NODES {
     shared
 
     main:
-    out = nodes.combine(shared).map { s, c -> [s.readLines().collectEntries { l -> def f = l.tokenize(' '); [(f[0]): [f[1], f[2], f[3].tokenize(',').toSet()] + f.subList(4, 8) + [f[8] == '-' ? [] : f[8].tokenize(',').collect { x -> x as int }]] }, c] }
+    out = nodes.combine(shared).map { s, c -> [s.readLines().collectEntries { l -> def f = l.tokenize(' '); [(f[0]): [f[1], f[2], f[3].tokenize(',').toSet()] + f.subList(4, 8) + [f[8] == '-' ? [] : f[8].tokenize(',').collect { x -> x as int }, f[9] == '-' ? [:] : f[9].tokenize(',').collate(2).collectEntries()]] }, c] }
     emit:
     out
 }
@@ -658,10 +658,25 @@ def outerOf(List kp, String name, List at) {
     return [at.collect { a -> a >= 0 ? kp[a] : (named.next() as int) }, t[-1] as int]
 }
 
+// taken is the dir of the elements named dir, a root's or a partner's, that
+// node takes, by its PLAN record in ns: each names the members the run's
+// invocation has it read, which its producer's post, of that invocation,
+// writes. It is null where node takes none.
+def taken(Map ns, String node, String dir) {
+    return ns[node]?.get(8)?.get(dir)
+}
+
+// rootItem reports whether e is a fork item of root: its fork alone, or with
+// its element, of whichever members.
+def rootItem(e, String root) {
+    def dir = itemParent(e)
+    return dir == root || dir == root + '@fork' || dir.startsWith(root + '@of-')
+}
+
 // ROWS is the forks of a root its producer posted by row, each row's items,
 // keyed by each fork of the root's outer roots that takes it: outer are
 // those forks, as FORK extends them, their index tokens naming the row
-// among the items of forks/<dir>/ for each of dirs of the producer's
+// among the root's items (rootItem), its counts' too, of the producer's
 // instance, at positions at of their key. Another stage's outs fix the outer
 // forks, so the producer may hold rows none takes, which are dropped, or
 // lack one, where the run fails, as mrp's does. An instance that posted
@@ -671,12 +686,11 @@ workflow ROWS {
     outer
     forks
     at
-    dirs
     root
 
     main:
     out = outer.map { k, _fs, _es, tk -> [k[at], k, tk] }.combine(forks.map { kp, ds ->
-        [kp, ds.findAll { e -> itemParent(e) in dirs }.groupBy { e -> itemName(e).tokenize('@')[0].tokenize('.').init().join('.') }]
+        [kp, ds.findAll { e -> rootItem(e, root) || itemParent(e) == root + '@count' }.groupBy { e -> itemName(e).tokenize('@')[0].tokenize('.').init().join('.') }]
     }, by: 0).flatMap { _p, k, tk, rows ->
         def row = tk.join('.')
         if (rows && !rows.containsKey(row)) {
@@ -688,24 +702,25 @@ workflow ROWS {
     out
 }
 
-// ELEMENTS is the forks of a stage-fed root its producer posted, the items
-// of forks/<dir>/ for each of dirs, one per fork: that of the first dir
-// that holds it, so a node that reads no element of the root takes the fork
-// without it, and none loses a fork the producer posted the other way. A
-// map key's token follows an item's ordinals after an @; an array fork's is
+// ELEMENTS is the forks of a stage-fed root its producer posted, one item
+// (rootItem) per fork: that with the element node takes, or, where it takes
+// none, the fork without it, but none loses a fork the producer posted
+// another way alone. A map key's token follows an item's ordinals after an @; an array fork's is
 // its ordinal.
 workflow ELEMENTS {
     take:
     forks
-    dirs
+    nodes
+    node
+    root
     at
     keyed
 
     main:
-    out = forks.flatMap { kp, ds ->
-        def by = ds.findAll { e -> itemParent(e) in dirs }.groupBy { e -> itemParent(e) }
+    out = forks.combine(nodes).flatMap { kp, ds, ns, _c ->
+        def by = ds.findAll { e -> rootItem(e, root) }.groupBy { e -> itemParent(e) }
         def once = [:]
-        dirs.each { d -> by[d]?.each { e -> once.putIfAbsent(itemName(e), e) } }
+        ([taken(ns, node, root), root + '@fork', root] + by.keySet().sort()).each { d -> by[d]?.each { e -> once.putIfAbsent(itemName(e), e) } }
         once.values().collect { e ->
             def name = itemName(e)
             def (outer, own) = outerOf(kp, name, at)
@@ -745,23 +760,25 @@ def partnerAt(Map m, List path, String absent) {
 // stage's output there, posted by the instance of that stage agreeing with
 // it on the stage's roots, at positions at, or, where it has none, an
 // absent record, which reads null or a missing element as mrp reads the
-// output's element there (partnerAt). The elements are those of the first of
-// the dirs partners the stage posted. With limits, only an instance that meets
+// output's element there (partnerAt). The elements are those named partner
+// that node takes. With limits, only an instance that meets
 // one gets it (within).
 workflow ZIP {
     take:
     inst
     forks
+    nodes
     at
-    partners
+    node
+    partner
     tokens
     absent
     limits
 
     main:
-    out = inst.map { k, fs, es, tk -> [k[at], k, fs, es, tk] }.combine(forks.map { kq, ds ->
-        def by = ds.findAll { e -> itemParent(e) in partners }.groupBy { e -> itemParent(e) }
-        [kq, (partners.findResult { d -> by[d] } ?: []).collectEntries { e -> [(itemName(e)): e] }]
+    out = inst.map { k, fs, es, tk -> [k[at], k, fs, es, tk] }.combine(forks.combine(nodes).map { kq, ds, ns, _c ->
+        def dir = taken(ns, node, partner)
+        [kq, ds.findAll { e -> itemParent(e) == dir }.collectEntries { e -> [(itemName(e)): e] }]
     }, by: 0).map { _q, k, fs, es, tk, m ->
         def mine = !limits || limits.any { l -> within(k, l) }
         [k, fs, mine ? es + ([partnerAt(m, tk[tokens], absent)] - [null]) : es, tk]

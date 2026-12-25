@@ -933,14 +933,8 @@ func (rp *cgReplay) zips(n cg.TopoNode, in replayInstance) []string {
 
 			byName := map[string]string{}
 
-			for _, dir := range z.Dirs() {
-				if len(byName) > 0 {
-					break
-				}
-
-				for _, item := range rp.postedItems(pi.forks, pi.forkValues, dir) {
-					byName[itemName(item)] = item
-				}
+			for _, item := range rp.postedItems(pi.forks, pi.forkValues, z.Dir()) {
+				byName[itemName(item)] = item
 			}
 
 			names := []string{strings.Join(path, ".")}
@@ -1160,8 +1154,8 @@ func (rp *cgReplay) readNodeOverrides(work string) {
 
 	for line := range strings.SplitSeq(text, "\n") {
 		f := strings.Split(line, " ")
-		if len(f) != 9 {
-			rp.t.Fatalf("nodes line %q: want fqid, digest, off, disabled keys, cpus, memory, overrides, collapsed roots and disabled key roots", line)
+		if len(f) != 10 {
+			rp.t.Fatalf("nodes line %q: want fqid, digest, off, disabled keys, cpus, memory, overrides, collapsed roots, disabled key roots and element dirs", line)
 		}
 
 		if f[6] != "-" {

@@ -565,12 +565,7 @@ func (s *standIn) partner(z Zip, fork Fork, ords map[string]int) []string {
 		return nil
 	}
 
-	i := slices.IndexFunc(z.Dirs(), func(d string) bool { return s.partners[d] != nil })
-	if i < 0 {
-		return nil
-	}
-
-	for _, p := range s.partners[z.Dirs()[i]] {
+	for _, p := range s.partners[z.Dir()] {
 		if !agrees(p.fork, fork) {
 			continue
 		}

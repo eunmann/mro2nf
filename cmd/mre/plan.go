@@ -52,7 +52,7 @@ func (f *planFlags) define(fs *flag.FlagSet) {
 	fs.StringVar(&f.profile, "profile", "", "the run's mrp --profile, which must disable profiling or name a profile")
 	fs.StringVar(&f.psid, "psid", "", "the pipestance id, whose fqnames the overrides walk, as mrp requires it: letters, digits, '-' and '_'")
 	fs.StringVar(&f.call, "call", "call", "file to write the run's call into, base64 of the gzip of the call as mrp's invocation generator builds it")
-	fs.StringVar(&f.nodes, "nodes", "nodes", "file to write one line per witness node into: fqid digest off disabled-keys cpus mem-gb overrides collapsed-roots disabled-key-roots")
+	fs.StringVar(&f.nodes, "nodes", "nodes", "file to write one line per witness node into: fqid digest off disabled-keys cpus mem-gb overrides collapsed-roots disabled-key-roots element-dirs")
 	fs.StringVar(&f.roots, "roots", "roots", "file to write one line per fork of every entry-fed fork root into: root key record index-token")
 	fs.StringVar(&f.leaves, "leaves", "leaves", "file to write one line per entry file value a task stages into: index base64-value")
 	fs.StringVar(&f.files, "files", "files", "file to write one line per instance group that stages entry files into: fqid fork-key indices")
@@ -329,7 +329,7 @@ func (f *planFlags) write(p cg.Plan, rt job.Runtime) error {
 			return err
 		}
 
-		fmt.Fprintf(&nodes, "%s %s %s %s %s %s %s\n", n.Fqid, orDash(n.Digest), off, at, res, positions(n.Collapse), positions(n.OffRoots))
+		fmt.Fprintf(&nodes, "%s %s %s %s %s %s %s %s\n", n.Fqid, orDash(n.Digest), off, at, res, positions(n.Collapse), positions(n.OffRoots), takes(n.Takes))
 	}
 
 	if err := writeText(f.nodes, nodes.String()); err != nil {
@@ -356,6 +356,19 @@ func (f *planFlags) writeRoots(roots map[string][]cg.PlanFork) error {
 	}
 
 	return writeText(f.roots, forks.String())
+}
+
+// takes is dirs, a node's PlanNode.Takes, as its record holds them: each
+// element dir's name, then the dir.
+func takes(dirs map[string]string) string {
+	bases := slices.Sorted(maps.Keys(dirs))
+	out := make([]string, len(bases))
+
+	for i, base := range bases {
+		out[i] = base + "," + dirs[base]
+	}
+
+	return orDash(strings.Join(out, ","))
 }
 
 // nodeResources is node n's record of its resources under the run's

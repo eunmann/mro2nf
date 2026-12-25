@@ -148,7 +148,9 @@ different members of an element, a struct, the post writes it once per set of
 members, each with the others null, a file two of them hold only once
 ([`internal/cg/variants.go`](../internal/cg/variants.go)): a call over a row's
 files that also takes the row's id stages none of the other files, whatever
-else reads the row. `mrp` counts a map
+else reads the row. The launch values can change which members a call takes, so
+PLAN's record of a node names the elements it takes in the run
+(`PlanNode.Takes`), and the driver picks those. `mrp` counts a map
 call's forks by resolving the collection they come from; a stage that gathers
 them is given the count instead, and fails if it has neither the count nor a
 gate that explains why there is none.

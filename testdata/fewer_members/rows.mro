@@ -1,0 +1,172 @@
+# Launch values that each leave USE fewer members of its row, a mapped
+# struct's element, and together fewer than either alone: with both calls that
+# hand the row's files on disabled it reads the row's id. SEEN zips the rows
+# of another stage alike.
+filetype txt;
+
+struct REC(
+    int id,
+    txt a,
+    txt b,
+)
+
+struct ONLY_A(
+    int id,
+    txt a,
+)
+
+struct ONLY_B(
+    int id,
+    txt b,
+)
+
+struct ID(
+    int id,
+)
+
+stage SRC(
+    in  string name,
+    out REC[]  recs,
+    src py     "stages/src",
+)
+
+stage PASS_A(
+    in  int id,
+    out int id,
+    src py  "stages/pass",
+)
+
+stage PASS_B(
+    in  int id,
+    out int id,
+    src py  "stages/pass",
+)
+
+stage USE(
+    in  ONLY_A a,
+    in  ONLY_B b,
+    in  ID     own,
+    out string s,
+    src py     "stages/use",
+)
+
+pipeline HAND_A(
+    in  REC    row,
+    out ONLY_A row,
+    out int    id,
+)
+{
+    call PASS_A(
+        id = self.row.id,
+    )
+
+    return (
+        row = self.row,
+        id  = PASS_A.id,
+    )
+}
+
+pipeline HAND_B(
+    in  REC    row,
+    out ONLY_B row,
+    out int    id,
+)
+{
+    call PASS_B(
+        id = self.row.id,
+    )
+
+    return (
+        row = self.row,
+        id  = PASS_B.id,
+    )
+}
+
+pipeline EACH(
+    in  REC    row,
+    in  bool   no_a,
+    in  bool   no_b,
+    out string s,
+)
+{
+    call HAND_A(
+        row = self.row,
+    ) using (
+        disabled = self.no_a,
+    )
+
+    call HAND_B(
+        row = self.row,
+    ) using (
+        disabled = self.no_b,
+    )
+
+    call USE(
+        a   = HAND_A.row,
+        b   = HAND_B.row,
+        own = self.row,
+    )
+
+    return (
+        s = USE.s,
+    )
+}
+
+pipeline ZIPPED(
+    in  REC    first,
+    in  REC    row,
+    in  bool   no_a,
+    in  bool   no_b,
+    out string s,
+    out int    id,
+)
+{
+    call PASS_A(
+        id = self.first.id,
+    )
+
+    call EACH(
+        row  = self.row,
+        no_a = self.no_a,
+        no_b = self.no_b,
+    )
+
+    return (
+        s  = EACH.s,
+        id = PASS_A.id,
+    )
+}
+
+pipeline FEWER_MEMBERS(
+    in  bool     no_a,
+    in  bool     no_b,
+    out string[] own,
+    out string[] zipped,
+)
+{
+    call SRC(
+        name = "own",
+    )
+
+    call SRC as OTHER(
+        name = "other",
+    )
+
+    map call EACH(
+        row  = split SRC.recs,
+        no_a = self.no_a,
+        no_b = self.no_b,
+    )
+
+    map call ZIPPED(
+        first = split SRC.recs,
+        row   = split OTHER.recs,
+        no_a  = self.no_a,
+        no_b  = self.no_b,
+    )
+
+    return (
+        own    = EACH.s,
+        zipped = ZIPPED.s,
+    )
+}

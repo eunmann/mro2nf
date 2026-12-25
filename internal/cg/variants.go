@@ -125,19 +125,21 @@ func (g *Graph) variant(declared, ts []syntax.Type) (string, []string) {
 	return someMembers + name, paths
 }
 
-// holdsMembers reports whether the elements of the dir have hold what a node
-// reads of those of want, of the same elements: they are of the same
-// members, or more. Of more members than a name tells it holds those of want
-// alone.
-func holdsMembers(have, want string) bool {
-	_, h, some := strings.Cut(have, someMembers)
-	_, w, _ := strings.Cut(want, someMembers)
+// takes are the dirs of the elements n reads, its roots' and its zips', each
+// by its name but for the members it takes.
+func (n TopoNode) takes() map[string]string {
+	out := make(map[string]string, len(n.Elements)+len(n.Zips))
 
-	if have == want || !some {
-		return have == want || !strings.Contains(w, asFile)
+	for _, dir := range n.Elements {
+		root, _ := ElementRoot(dir)
+		out[root] = dir
 	}
 
-	return w != "" && subset(strings.Split(h, "+"), strings.Split(w, "+"))
+	for _, z := range n.Zips {
+		out[z.Base()] = z.Dir()
+	}
+
+	return out
 }
 
 // ElementRoot is the root dir, a dir of a post's forks, holds the fork
