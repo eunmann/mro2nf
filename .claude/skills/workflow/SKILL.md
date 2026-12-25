@@ -86,7 +86,7 @@ Run `/review-loop`: one full review of the branch, then checks of its own fixes,
 3. **Before merging**, in this order:
    1. `/review-loop` has finished on the branch.
    2. Every open review thread (from a person, or from an optional Copilot review) is addressed with `/address-pr-comments`.
-   3. PR Validation (lint, build, unit tests, both e2e suites, lint-nf, bench) is green on the final head. Branch protection requires the branch to be up to date with `main`, so update it after another PR lands.
+   3. PR Validation (lint, build, unit tests, both e2e suites, lint-nf, bench, CDK app) is green on the final head. Branch protection requires the branch to be up to date with `main`, so update it after another PR lands.
    4. Merge with `gh pr merge --squash --delete-branch`, or enable auto-merge (`gh pr merge --auto --squash`) once steps 1–2 are done. Never push directly to `main`.
 
    A Copilot review is optional, since `/review-loop` is the required review. When the account has Copilot quota, `.claude/scripts/wait-copilot-review.sh <pr>`, run in the background, requests one and notifies once it lands.

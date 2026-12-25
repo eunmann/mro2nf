@@ -129,27 +129,12 @@ func TestChangesFilterNeedsMergeCommit(t *testing.T) {
 	}
 }
 
-const (
-	cdkJob     = "cdk"
-	cdkJobGate = "${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.cdk == 'false') }}"
-	cdkGoTests = "go test -tags e2e -count=1 -run '^TestCDK' ./test/e2e/"
-)
+const cdkGoTests = "go test -tags e2e -count=1 -run '^TestCDK' ./test/e2e/"
 
 // TestCDKJobCoversSkippedTests: a CDK-only PR skips the e2e lanes, so the CDK
 // job itself runs, beside the app's own checks, the Go tests that read the
-// app, and skips only on the filter's successful verdict.
+// app. TestRequiredContextsGatedOnChanges pins when the job skips.
 func TestCDKJobCoversSkippedTests(t *testing.T) {
-	jobs := workflowJobs(t, gateWorkflow)
-
-	i := slices.IndexFunc(jobs, func(j workflowJob) bool { return j.id == cdkJob })
-	if i < 0 {
-		t.Fatalf("%s has no %s job", gateWorkflow, cdkJob)
-	}
-
-	if j := jobs[i]; !slices.Contains(j.needs, "changes") || j.cond != cdkJobGate {
-		t.Errorf("%s job: needs %q, if %q; want needs changes, if %q", cdkJob, j.needs, j.cond, cdkJobGate)
-	}
-
 	steps := readWorkflow(t, gateWorkflow).get("jobs").get(cdkJob).get("steps").items
 
 	runs := make([]string, 0, len(steps))
