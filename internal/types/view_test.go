@@ -140,6 +140,9 @@ func TestPruneAndApplyView(t *testing.T) {
 			want: `{"k":{"big":null,"name":"/n","sub":null,"by":null}}`,
 		},
 		{name: "strings taken as files", decl: "Rec", as: "Files", value: recValue, want: recValue, files: []string{"/b", "/n", "/d", "/a", "/z"}},
+		{name: "a struct taken as an array of others", decl: "Rec", as: "Files[]", value: recValue, want: recValue, files: []string{"/b", "/n", "/d", "/a", "/z"}},
+		{name: "a struct taken as an array of narrower ones", decl: "Rec", as: "Names[]", value: recValue, want: recValue},
+		{name: "a string taken as an array of files", decl: "Rec", as: "txt[]", path: []string{"name"}, value: recValue, want: `{"name":"/n"}`, files: []string{"/n"}},
 	}
 
 	for _, tc := range tests {
@@ -216,6 +219,11 @@ func TestNarrows(t *testing.T) {
 		{"Pair[]", "map<txt>[]", nil, []string{"+.s txt"}},
 		{"Pair", "map<string>", nil, nil},
 		{"Outer", "Maps", nil, []string{"+.p.s txt"}},
+		{"Rec", "Files[]", nil, []string{"+.name txt"}},
+		{"Rec", "Names[]", nil, []string{}},
+		{"Rec[]", "Files[][]", nil, []string{"+.name txt"}},
+		{"Rec", "txt[]", []string{"name"}, []string{"+ txt"}},
+		{"Rec", "txt[]", []string{"big"}, nil},
 	} {
 		got, err := table.Narrows(viewOf(t, ast, tc.decl, tc.as, tc.path...))
 		if err != nil {

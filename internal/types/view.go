@@ -3,6 +3,7 @@ package types
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/martian-lang/martian/martian/syntax"
 )
@@ -58,7 +59,38 @@ func (t *Table) Narrows(w View) ([]string, error) {
 		path = path[1:]
 	}
 
-	return t.narrows("", typ, as), nil
+	as, handedOn := t.taken(typ, as)
+
+	out := t.narrows("", typ, as)
+	if handedOn {
+		out = slices.DeleteFunc(out, func(n string) bool { return strings.HasPrefix(n, "-") })
+	}
+
+	return out, nil
+}
+
+// taken is what a reader taking a value of type typ as an as takes of it,
+// and whether as has more array dimensions than typ. A mapped sub-pipeline
+// that hands on its element of a mapped stage's outs gives its reader each
+// instance's own value where as holds arrays of them: mrp passes one that is
+// no array as it is, every member of it, so the reader takes it as as's
+// element and leaves none of its files.
+func (t *Table) taken(typ, as syntax.Type) (syntax.Type, bool) {
+	arr, ok := as.(*syntax.ArrayType)
+	if !ok {
+		return as, false
+	}
+
+	var dim int16
+	if from, ok := typ.(*syntax.ArrayType); ok {
+		dim = from.Dim
+	}
+
+	if arr.Dim <= dim {
+		return as, false
+	}
+
+	return t.lookup.GetArray(arr.Elem, dim), true
 }
 
 // narrows is Narrows of the member at of type typ taken as an as.
@@ -153,6 +185,10 @@ func (t *Table) Prune(v any, w View) (any, error) {
 	}
 
 	return t.descend(v, viewed{typ: typ, as: w.As, path: w.Path, only: true}, func(v any, typ, as syntax.Type) (any, error) {
+		if _, handedOn := t.taken(typ, as); handedOn {
+			return v, nil
+		}
+
 		return t.keep(v, typ, as), nil
 	})
 }
@@ -178,6 +214,8 @@ func (t *Table) ApplyView(w View, vals map[string]any, fn Transform) (map[string
 		if as == nil {
 			as = typ
 		}
+
+		as, _ = t.taken(typ, as)
 
 		return t.walk(v, as, fn)
 	})
