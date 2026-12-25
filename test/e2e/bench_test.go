@@ -95,6 +95,11 @@ func benchLanes() []benchLane {
 		// USE task stages its one file, and TOT's none.
 		{key: "maprows_w4", dir: "maprows", mro: "pipeline_w4.mro", probe: "MRE_BENCH_MAPROWS_PROBE", producers: 4 * 4, mrpJobs: 1 + 4*4 + 4, valueGathers: []string{"TOT"}},
 		{key: "maprows_w8", dir: "maprows", mro: "pipeline_w8.mro", probe: "MRE_BENCH_MAPROWS_PROBE", producers: 8 * 8, mrpJobs: 1 + 8*8 + 8, valueGathers: []string{"TOT"}},
+		// MKSET, then a USE of one file of its struct, one per lane, and a
+		// NOTE of its strings, one per lane: each USE task stages its one
+		// file, and NOTE's none.
+		{key: "memberreads_w4", dir: "memberreads", mro: "pipeline_w4.mro", probe: "MRE_BENCH_MEMBERREADS_PROBE", producers: 1 + 3*4, mrpJobs: 3 + 4, valueGathers: []string{"NOTE"}},
+		{key: "memberreads_w8", dir: "memberreads", mro: "pipeline_w8.mro", probe: "MRE_BENCH_MEMBERREADS_PROBE", producers: 1 + 3*8, mrpJobs: 3 + 8, valueGathers: []string{"NOTE"}},
 		// MKREF, then per sample ALIGN's split, 2 chunks and join, whose
 		// chunks and join read MKREF's ref.
 		{key: "splitbroadcast_w4", dir: "splitbroadcast", mro: "pipeline_w4.mro", probe: "MRE_BENCH_SPLITBROADCAST_PROBE", producers: 1, mrpJobs: 1 + 4*4},
