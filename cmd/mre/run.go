@@ -211,9 +211,12 @@ func readOverrides(path string) (*core.PipestanceOverrides, error) {
 	return over, nil
 }
 
+// gigabytes is gb as the driver's records hold it, in full and in decimal.
+func gigabytes(gb float64) string { return strconv.FormatFloat(gb, 'f', -1, 64) }
+
 // writeResources writes the table a split's chunks and join are scheduled
-// by: per chunk, then the join, its name, cpus, memory in GB and special,
-// tab-separated, as each job's _jobinfo records them (Runtime.Resources),
+// by: per chunk, then the join, its name, cpus, memory and vmem in GB and
+// special, tab-separated, as each job's _jobinfo records them (Runtime.Resources),
 // so the driver reads them without parsing the chunk records.
 func writeResources(path string, rt job.Runtime, st job.Stage, defs *core.StageDefs) error {
 	var b strings.Builder
@@ -224,7 +227,7 @@ func writeResources(path string, rt job.Runtime, st job.Stage, defs *core.StageD
 			return fmt.Errorf("resources of %s: %w: %q", name, errSpecialLine, res.Special)
 		}
 
-		fmt.Fprintf(&b, "%s\t%d\t%s\t%s\n", name, job.CPUs(res), strconv.FormatFloat(res.MemGB, 'f', -1, 64), res.Special)
+		fmt.Fprintf(&b, "%s\t%d\t%s\t%s\t%s\n", name, job.CPUs(res), gigabytes(res.MemGB), gigabytes(res.VMemGB), res.Special)
 
 		return nil
 	}

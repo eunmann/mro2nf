@@ -84,8 +84,8 @@ transpile or the run's PLAN, before any stage starts.
 | local jobmode | Supported | `standard` profile |
 | grid jobmodes | Configured | `slurm`, `sge`, `lsf`, `pbs`, `pbspro` profiles |
 | restart | Differs | Nextflow's `-resume` caches by content (`resume-content-cache`) |
-| `--localcores`, `--localmem` | Supported | in a `-c` config ([`mrp` equivalents](usage.md#mrp-equivalents)) |
+| `--localcores`, `--localmem` | Supported | `--mro2nf_localcores`, `--mro2nf_localmem` ([How a job is sized](usage.md#how-a-job-is-sized)) |
 | `--maxjobs`, `--jobinterval` | Configured | in a `-c` config |
 | `--inspect`, web UI, `mrstat`, `mro graph` | Out of scope | Nextflow's trace, reports, `nextflow log`, `-with-dag` |
-| `--onfinish` | Out of scope | a `workflow.onComplete` handler |
+| `--onfinish` | Out of scope | an `onComplete` handler in a `-c` config ([`mrp` equivalents](usage.md#mrp-equivalents)) |
 | VDR | Out of scope | no mid-run deletion |

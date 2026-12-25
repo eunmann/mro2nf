@@ -163,7 +163,7 @@ func TestStageUnderOverrides(t *testing.T) {
 		}
 	}
 
-	if got, want := readText(t, filepath.Join(chunks, resourcesTable)), "chnk0\t1\t3\t\nchnk1\t1\t3\t\njoin\t1\t1\t\n"; got != want {
+	if got, want := readText(t, filepath.Join(chunks, resourcesTable)), "chnk0\t1\t3\t6\t\nchnk1\t1\t3\t6\t\njoin\t1\t1\t9\t\n"; got != want {
 		t.Errorf("resources table %q, want %q", got, want)
 	}
 

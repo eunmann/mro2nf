@@ -138,8 +138,8 @@ func writeRaw(j *job, name core.MetadataFileName, raw []byte) error {
 
 func hasParams(p *syntax.OutParams) bool { return p != nil && len(p.List) > 0 }
 
-// runForOuts writes the job's pre-populated _outs, runs it, and returns the
-// _outs it wrote.
+// runForOuts writes the job's pre-populated _outs, runs it, removes its tmp
+// dir and returns the _outs it wrote.
 func (r Runtime) runForOuts(ctx context.Context, in Instance, j *job, outs core.MarshalerMap) (json.RawMessage, error) {
 	if err := j.write(core.OutsFile, outs); err != nil {
 		return nil, err
@@ -148,6 +148,8 @@ func (r Runtime) runForOuts(ctx context.Context, in Instance, j *job, outs core.
 	if err := r.run(ctx, in.Stage.Code, j); err != nil {
 		return nil, err
 	}
+
+	j.removeTemp()
 
 	raw, _, err := j.read(core.OutsFile)
 

@@ -187,8 +187,10 @@ whose inputs did not change.
   changed data a new path, or run without `-resume`.
 
 > [!WARNING]
-> Nextflow does not see edits to stage code. After changing stage code, run
-> without `-resume`.
+> Nextflow does not see edits to stage code, so `-resume` reuses the outputs the
+> old code wrote. After changing the code of a stage that has succeeded, run
+> without `-resume`. A stage that failed has no outputs to reuse: fix its code
+> and run with `-resume`.
 
 ### Clean up work/
 
@@ -248,13 +250,12 @@ A `-c` config takes the place of `jobmanagers/<jobmode>.template`:
 | `#$ -pe <name>` in `sge.template` | `process.penv = '<name>'`. Without it, a job of more than one thread asks for `-l slots=N`, which a site may reject or ignore |
 | other lines of a template | `process.queue`, `process.time`, `process.beforeScript`, or a flag in `process.clusterOptions` |
 | `--mempercore=N` | the `cpus` below |
-| the `sge`, `pbspro` and `torque` modes, which request `vmem_gb` as the memory | the `memory` below; mro2nf requests `mem_gb` |
+| the `sge`, `pbspro` and `torque` modes, which request `vmem_gb` as the memory | none: `sge`, `pbs` and `pbspro` do too |
 
 ```groovy
 process {
     withName: 'N[0-9]+_.*' {
         cpus = { Math.max(meta.cpus, Math.ceil(meta.mem_gb / 8) as int) }  // --mempercore=8
-        memory = { "${meta.mem_gb + 3} GB" }                               // vmem_gb, where the stage sets none
     }
 }
 ```
@@ -359,8 +360,6 @@ aws omics start-run --workflow-id "$WF" --role-arn <role ARN> \
 - A directory input is an `s3://` prefix ending in `/`.
 - Outputs land at `<output-uri>/<run-id>/`: `pipeline_outs.json` and `mrp`'s
   `outs/` tree.
-- HealthOmics grants whole GiB, so a task's memory is its request rounded up;
-  the stage still sees its request in `_jobinfo`.
 
 ## Parameters
 
@@ -400,6 +399,7 @@ loads it at launch; PLAN does the type checks.
 | Parameter | Default | Effect |
 |---|---|---|
 | `--mro2nf_overrides <file>` | none | `mrp`'s `--overrides` file ([below](#mrp---overrides)) |
+| `--mro2nf_localcores <n>`, `--mro2nf_localmem <GB>` | the host's cpus, 90% of its memory | `mrp`'s `--localcores` and `--localmem`, on `standard` and `docker` ([below](#how-a-job-is-sized)) |
 | `--mro2nf_monitor true` | `false` | `mrp`'s `--monitor`: `mrjob` kills a job over its memory request |
 | `--mro2nf_profile <mode>` | `disable` | `mrp`'s `--profile`: `cpu`, `line`, `mem`, `perf`, `pyflame` or `pyspy` profiles each job an overrides key does not ([below](#mrp---overrides)) |
 | `--mro2nf_confine true` | `false` | fail a task whose output resolves outside its work directory, instead of copying it in; the container profiles set it |
@@ -435,9 +435,12 @@ params.job_resources = [highmem: '--partition=highmem']
 ### How a job is sized
 
 Each job is granted its request as `mrp` grants it in the jobmode the profile
-runs as. The task requests the grant (`cpus` rounded up, `memory`), and the
-stage sees it in `_jobinfo`, `__threads`, `__mem_gb`, `__vmem_gb` and `mrp`'s
-thread variables such as `OMP_NUM_THREADS`.
+runs as. The stage sees the grant in `_jobinfo`, `__threads`, `__mem_gb`,
+`__vmem_gb` and `mrp`'s thread variables such as `OMP_NUM_THREADS`. The task
+requests its threads rounded up, and its memory exactly on `standard` and
+`docker`. Elsewhere it requests memory as `mrp`'s job templates do: rounded up
+to whole GB, or on `lsf` to whole MB, and on `sge`, `pbs` and `pbspro` the
+larger of `mem_gb` and `vmem_gb`.
 
 | Profiles | Granted as `mrp`'s | Rule |
 |---|---|---|
@@ -445,11 +448,17 @@ thread variables such as `OMP_NUM_THREADS`.
 | grid, `awsbatch`, `healthomics` | cluster jobmode | a negative request gets its magnitude, threads round up, nothing is capped |
 
 Unset, a job gets 1 thread, 1 GB, and `vmem_gb` 3 GB above its memory. A
-split's chunks and join get the resources the split returned for them. To
-grant from another pool, as `mrp --localcores=8 --localmem=32` does:
+split's chunks and join get the resources the split returned for them.
+
+On `standard` and `docker`, `--mro2nf_localcores 8 --mro2nf_localmem 32` sets the
+pool, as `mrp --localcores=8 --localmem=32` does: the most one job gets, and the
+most the jobs running at once use. Pass them on the command line or in a
+`-params-file`; a `-c` config is read too late. A config sets the two parts
+itself, and the run warns if they differ:
 
 ```groovy
-process.resourceLimits = [cpus: 8, memory: 32.GB]
+process.resourceLimits = [cpus: 8, memory: 32.GB]   // the most one job gets
+executor { cpus = 8; memory = 32.GB }               // the most running at once
 ```
 
 Under a cgroup quota, Nextflow counts the quota's cpus where `mrp` counts every
@@ -715,7 +724,7 @@ Settings marked `-c` go in a config passed with `nextflow run -c <file>`.
 |---|---|
 | pipestance name | `--mro2nf_psid <id>` |
 | `--jobmode` | `-profile` |
-| `--localcores`, `--localmem` | `-c`: `process.resourceLimits = [cpus: N, memory: <GB>.GB]` |
+| `--localcores=N`, `--localmem=GB` | `--mro2nf_localcores N`, `--mro2nf_localmem GB` |
 | `--maxjobs=N` | `-c`: `executor.queueSize = N` |
 | `--mempercore`, `MRO_ACCOUNT`, a jobmode's template | `-c`: [Coming from an mrp jobmode](#coming-from-an-mrp-jobmode) |
 | `--jobinterval` | `-c`: `executor.submitRateLimit = '<n>/1s'` (one second at least) |
@@ -723,7 +732,7 @@ Settings marked `-c` go in a config passed with `nextflow run -c <file>`.
 | `--monitor` | `--mro2nf_monitor true` |
 | `--autoretry=N` | `-c`: `process.maxRetries = N` |
 | `--psdir` | the launch directory, `-work-dir`, `-output-dir` |
-| `--onfinish` | `-c`: a `workflow.onComplete` handler |
+| `--onfinish=<exec>` | `-c`: `workflow { onComplete = { ['<exec>', workflow.success.toString()].execute().waitFor() } }`, which also runs when the run fails |
 | `--profile=MODE` | `--mro2nf_profile <mode>` |
 | `--inspect`, the UI, `mrstat` | the trace file, `-with-report`, `-with-timeline`, `nextflow log` |
 | `mro graph` | `nextflow run main.nf -with-dag dag.html` |
@@ -747,6 +756,8 @@ work/ab/cdef…/
 
 The metadata directory holds what `mrp` writes for the job: `_args`,
 `_jobinfo`, `_outs`, `_stdout`, `_stderr`, `_log`, and `_errors` or `_assert`.
+Its `tmp/`, the job's `$TMPDIR`, is removed when a main or join job succeeds, as
+`mrp` does before the next stage starts, and kept when the job fails.
 
 On `awsbatch` the work directory is on S3, and Nextflow uploads a task's
 outputs only when it succeeds. A failed task keeps `.command.sh`,
@@ -769,7 +780,9 @@ mv chnk0 chnk0.failed        # or split/, chnk<N>/, join/
 bash .command.run
 ```
 
-Then run the pipeline with `-resume`, which runs the failed task again itself.
+Then run the pipeline with `-resume`, which runs the failed task again itself,
+with the fixed code. If tasks that succeeded run that code too, leave out
+`-resume`: it would keep their old outputs.
 
 ### Error messages
 
@@ -787,7 +800,7 @@ Then run the pipeline with `-resume`, which runs the failed task again itself.
 | `a container profile runs every task in params.mro2nf_image` | pass `--mro2nf_image` |
 | `which Nextflow's task stage-in script leaves unquoted` | rename the directory or file ([File names Nextflow cannot stage](#file-names-nextflow-cannot-stage)) |
 | `aws.batch.volumes does not mount <dir>, the value of mro2nf_s3_mount` | pass `--mro2nf_s3_mount` on the command line, or set both in the `-c` config |
-| `Process requirement exceeds available memory` (or `CPUs`) | set `process.resourceLimits` no larger than the executor's `cpus` and `memory` |
+| `Process requirement exceeds available memory` (or `CPUs`) | set the pool with `--mro2nf_localcores` and `--mro2nf_localmem`, or `process.resourceLimits` no larger than the executor's `cpus` and `memory` |
 
 ## Upgrading
 

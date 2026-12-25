@@ -17,7 +17,7 @@ import (
 // (postedOutputs) output by output: one that holds no file and is small
 // (valueRecord) as a record in the spec's Values file, which the driver
 // carries as a value, and any other as a stamped bundle under the spec's
-// Fields dir, <output>/, holding that output's value and only its files,
+// Fields dir, <output>/ (PathName), holding that output's value and only its files,
 // but those it names by reference, whose records the spec's FieldRefs file
 // receives.
 func (g *Graph) writeFields(in Instance, s *stagedStore, spec PostSpec) error {
@@ -58,7 +58,7 @@ func (g *Graph) writeFields(in Instance, s *stagedStore, spec PostSpec) error {
 			continue
 		}
 
-		fd := filepath.Join(spec.Fields, p.Id)
+		fd := filepath.Join(spec.Fields, PathName(p.Id))
 
 		if err := stampPosted(fd, in); err != nil {
 			return err

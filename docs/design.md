@@ -51,9 +51,12 @@ flowchart LR
 know the invocation. [`Source.Witness`](../internal/cg/source.go) compiles a
 made-up one: every collection two elements long, nested ones of different
 lengths, every bool `false`, nothing null. Its call graph holds every node and
-fork root a real invocation can have. Variants (one input null, one bool true,
-uniform nested lengths) add the shapes Martian builds only for such values
-(`Topology.withVariant`). At run time PLAN checks the real invocation fits
+fork root a real invocation can have. Variants add the shapes Martian builds
+only for some values ([`addVariants`](../internal/cg/variants.go)): one input
+null, one flag true, uniform nested lengths, and for each distinct set of gates,
+every input at once that leaves those gates alone. The last finds a stage that
+drops a fork root only when several flags are true, without compiling each
+combination of flags. At run time PLAN checks the real invocation fits
 ([`Topology.Covers`](../internal/cg/topology.go)).
 
 **Topology.** [`Graph.Topology`](../internal/cg/topology.go) reduces the call

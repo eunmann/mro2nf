@@ -420,6 +420,10 @@ var mrpDiffCases = []mrpDiffCase{
 	// #217: a split phase creates a custom-filetype file and returns it as a
 	// per-chunk arg the JOIN reads.
 	{name: "split_chunk_file"},
+	// A path into a job's tmp dir, which mrp removes once the job is done.
+	{name: "tmp_dir_out", cloud: true},
+	// Partner elements and an output whose names no file can have.
+	{name: "long_names", cloud: true},
 	// A chunk def over a file input of the stage itself: its main reads the
 	// split's file, from the split's bundle and from a copy of it.
 	{name: "chunk_overrides_input", cloud: true},
@@ -737,6 +741,9 @@ var mrpDiffCases = []mrpDiffCase{
 	// job does, and serves the rest.
 	{name: "witness_flag_disables"},
 	{name: "witness_drops_outer"},
+	// Readers of several gated stages, forked on fewer roots only once every
+	// stage they read is disabled.
+	{name: "witness_flag_sets"},
 	// #621: invocations whose roots and reads the witness's variants hold:
 	// a null source that leaves a gated map call no fork (null_gated, with
 	// the gate off and on), samples of one length whose merge Martian

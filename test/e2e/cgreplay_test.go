@@ -825,7 +825,7 @@ func (rp *cgReplay) selected(pi postedInstance, fields []string) []string {
 	}
 
 	return slices.DeleteFunc(append(dirs, rp.records(pi.outsValues)...), func(item string) bool {
-		return fields != nil && !slices.Contains(fields, itemName(item))
+		return fields != nil && !slices.ContainsFunc(fields, func(f string) bool { return itemName(item) == f || itemName(item) == cg.PathName(f) })
 	})
 }
 
@@ -1018,8 +1018,8 @@ func (rp *cgReplay) readNodeOverrides(work string) {
 
 	for line := range strings.SplitSeq(text, "\n") {
 		f := strings.Split(line, " ")
-		if len(f) != 9 {
-			rp.t.Fatalf("nodes line %q: want fqid, digest, off, disabled keys, cpus, memory, overrides, collapsed roots and disabled key roots", line)
+		if len(f) != 10 {
+			rp.t.Fatalf("nodes line %q: want fqid, digest, off, disabled keys, cpus, memory, overrides, collapsed roots, disabled key roots and vmem", line)
 		}
 
 		if f[6] != "-" {

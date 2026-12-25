@@ -699,7 +699,7 @@ func TestEmitSizesNodesUnderOverrides(t *testing.T) {
 		"stage.nf": {
 			"${cmd} -overrides overrides.json",
 			"[k[next], k, fs, es, planned(c, meta, r), r[1] == '1'",
-			"cpus: d[3] as int, mem_gb: d[4] as double, overrides: d[5] == '-' ? '' : d[5], special: meta.special, digest: d[0]]",
+			"cpus: d[3] as int, mem_gb: d[4] as double, vmem_gb: d[8] as double, overrides: d[5] == '-' ? '' : d[5], special: meta.special, digest: d[0]]",
 		},
 	} {
 		for _, want := range wants {
@@ -729,7 +729,7 @@ func TestEmitRetriesWhatMrpRetries(t *testing.T) {
 		}
 	}
 
-	if n := strings.Count(stageModule, `memory { "${meta.mem_gb} GB" }`); n != 4 || strings.Contains(stageModule, "attempt") {
+	if n := strings.Count(stageModule, `memory { requested(task, meta) }`); n != 4 || strings.Contains(stageModule, "attempt") {
 		t.Errorf("stage.nf sizes %d of its 4 stage processes by their job's memory alone, or by the attempt", n)
 	}
 }
@@ -1007,7 +1007,7 @@ func TestEmitGatesBySet(t *testing.T) {
 	mains := wiringMains()
 
 	for name, want := range map[string]string{
-		"NODES":   "[(f[0]): [f[1], f[2], f[3].tokenize(',').toSet()] + f.subList(4, 8) + [f[8] == '-' ? [] : f[8].tokenize(',').collect { x -> x as int }]]",
+		"NODES":   "[(f[0]): [f[1], f[2], f[3].tokenize(',').toSet()] + f.subList(4, 8) + [f[8] == '-' ? [] : f[8].tokenize(',').collect { x -> x as int }, f[9]]]",
 		"GATE":    "r[1] == '1' || r[2].contains(k[r[7]].join('.'))",
 		"GATES":   "posted.map { v -> [v[0], v[7].tokenize(' ').toSet()] }.mix(skip.map { v -> [v[1], [].toSet()] })",
 		"ENABLED": "skip: disabled(v, gates)",

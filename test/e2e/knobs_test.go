@@ -238,6 +238,105 @@ func TestLocalPoolWithoutLimitsFails(t *testing.T) {
 	}
 }
 
+// localPoolCases are launches of a map of forks of one cpu each: the most
+// that ran at once, 0 for any number, and what run.log says of the pool.
+var localPoolCases = map[string]struct {
+	config string
+	args   []string
+	peak   int
+	log    string
+	fails  bool
+}{
+	"params":      {args: []string{"--mro2nf_localcores", "2", "--mro2nf_localmem", "8"}, peak: 2},
+	"params file": {args: []string{"-params-file", "pool.json"}, peak: 2},
+	"both in -c":  {config: "process.resourceLimits = [cpus: 2, memory: 8.GB]\nexecutor { cpus = 2; memory = 8.GB }\n", peak: 2},
+	"limits only": {config: "process.resourceLimits = [cpus: 2, memory: 8.GB]\n", log: "process.resourceLimits caps one task at 2 cpus and 8 GB"},
+	"param in -c": {config: "params.mro2nf_localcores = 2000\n", log: "mro2nf_localcores or mro2nf_localmem is set in a -c config", fails: true},
+}
+
+// TestLocalPoolIsShared: --mro2nf_localcores and --mro2nf_localmem bound
+// what the tasks running at once use, as mrp's --localcores and --localmem
+// do, not only what each asks for. process.resourceLimits alone bounds each
+// task only, which the run says, and the params set where no profile reads
+// them fail it before any task.
+func TestLocalPoolIsShared(t *testing.T) {
+	t.Parallel()
+
+	requireTools(t, "nextflow", "java", "python3")
+
+	for name, tc := range localPoolCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			proj := transpile(t, "jitter_wide")
+			if err := os.WriteFile(filepath.Join(proj, "pool.json"), []byte(`{"mro2nf_localcores": 2, "mro2nf_localmem": 8}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			overlay := writeOverlay(t, proj, "trace.raw = true\ntrace.fields = 'name,start,complete'\n"+tc.config)
+
+			err := runNextflowAllowingFailedAttempts(t, proj, append([]string{"-c", overlay, "-with-trace", "pool-trace.txt"}, tc.args...)...)
+			if (err != nil) != tc.fails {
+				t.Fatalf("run failed %t (%v), want %t", err != nil, err, tc.fails)
+			}
+
+			raw, err := os.ReadFile(filepath.Join(proj, "run.log"))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if says := strings.Contains(string(raw), "mro2nf_localcores"); says != (tc.log != "") || !strings.Contains(string(raw), tc.log) {
+				t.Errorf("run.log says of the pool %t, want %q:\n%s", says, tc.log, raw)
+			}
+
+			if tc.peak == 0 {
+				return
+			}
+
+			if peak := peakTasks(t, filepath.Join(proj, "pool-trace.txt")); peak != tc.peak {
+				t.Errorf("%d tasks ran at once, want %d", peak, tc.peak)
+			}
+		})
+	}
+}
+
+// peakTasks is the most tasks of the raw trace at path that ran at once.
+func peakTasks(t *testing.T, path string) int {
+	t.Helper()
+
+	type event struct{ at, change int }
+
+	rows := readTraceColumns(t, path, "start", "complete")
+	events := make([]event, 0, 2*len(rows))
+
+	for _, row := range rows {
+		for i, change := range []int{1, -1} {
+			at, err := strconv.Atoi(row[i])
+			if err != nil {
+				t.Fatalf("trace time: %v", err)
+			}
+
+			events = append(events, event{at, change})
+		}
+	}
+
+	slices.SortFunc(events, func(a, b event) int {
+		if a.at != b.at {
+			return a.at - b.at
+		}
+
+		return a.change - b.change
+	})
+
+	now, peak := 0, 0
+	for _, e := range events {
+		now += e.change
+		peak = max(peak, now)
+	}
+
+	return peak
+}
+
 // TestGridProfilesResolve: each grid profile a project advertises parses
 // under `nextflow config`, selects its scheduler, reads head-node inputs in
 // place, and grants jobs as mrp's cluster job managers do, with no local

@@ -72,7 +72,7 @@ func partnerSource(sp *syntax.SplitExp) (*syntax.RefExp, *syntax.RefExp, bool) {
 
 // PartnerDir names the dir of root's partner elements of node's output, in
 // node's posted forks.
-func PartnerDir(root, node, output string) string { return root + "@" + node + "." + output }
+func PartnerDir(root, node, output string) string { return PathName(root + "@" + node + "." + output) }
 
 func (p partner) dir() string { return PartnerDir(p.root.Fqid, p.ref.Id, p.ref.OutputId) }
 

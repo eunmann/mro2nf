@@ -201,8 +201,34 @@ def pool(task, Boolean local) {
     if (!lim.cpus || !lim.memory) {
         error('params.mro2nf_local_jobs grants each job from process.resourceLimits, which sets no cpus or memory')
     }
-    def mem = (lim.memory instanceof nextflow.util.MemoryUnit) ? lim.memory : nextflow.util.MemoryUnit.of(lim.memory.toString())
-    return " -local-cores ${lim.cpus as int} -local-mem-gb ${Math.max(1L, mem.toGiga())}"
+    return " -local-cores ${lim.cpus as int} -local-mem-gb ${Math.max(1L, memoryOf(lim.memory).toGiga())}"
+}
+
+// memoryOf is a memory setting, a MemoryUnit or its text, as a MemoryUnit.
+def memoryOf(setting) {
+    return (setting instanceof nextflow.util.MemoryUnit) ? setting : nextflow.util.MemoryUnit.of(setting.toString())
+}
+
+// checkPool compares, for a run whose jobs are granted from a local pool,
+// what one task is clamped to, process.resourceLimits, with what the tasks
+// running at once share, the local executor's cpus and memory. A -c config
+// is read after the profile that sets both, so one that sets the clamp
+// leaves the pool the host's, which the run warns of; and one that sets the
+// params cores and mem sets neither, which fails the run.
+def checkPool(Boolean local, cores, mem) {
+    def conf = nextflow.Global.session.config
+    def lim = conf.navigate('process.resourceLimits')
+    if (!local || !(lim instanceof Map) || !lim.cpus || !lim.memory) {
+        return
+    }
+    def cpus = [lim.cpus as int, (conf.navigate('executor.$local.cpus') ?: conf.navigate('executor.cpus') ?: nextflow.util.SysHelper.getAvailCpus()) as int]
+    def memory = [memoryOf(lim.memory), memoryOf(conf.navigate('executor.$local.memory') ?: conf.navigate('executor.memory') ?: nextflow.util.SysHelper.getAvailMemory())]
+    if ((cores && !((cores as int) in cpus)) || (mem && !(memoryOf("${mem} GB") in memory))) {
+        error('mro2nf_localcores or mro2nf_localmem is set in a -c config, which is read after the profile that uses it: set it on the command line or in a -params-file')
+    }
+    if (cpus[0] != cpus[1] || memory[0] != memory[1]) {
+        log.warn("process.resourceLimits caps one task at ${cpus[0]} cpus and ${memory[0]}, and executor.cpus and executor.memory let the tasks running at once use ${cpus[1]} cpus and ${memory[1]}: mrp's --localcores and --localmem set both, as --mro2nf_localcores and --mro2nf_localmem do")
+    }
 }
 
 // mreStage runs the task's phase through mre stage, under the launch
@@ -250,15 +276,33 @@ def postFlags() {
 }
 
 // resources reads the table a split writes (mre stage -phase split): per
-// chunk, by its name, and for the join, the cpus, memory and special its
+// chunk, by its name, and for the join, the cpus, memory, vmem and special its
 // job is scheduled with, those its _jobinfo records. The table is a file
 // the driver reads, not an eval output, which Nextflow joins line by line
 // in time quadratic in the chunks.
 def resources(Path table) {
     return table.readLines().collectEntries { l ->
-        def f = l.split('\t', 4)
-        [(f[0]): [cpus: f[1] as int, mem_gb: f[2] as double, special: f[3]]]
+        def f = l.split('\t', 5)
+        [(f[0]): [cpus: f[1] as int, mem_gb: f[2] as double, vmem_gb: f[3] as double, special: f[4]]]
     }
+}
+
+// requested is the memory a stage task asks its executor for. A job granted
+// from a local pool takes its grant. Elsewhere it is what mrp's cluster job
+// managers put in a job's template (core/jobmanager_remote.go:197, :237):
+// whole GB, rounded up, of vmem_gb where the jobmode sets mem_is_vmem and it
+// is the larger (jobmanagers/config.json), and on LSF whole MB. HealthOmics
+// gives a task whole GiB too, but rounds a fraction down, and refuses 0. The
+// job sees what it was granted, whatever its task asks for.
+def requested(task, Map meta) {
+    if (meta.run.local_jobs) {
+        return "${meta.mem_gb} GB"
+    }
+    if (task.executor == 'lsf') {
+        return "${Math.ceil(meta.mem_gb * 1024) as long} MB"
+    }
+    def gb = (task.executor in ['sge', 'pbs', 'pbspro']) ? Math.max(meta.mem_gb, meta.vmem_gb) : meta.mem_gb
+    return "${Math.ceil(gb) as long} GB"
 }
 
 // checkPath fails the run if path, what tasks stage files from, holds a
@@ -302,7 +346,7 @@ def schedulerOptions(task, Map meta, mapped) {
 process STAGE {
     tag "${meta.node} ${key.join('.')}"
     cpus { meta.cpus }
-    memory { "${meta.mem_gb} GB" }
+    memory { requested(task, meta) }
     clusterOptions { schedulerOptions(task, meta, params.job_resources[meta.special]) }
 
     input:
@@ -324,7 +368,7 @@ process STAGE {
 process STAGE_SPLIT {
     tag "${meta.node} ${key.join('.')}"
     cpus { meta.cpus }
-    memory { "${meta.mem_gb} GB" }
+    memory { requested(task, meta) }
     clusterOptions { schedulerOptions(task, meta, params.job_resources[meta.special]) }
 
     input:
@@ -346,7 +390,7 @@ process STAGE_SPLIT {
 process STAGE_MAIN {
     tag "${meta.node} ${key.join('.')} ${name}"
     cpus { meta.cpus }
-    memory { "${meta.mem_gb} GB" }
+    memory { requested(task, meta) }
     clusterOptions { schedulerOptions(task, meta, params.job_resources[meta.special]) }
 
     // The chunk is staged below chunk/: the job's metadata dir is named as
@@ -370,7 +414,7 @@ process STAGE_MAIN {
 process STAGE_JOIN {
     tag "${meta.node} ${key.join('.')}"
     cpus { meta.cpus }
-    memory { "${meta.mem_gb} GB" }
+    memory { requested(task, meta) }
     clusterOptions { schedulerOptions(task, meta, params.job_resources[meta.special]) }
 
     input:
@@ -510,16 +554,16 @@ workflow CALL {
 // PLAN's records, as the driver reads them. NODES maps each node to its
 // digest, its off flag, the set of its statically disabled fork keys, the
 // cpus and memory its first task is scheduled with, its own overrides, the
-// positions of its collapsed roots and the positions of the roots its
-// disabled keys are over, paired with the meta every task shares, so a
-// node reads both from one channel.
+// positions of its collapsed roots, the positions of the roots its disabled
+// keys are over and the vmem of its first task, paired with the meta every
+// task shares, so a node reads both from one channel.
 workflow NODES {
     take:
     nodes
     shared
 
     main:
-    out = nodes.combine(shared).map { s, c -> [s.readLines().collectEntries { l -> def f = l.tokenize(' '); [(f[0]): [f[1], f[2], f[3].tokenize(',').toSet()] + f.subList(4, 8) + [f[8] == '-' ? [] : f[8].tokenize(',').collect { x -> x as int }]] }, c] }
+    out = nodes.combine(shared).map { s, c -> [s.readLines().collectEntries { l -> def f = l.tokenize(' '); [(f[0]): [f[1], f[2], f[3].tokenize(',').toSet()] + f.subList(4, 8) + [f[8] == '-' ? [] : f[8].tokenize(',').collect { x -> x as int }, f[9]]] }, c] }
     emit:
     out
 }
@@ -972,7 +1016,7 @@ def needed(List k, List patterns) {
 // with and the overrides file of its own its jobs resolve theirs under,
 // both under the run's overrides.
 def planned(Map shared, Map meta, List d) {
-    return shared + [node: meta.node, cpus: d[3] as int, mem_gb: d[4] as double, overrides: d[5] == '-' ? '' : d[5], special: meta.special, digest: d[0]]
+    return shared + [node: meta.node, cpus: d[3] as int, mem_gb: d[4] as double, vmem_gb: d[8] as double, overrides: d[5] == '-' ? '' : d[5], special: meta.special, digest: d[0]]
 }
 
 // inputOf is instance v as a stage process takes it, with the meta GATE

@@ -326,6 +326,45 @@ func TestOutcomes(t *testing.T) {
 	}
 }
 
+// TestTempDirRemoved: a completed job's tmp dir is gone, as mrp removes it
+// before a reader starts (core/storage.go:751 cleanChunkTemp, :850
+// cleanJoinTemp), and a failed job's stays (:128 partialVdrKill). A
+// completed split's stays too: mrp removes it only as the join starts, so a
+// chunk may read it.
+func TestTempDirRemoved(t *testing.T) {
+	const touch = `touch "$TMPDIR/scratch"; `
+
+	held := func(r Runtime, sub string) bool {
+		_, err := os.Stat(filepath.Join(r.Work, sub, "tmp", "scratch"))
+
+		return err == nil
+	}
+
+	for _, tc := range []struct {
+		body string
+		want bool
+	}{{touch + `touch "$meta/_complete"`, false}, {touch + `printf 'Traceback' > "$meta/_errors"`, true}} {
+		s, inv := stage(t, "file_min", "FP.WRITE", tc.body)
+		r := runtime(t, inv)
+
+		_, err := r.Main(context.Background(), Instance{Stage: s, ForkID: "fork0"}, core.LazyArgumentMap{}, Unsplit())
+		if got := held(r, "chnk0"); (err != nil) != tc.want || got != tc.want {
+			t.Errorf("job %q: error %v, tmp held %t, want %t", tc.body, err, got, tc.want)
+		}
+	}
+
+	s, inv := stage(t, "file_min", "FP.WRITE", touch+`echo '{"chunks": []}' > "$meta/_stage_defs"; touch "$meta/_complete"`)
+	r := runtime(t, inv)
+
+	if _, err := r.Split(context.Background(), Instance{Stage: s, ForkID: "fork0"}, core.LazyArgumentMap{}); err != nil {
+		t.Fatal(err)
+	}
+
+	if !held(r, PhaseSplit) {
+		t.Error("the split's tmp is gone, where a chunk may read it")
+	}
+}
+
 // TestStageMessagesReachStderr: each alarm line a job writes reaches mre's
 // stderr under the job's name, which mrp prints when the run ends, and so do
 // a failed job's log and last progress message, but not a completed one's.

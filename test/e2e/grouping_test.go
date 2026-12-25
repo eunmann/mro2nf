@@ -55,7 +55,7 @@ workflow {
 workflow {
     def n = params.n as int
     def res = file('resources.tsv')
-    res.text = (0..<n).collect { i -> "chnk${i}\t1\t1\t\n" }.join('')
+    res.text = (0..<n).collect { i -> "chnk${i}\t1\t1\t4\t\n" }.join('')
     def refs = file('chunk_refs')
     refs.text = ''
     def cs = (0..<n).collect { i -> file("w/chunks/chnk${i}") }

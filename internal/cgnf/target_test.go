@@ -79,21 +79,19 @@ func checkContains(t *testing.T, tree map[string]string, name string, wants ...s
 }
 
 // TestEmitHealthOmicsRoundsMemoryUp: HealthOmics gives a task whole GiB,
-// rounding down and refusing 0, so only its profile asks for mrp's request
-// rounded up to a whole GiB, at least 1, through a selector that outranks the
-// stage modules' memory directive. AWS Batch and the grid take it exactly.
+// rounding down and refusing 0, so a stage asks for mrp's request rounded up,
+// as mrp's cluster job managers write it (TestGridRoundsMemoryAsMrp), and no
+// profile's config sets another.
 func TestEmitHealthOmicsRoundsMemoryUp(t *testing.T) {
 	tree := readTree(t, emitFixture(t, "diamond_min"))
 
-	rule := `withName: '.*' {
-        memory = { meta.mem_gb == null ? null : "${Math.max(1L, Math.ceil(meta.mem_gb as double) as long)} GB" }`
-	if !strings.Contains(tree["conf/healthomics.config"], rule) {
-		t.Errorf("conf/healthomics.config lacks the round-up rule %q:\n%s", rule, tree["conf/healthomics.config"])
+	if want := `return "${Math.ceil(gb) as long} GB"`; !strings.Contains(stageModule, want) {
+		t.Errorf("stage.nf's memory request lacks %q", want)
 	}
 
-	for _, f := range []string{"nextflow.config", "conf/container.config"} {
-		if strings.Contains(tree[f], "Math.ceil") {
-			t.Errorf("%s rounds memory up, which reaches profiles other than healthomics:\n%s", f, tree[f])
+	for _, f := range []string{"nextflow.config", "conf/base.config", "conf/container.config", "conf/healthomics.config"} {
+		if strings.Contains(tree[f], "meta.mem_gb") {
+			t.Errorf("%s sizes a stage's memory over stage.nf's:\n%s", f, tree[f])
 		}
 	}
 }
@@ -505,16 +503,21 @@ func TestDockerProfileRunsAsInvokingUser(t *testing.T) {
 
 // TestLocalProfilesGrantFromThePool: the profiles that run every task on
 // one host, standard and docker, grant each job from the pool their
-// process.resourceLimits clamp a task to, the host's cpus and 90% of its
-// memory as mrp's local job manager defaults to; every other profile
-// grants it as mrp's cluster job managers do (#545). PLAN and every stage
-// task hand mre the pool of their own task.
+// process.resourceLimits clamp a task to and the running tasks share, mrp's
+// --localcores and --localmem, or the host's cpus and 90% of its memory as
+// mrp's local job manager defaults to; every other profile grants it as mrp's
+// cluster job managers do (#545). PLAN and every stage task hand mre the pool
+// of their own task.
 func TestLocalProfilesGrantFromThePool(t *testing.T) {
 	tree := readTree(t, emitFixture(t, "diamond_min"))
 	cfg, base := tree["nextflow.config"], tree["conf/base.config"]
 
 	const (
-		limits = "        process.resourceLimits = [ cpus: nextflow.util.SysHelper.getAvailCpus(), memory: nextflow.util.SysHelper.getAvailMemory() * 0.9 ]\n" +
+		cores  = "(params.mro2nf_localcores ?: nextflow.util.SysHelper.getAvailCpus()) as int"
+		memory = `params.mro2nf_localmem ? "${params.mro2nf_localmem} GB" : nextflow.util.SysHelper.getAvailMemory() * 0.9`
+		limits = "        process.resourceLimits = [ cpus: " + cores + ", memory: " + memory + " ]\n" +
+			"        executor.cpus = " + cores + "\n" +
+			"        executor.memory = " + memory + "\n" +
 			"        params.mro2nf_local_jobs = true\n"
 		off = "params.mro2nf_local_jobs = false\n"
 	)

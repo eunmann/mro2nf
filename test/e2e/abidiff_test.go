@@ -127,6 +127,21 @@ type abiNormalizer struct {
 // with the job's own id.
 var chunkFilesPath = regexp.MustCompile(`/(chnk\d+)(?:-u[0-9a-f]+)?(/files(?:/.*)?)$`)
 
+// jobTempPath matches a path in a main or join job's tmp dir, which each
+// runtime removes once the job completes (internal/job removeTemp).
+var jobTempPath = regexp.MustCompile(`/(join|chnk\d+)(?:-u[0-9a-f]+)?(/tmp/.*)$`)
+
+// jobTempRel is s, a path that does not exist, from the job's own dir on
+// where it is one in a job's tmp dir, and s elsewhere: the two runtimes keep
+// a job's dir at different paths, and both remove its tmp dir.
+func jobTempRel(s string) string {
+	if m := jobTempPath.FindStringSubmatch(s); m != nil {
+		return "<" + m[1] + ">" + m[2]
+	}
+
+	return s
+}
+
 func newABINormalizer(ownFiles []string, file string, rules abiRules) abiNormalizer {
 	n := abiNormalizer{ownFiles: ownFiles, chunkOuts: file == chunkOutsFile}
 
@@ -233,7 +248,8 @@ func (n abiNormalizer) normalizeAllocation(raw []byte) (string, error) {
 
 // path replaces an absolute path that exists with its content identity plus the
 // basename the stage sees, and an absent one under the invocation's own files
-// dir, or a chunk's in _chunk_outs, with its files-relative remainder. Every
+// dir, or a chunk's in _chunk_outs, with its files-relative remainder, and one
+// under a job's tmp dir with its remainder below the job's own dir. Every
 // other string is kept verbatim.
 func (n abiNormalizer) path(s string) (string, error) {
 	if !filepath.IsAbs(s) {
@@ -273,7 +289,7 @@ func (n abiNormalizer) ownFilesRel(s string) string {
 
 	switch {
 	case !own:
-		return s
+		return jobTempRel(s)
 	case rest == "":
 		return "<files>"
 	default:

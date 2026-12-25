@@ -81,6 +81,19 @@ func (r Runtime) newJob(in Instance, shell, sub string) (*job, error) {
 	}, nil
 }
 
+// removeTemp removes the tmp dir of a completed main or join job, as mrp
+// does before a reader starts (core/storage.go:751 cleanChunkTemp, :850
+// cleanJoinTemp), so a path into it that the job returns names nothing. mrp
+// removes a split's only as the join starts (core/stage.go:1171 doJoin), for
+// its chunks may read it, so a split keeps its own. What it cannot remove,
+// such as a file a background child still writes, it reports and leaves, as
+// mrp does.
+func (j *job) removeTemp() {
+	if err := os.RemoveAll(filepath.Join(j.dir, tempDir)); err != nil {
+		fmt.Fprintf(os.Stderr, "mre: remove the tmp dir of %s: %v\n", j.name, err)
+	}
+}
+
 func (j *job) files() string { return j.meta.FilesPath() }
 
 func (j *job) write(name core.MetadataFileName, v any) error {
