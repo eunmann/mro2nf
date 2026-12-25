@@ -1,0 +1,101 @@
+# A map call over the outs a mapped sub-pipeline gathers from a stage that does
+# not read the split: its forks are those of the call the split comes from, a
+# mapped stage itself, and no instance of that stage fixes them.
+
+stage LIST(
+    out int[] values,
+    src py    "stages/list",
+)
+
+stage ADD(
+    in  int x,
+    in  int y,
+    out int sum,
+    src py  "stages/add",
+)
+
+stage TOTAL(
+    in  int[] values,
+    out int   sum,
+    src py    "stages/total",
+)
+
+pipeline BOTH(
+    in  int item,
+    in  int shared,
+    out int item,
+    out int shared,
+)
+{
+    call ADD as ITEM(
+        x = self.item,
+        y = 1,
+    )
+
+    call ADD as SHARED(
+        x = self.shared,
+        y = 1,
+    )
+
+    return (
+        item   = ITEM.sum,
+        shared = SHARED.sum,
+    )
+}
+
+pipeline ROW(
+    in  int   id,
+    in  int[] all,
+    out int   sum,
+)
+{
+    map call ADD(
+        x = split self.all,
+        y = self.id,
+    )
+
+    call TOTAL(
+        values = ADD.sum,
+    )
+
+    return (
+        sum = TOTAL.sum,
+    )
+}
+
+pipeline GATHERED_UNSPLIT(
+    out int[] rows,
+    out int[] items,
+    out int[] direct,
+)
+{
+    call LIST()
+
+    map call ADD as FIRST(
+        x = split LIST.values,
+        y = 1,
+    )
+
+    map call BOTH(
+        item   = split FIRST.sum,
+        shared = 5,
+    )
+
+    map call ADD as DIRECT(
+        x = split BOTH.shared,
+        y = 2,
+    )
+
+    map call ROW(
+        id  = split FIRST.sum,
+        all = BOTH.shared,
+    )
+
+    return (
+        rows   = ROW.sum,
+        items  = BOTH.item,
+        direct = DIRECT.sum,
+    )
+}
+
+call GATHERED_UNSPLIT()

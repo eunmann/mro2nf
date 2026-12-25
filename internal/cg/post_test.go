@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/eunmann/mro2nf/internal/fileio"
 	"github.com/eunmann/mro2nf/internal/shim"
 	"github.com/google/go-cmp/cmp"
+	"github.com/martian-lang/martian/martian/syntax"
 )
 
 // TestForkElementKeys: GEN's post writes one fork element per map key, the
@@ -300,7 +302,7 @@ func stageFileOuts(t *testing.T, f *fixture, n int) string {
 		t.Fatal(err)
 	}
 
-	if err := writeInstance(gen, Instance{Node: "FBS.GEN"}); err != nil {
+	if err := writeInstance(gen, Instance{Node: "FBS.GEN"}, ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -456,15 +458,12 @@ func TestPostCountsForksFromTheSource(t *testing.T) {
 	chain := loadFixture(t, "map_chain_runtime")
 	forks := chain.post(chain.outs("MCR.MAKE", nil, `{"xs":[10,20,30],"m":{"b":2,"a":1}}`))
 
-	for root, want := range map[string]int{"MCR.A": 3, "MCR.B": 3, "MCR.MA": 2, "MCR.MB": 2} {
-		if got := len(elementItems(t, forks, root)); got != want {
-			t.Errorf("MAKE's post wrote %d forks of %s, want %d", got, root, want)
-		}
-	}
-
-	for _, item := range elementItems(t, forks, "MCR.B") {
-		if !filepath.IsAbs(item) || shim.IsBundle(item) {
-			t.Errorf("B's fork %s carries a value; A's outs hold its elements", item)
+	for dir, want := range map[string]int{
+		"MCR.A": 3, "MCR.MA": 2, BareDir("MCR.B"): 3, BareDir("MCR.MB"): 2,
+		"MCR.B": 0, "MCR.MB": 0, BareDir("MCR.A"): 0, BareDir("MCR.MA"): 0,
+	} {
+		if got := len(elementItems(t, forks, dir)); got != want {
+			t.Errorf("MAKE's post wrote %d forks in %s, want %d", got, dir, want)
 		}
 	}
 
@@ -472,7 +471,7 @@ func TestPostCountsForksFromTheSource(t *testing.T) {
 
 	for off, want := range map[string]int{"false": 4, "true": 0} {
 		forks := nested.post(nested.outs("TOP.G_ON", nil, `{"off":`+off+`}`))
-		if got := len(elementItems(t, forks, "TOP.O_LIT.USE")); got != want {
+		if got := len(elementItems(t, forks, BareDir("TOP.O_LIT.USE"))); got != want {
 			t.Errorf("gate off=%s: G_ON's post wrote %d forks of TOP.O_LIT.USE, want %d", off, got, want)
 		}
 	}
@@ -496,7 +495,7 @@ func TestPostReadsTheGateItsCountsEvaluate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	elems := elementItems(t, spec.Forks, "TOP.CONSUME_RUN")
+	elems := elementItems(t, spec.Forks, BareDir("TOP.CONSUME_RUN"))
 	if len(elems) != 2 {
 		t.Fatalf("KEYS's post wrote %d forks of CONSUME_RUN, want 2", len(elems))
 	}
@@ -527,6 +526,94 @@ func TestPostFailsUnderAnOuterForkItDoesNotHold(t *testing.T) {
 		err := f.g.Post(postedSpec(t, f.g, outs, f.next("forks")))
 		if !errors.Is(err, ErrNotStaged) {
 			t.Errorf("post of SRC at INNER fork %d: %v, want %v", i, err, ErrNotStaged)
+		}
+	}
+}
+
+// TestSplitOfABareReference: a split whose source is a bare reference, which
+// tells no kind of collection, is read as elements of the type its reader
+// takes, a string, a file and an array alike.
+func TestSplitOfABareReference(t *testing.T) {
+	g := loadFixture(t, "gated_split_source").g
+
+	for call, want := range map[string]string{"NAMES": "string", "FILES": "txt[]", "KEYED": "txt"} {
+		st, err := g.Stage("GATED_SPLIT_SOURCE." + call)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var got []string
+
+		for _, b := range g.typedBindings(st) {
+			g.elementSplits(st, b.exp, func(sp *syntax.SplitExp) {
+				typ, err := g.readAs(st, sp)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				got = append(got, typeName(typ))
+			})
+		}
+
+		if d := cmp.Diff([]string{want}, got); d != "" {
+			t.Errorf("types %s's elements are read as (-want +got):\n%s", call, d)
+		}
+	}
+}
+
+// TestReadOfAGatedChain: a stage that gathers SUM's forks, which come from
+// what KEEP's return, reads the count of KEEP's too, by which mrp numbers
+// SUM's where a gate disables both.
+func TestReadOfAGatedChain(t *testing.T) {
+	g := loadFixture(t, "gated_row_chain").g
+
+	st, err := g.Stage("GATED_ROW_CHAIN.READ")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	keep := CountNode("GATED_ROW_CHAIN.ROW.KEEP")
+	if reads := g.nodeReads(st); !slices.ContainsFunc(reads, func(r Read) bool { return r.Node == keep }) {
+		t.Errorf("READ reads no %s: %+v", keep, reads)
+	}
+}
+
+// TestPostOfAGatedSiblingRow: of a call a gate can disable, each instance of
+// the mapped stage whose outs are its rows writes the forks of its own row
+// alone, each row's by one instance; and a fork the gate leaves on fails
+// before its stage runs, as mrp fails resolving its forks.
+func TestPostOfAGatedSiblingRow(t *testing.T) {
+	const stage, use = "GATED_SIBLING_ROWS.ROWS", "GATED_SIBLING_ROWS.ROW.USE"
+
+	f := loadFixture(t, "gated_sibling_rows")
+	rows := []int{2, 0, 3}
+	files := t.TempDir()
+
+	wrote := make([][]string, len(rows))
+	forks := make([]string, len(rows))
+
+	for i, n := range rows {
+		names := make([]string, n)
+		for j := range names {
+			names[j] = strconv.Quote(writeFileOf(t, filepath.Join(files, fmt.Sprintf("%d_%d.txt", i, j)), "x"))
+		}
+
+		outs := f.outs(stage, Fork{f.part(stage, ArrayIndex(i))}, `{"fs":[`+strings.Join(names, ",")+`]}`)
+		forks[i] = f.post(outs)
+		wrote[i] = itemNames(elementItems(t, forks[i], use))
+	}
+
+	want := [][]string{{"0000.0000", "0000.0001"}, {}, {"0002.0000", "0002.0001", "0002.0002"}}
+	if d := cmp.Diff(want, wrote); d != "" {
+		t.Errorf("USE's forks each instance of ROWS writes (-want +got):\n%s", d)
+	}
+
+	for off, want := range map[string]error{"true": nil, "false": errShape} {
+		gate := f.outs("GATED_SIBLING_ROWS.GATE", nil, `{"off":`+off+`}`)
+		spec := withItems(ArgsSpec{Node: use, Out: f.next("args")}, append(elementItems(t, forks[0], use)[:1], gate)...)
+
+		if in, _, err := f.g.WriteArgs(spec); !errors.Is(err, want) || in.Disabled != (want == nil) {
+			t.Errorf("USE with its gate %s: disabled %v, %v, want %v", off, in.Disabled, err, want)
 		}
 	}
 }

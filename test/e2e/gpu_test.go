@@ -54,7 +54,7 @@ workflow {
 		t.Fatal(err)
 	}
 
-	table := "chnk0\t2\t1\tgpu:2\nchnk1\t1\t1\tgpu\nchnk2\t1\t1\thighmem\njoin\t1\t3\tgpu:3\n"
+	table := "chnk0\t2\t1\t4\tgpu:2\nchnk1\t1\t1\t4\tgpu\nchnk2\t1\t1\t4\thighmem\njoin\t1\t3\t6\tgpu:3\n"
 	if err := os.WriteFile(filepath.Join(proj, "resources.tsv"), []byte(table), 0o644); err != nil {
 		t.Fatal(err)
 	}

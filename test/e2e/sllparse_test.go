@@ -27,7 +27,7 @@ func assertParsesFast(t *testing.T, parent string, projects []string) {
 
 	scripts := []string{guard, filepath.Join(parent, projects[0], "stage.nf")} // every project's stage.nf is the same
 	for _, proj := range projects {
-		modules, err := filepath.Glob(filepath.Join(parent, proj, "subworkflows", "*.nf"))
+		modules, err := subworkflowModules(filepath.Join(parent, proj))
 		if err != nil {
 			t.Fatal(err)
 		}

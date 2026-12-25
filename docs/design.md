@@ -51,9 +51,12 @@ flowchart LR
 know the invocation. [`Source.Witness`](../internal/cg/source.go) compiles a
 made-up one: every collection two elements long, nested ones of different
 lengths, every bool `false`, nothing null. Its call graph holds every node and
-fork root a real invocation can have. Variants (one input null, one bool true,
-uniform nested lengths) add the shapes Martian builds only for such values
-(`Topology.withVariant`). At run time PLAN checks the real invocation fits
+fork root a real invocation can have. Variants add the shapes Martian builds
+only for some values ([`addVariants`](../internal/cg/variants.go)): one input
+null, one flag true, uniform nested lengths, and for each distinct set of gates,
+every input at once that leaves those gates alone. The last finds a stage that
+drops a fork root only when several flags are true, without compiling each
+combination of flags. At run time PLAN checks the real invocation fits
 ([`Topology.Covers`](../internal/cg/topology.go)).
 
 **Topology.** [`Graph.Topology`](../internal/cg/topology.go) reduces the call
@@ -80,12 +83,24 @@ exchange, such as a fork whose count reads two stages, fail the transpile.
 - `stage.nf`, a fixed module ([`assets/stage.nf`](../internal/cgnf/assets/stage.nf)):
   the processes `STAGE`, `STAGE_SPLIT`, `STAGE_MAIN`, `STAGE_JOIN`, `OUTS`, and
   sub-workflows that wire one node (`GATE`, `READ`, `GATHER`, `CHUNKS`,
-  `JOIN`, …). Each node includes the processes under its own alias, so a
-  `withName:` selector names one stage.
-- `main.nf`: PLAN, a few lines per node, OUTS and the workflow outputs.
-  When a pipeline is too large for one JVM method (64 KiB) or call (255
-  arguments), [`scope.go`](../internal/cgnf/scope.go) cuts the nodes into
-  `subworkflows/W<j>.nf`.
+  `JOIN`, …). Each node includes the processes under its call's name and its
+  phase's.
+- `main.nf`: PLAN, a few lines per node of the entry pipeline, a call per
+  sub-pipeline, OUTS and the workflow outputs. `subworkflows/` holds a workflow
+  per sub-pipeline call, nested as the calls are.
+
+A process's fully qualified name, its workflows' and its own, is part of
+Nextflow's cache key, so it is a function of the Martian path alone
+([`names.go`](../internal/cgnf/names.go)): no node's position, no size and no
+other call may enter it, or an unrelated edit re-runs the stage. The JVM caps a
+workflow at 64 KiB of code and a call at 255 arguments, so a pipeline can
+outgrow one workflow ([`scope.go`](../internal/cgnf/scope.go)). Then its
+processes stay in it and only the wiring between them moves to workflows that
+hold no process ([`unwire.go`](../internal/cgnf/unwire.go)). A pipeline of
+hundreds of direct stage calls outgrows even that and is cut into parts, whose
+names do enter. More than 200 channels pass into a workflow as lists.
+The rest of the project:
+
 - `nextflow.config` and `conf/`: the profiles, the retry policy and the GPU
   rule ([`config.go`](../internal/cgnf/config.go)); `package.sh` for
   HealthOmics ([`healthomics.go`](../internal/cgnf/healthomics.go)).
@@ -126,10 +141,42 @@ the gates each gating stage posted: those of its own fork, or of the fork its
 own is aligned with where a map call splits another's flags. A disabled
 instance runs no task and reads as null downstream, as in Martian's call graph.
 
-**Reads.** An instance gets only the outputs its `_args` read. An output whose
-type holds no file and whose JSON is at most 4 KiB
+**Reads.** An instance gets only what its `_args` read of each upstream: an
+output, or the member of a struct output a reference such as `X.o.member`
+names, at any depth and through arrays, maps and forks
+([`internal/cg/items.go`](../internal/cg/items.go)). Each such item is posted
+on its own, so a reader of one file of a struct stages that file. An item that
+holds no file and whose JSON is at most 4 KiB
 ([`cg.MaxValueBytes`](../internal/cg/values.go)) travels as a value record in
-the channel. Any other is a staged bundle.
+the channel. Any other is a staged bundle. A `string` a reader takes as a file,
+or a struct taken as one with fewer files, is an item of its own, with the
+files that reader takes. All items of a post travel in one channel, so they add
+no edge to Nextflow's graph; the reader's `READ` picks them by name.
+
+**Rows.** A map call over a row of a stage's nested output (`map call USE(f =
+split self.fs)` within a map call over `split ROWS.fss`) reads its element of
+the row, not the row. `ROWS`'s post writes, per fork, the element at its index
+of each collection; the row's own fork without the row, for nodes that do not
+read it; and how many forks each row fixes
+([`internal/cg/counts.go`](../internal/cg/counts.go)). Where nodes take
+different members of an element, a struct, the post writes it once per set of
+members, each with the others null, a file two of them hold only once
+([`internal/cg/members.go`](../internal/cg/members.go)): a call over a row's
+files that also takes the row's id stages none of the other files, whatever
+else reads the row. The launch values can change which members a call takes, so
+PLAN's record of a node names the elements it takes in the run
+(`PlanNode.Takes`), and the driver picks those. `mrp` counts a map
+call's forks by resolving the collection they come from; a stage that gathers
+them is given the count instead, and fails if it has neither the count nor a
+gate that explains why there is none.
+
+Over rows zipped from two stages (`map call ROW(as = split A.xss, bs = split
+B.xss)`), `A` fixes the forks of `ROW` and `B` those of a call over `self.bs`.
+`B` does not wait for `A`, as under `mrp`: its post writes the forks of every
+row it holds, by the row's index, and the driver gives each fork of `ROW` the
+row at its index ([`internal/cg/rowfed.go`](../internal/cg/rowfed.go), `ROWS`
+in `stage.nf`). A row no fork of `ROW` takes is dropped; one `B` lacks fails the
+run, as it does under `mrp`.
 
 **Split stages.** The split task writes chunk definitions and a
 `resources.tsv` that sizes each chunk and the join. Each chunk is a task; the
@@ -140,14 +187,19 @@ count, and fails the run if the count differs.
 skeletons of the bundles the pipeline outs read: paths and records, no file
 bytes. It runs Martian's `Pipestance.PostProcess` over them, writes
 `pipeline_outs.json` and a manifest, and the workflow outputs copy each file
-once, from the task that wrote it.
+once, from the task that wrote it. It is held (`HELD` in `stage.nf`) until
+every instance any node took has posted, whether the outs read that node or
+not, so a failed run publishes nothing, as `mrp` writes no `outs/`.
 
 **Cache keys.** Every stage task keys on the run's call, its node's spec digest
 and resources, the mro2nf build, its staged inputs and value records, and the
 launch parameters its script reads, carried in its `meta` input
 ([`gen.go`](../internal/cgnf/gen.go)). A changed entry value re-runs every
 task, as `mrp` refuses to resume a changed invocation. Every staged list is
-sorted by instance key or chunk name, never completion order.
+sorted by instance key or chunk name, never completion order. A stage process
+emits its small values as `env` outputs, not `eval` ones: Nextflow 26.04 keys a
+task on a number it gives each `eval` output by the modules loaded before it
+([nextflow#7572](https://github.com/nextflow-io/nextflow/issues/7572)).
 
 **Code drift.** A stage task compiles the call over the code at its
 transpile-time path. If its node's spec digest differs from PLAN's, the task
@@ -195,10 +247,10 @@ compiles the call graph once and runs three steps:
    Each job is granted resources as `mrp` grants them in the profile's jobmode
    ([`Runtime.Resources`](../internal/job/resources.go)).
 3. **Post** (a join, or a stage that does not split). It validates the outputs
-   with Martian's `ValidateOutputs` and writes, one by one, only the outputs a
-   reader reads, the fork elements of each root the stage feeds, each with
-   only the files the types its readers take it as hold, and the instances its
-   outputs disable ([`internal/cg/post.go`](../internal/cg/post.go)).
+   with Martian's `ValidateOutputs` and writes, one by one, only the outputs
+   and members of outputs a reader reads, the fork elements of each root the
+   stage feeds, each with only the files the types its readers take it as hold,
+   and the instances its outputs disable ([`internal/cg/post.go`](../internal/cg/post.go)).
 
 ## Moving files
 
@@ -215,15 +267,34 @@ files and records with `mrp`'s modes.
   file reached by several outputs is one file, published as `mrp` publishes it.
 - **References.** A task that passes on a file it staged names it by
   reference, `@mre:ref:<origin>`, instead of copying it. The reader stages it
-  from the producer's work directory, so a file is uploaded once.
+  from the producer's work directory, so a file is uploaded once. A file
+  several chunk definitions name is written in the first and named by
+  reference in the rest, and a job reads a file at one path whichever of its
+  args, chunk definitions and chunk outs name it.
 - **Linked args.** A task links its args' leaves below its args directory
   rather than copying them.
 - **Shapes.** An object store keeps no empty directory or dangling link, and a
   link to a directory that holds it has no finite copy, so a bundle records
   them beside the leaf and each reader restores them.
-- **Confinement.** A stage output that resolves outside the task is copied in,
-  or, under `--mro2nf_confine` and on the container profiles, fails the task.
-  Paths into the pipeline's code and read-only input roots stay paths.
+- **Confinement.** A stage may name in its outputs a file it did not write and
+  was not given, such as a path it read from a config file. Where every task
+  sees the host's files, that file stays the path it is, as under `mrp`. One
+  the stage wrote or linked itself is copied in, as it need not outlive the
+  stage. A change time after the instance's first job began tells it, of the
+  file or of any entry of a directory; the split records that start in the
+  chunks dir its chunks and join stage, so it is in no task's script. Under
+  `--mro2nf_confine` and on the container profiles either fails the task, since
+  another task would not see the path and copying would take in a file the run
+  was not given.
+- **Unwritten outputs.** An output that names nothing stays its path, and is
+  null when published. A bundle lists such leaves, so a stage may pass one on;
+  any other that the task cannot tell from a file out of its sight fails it
+  under `--mro2nf_confine`, as does one in another task's scratch dir on every
+  profile.
+- **Read-only roots.** Paths into the pipeline's code, the S3 mount, an input
+  read in place and the dirs of `--mro2nf_input_roots` stay paths on every
+  profile. PLAN, itself a task, refuses an input root it sees no file under, so
+  a root one profile does not mount fails at the run's start.
 
 ## Martian code reused
 
@@ -252,8 +323,8 @@ when the plumbing task count differs between widths, a lane's stage tasks
 differ from `mrp`'s job count, the most bytes one stage task stages grows with
 the width, a file is copied or uploaded once more per fork, a plumbing task
 touches a published file's bytes, or a lane exceeds `bench/baseline.json`.
-`make test-scale` runs the shapes but `chain` and `mapgather`, and a wide
-fan-in, at up to 10,000 forks or chunks.
+`make test-scale` runs the shapes but `chain`, `mapgather`, `maprows`,
+`memberreads` and `rowmembers`, and a wide fan-in, at up to 10,000 forks or chunks.
 `make gen-diff` and `TestCorpusStubDiff` hold every run's stage tasks to the
 jobs `mrp` ran. `TestStandInStagesOnlyWhatItReads` holds to the staging rule
 every fixture and every invocation of the real-world `.mro` corpus

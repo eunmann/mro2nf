@@ -11,7 +11,8 @@ import (
 )
 
 // planResources is each node's resources in the plan in work, by fqid: the
-// cpus and memory its first task is scheduled with and its own overrides.
+// cpus, memory and vmem its first task is scheduled with and its own
+// overrides.
 func planResources(t *testing.T, work string) map[string]string {
 	t.Helper()
 
@@ -19,11 +20,11 @@ func planResources(t *testing.T, work string) map[string]string {
 
 	for line := range strings.SplitSeq(strings.TrimSpace(readText(t, filepath.Join(work, "nodes"))), "\n") {
 		f := strings.Fields(line)
-		if len(f) != 9 {
-			t.Fatalf("nodes line %q: want fqid, digest, off, disabled keys, cpus, memory, overrides, collapsed roots and disabled key roots", line)
+		if len(f) != 11 {
+			t.Fatalf("nodes line %q: want fqid, digest, off, disabled keys, cpus, memory, overrides, collapsed roots, disabled key roots, vmem and element dirs", line)
 		}
 
-		out[f[0]] = strings.Join(f[4:7], " ")
+		out[f[0]] = strings.Join([]string{f[4], f[5], f[9], f[6]}, " ")
 	}
 
 	return out
@@ -47,15 +48,15 @@ func TestPlanResolvesOverrides(t *testing.T) {
 		want  map[string]string
 	}{
 		{"none", nil, map[string]string{
-			"OVR.INNER.PREP": "1 1 -", "OVR.INNER.SQUARES": "1 1 -", "OVR.REPORT": "1 1 -", "OVR.OTHER": "1 1 -", "OVR.EACH": "1 1 -",
+			"OVR.INNER.PREP": "1 1 4 -", "OVR.INNER.SQUARES": "1 1 4 -", "OVR.REPORT": "1 1 4 -", "OVR.OTHER": "1 1 4 -", "OVR.EACH": "1 1 4 -",
 		}},
 		{"overrides.json", []string{"-overrides", filepath.Join(fx, "overrides.json"), "-psid", "mrp"}, map[string]string{
-			"OVR.INNER.PREP": `1 1.5 {"OVR.INNER.PREP":{"chunk.threads":0.5,"chunk.mem_gb":1.5,"chunk.profile":"disable"}}`,
-			"OVR.INNER.SQUARES": `1 2.5 {"OVR.INNER.SQUARES":{"join.threads":1.5,"join.vmem_gb":7,"join.profile":"mem",` +
+			"OVR.INNER.PREP": `1 1.5 4.5 {"OVR.INNER.PREP":{"chunk.threads":0.5,"chunk.mem_gb":1.5,"chunk.profile":"disable"}}`,
+			"OVR.INNER.SQUARES": `1 2.5 6 {"OVR.INNER.SQUARES":{"join.threads":1.5,"join.vmem_gb":7,"join.profile":"mem",` +
 				`"chunk.threads":1.25,"chunk.mem_gb":3,"chunk.profile":"cpu","split.mem_gb":2.5,"split.vmem_gb":6,"split.profile":"mem"}}`,
-			"OVR.REPORT": `1 1.5 {"OVR.REPORT":{"chunk.mem_gb":1.5,"chunk.profile":"cpu"}}`,
-			"OVR.OTHER":  `2 2.25 {"OVR.OTHER":{"chunk.threads":2,"chunk.mem_gb":2.25,"chunk.vmem_gb":5,"chunk.profile":"cpu"}}`,
-			"OVR.EACH":   `1 0.75 {"OVR.EACH":{"chunk.mem_gb":0.75,"chunk.profile":"no` + escapedSpace + `such` + escapedSpace + `mode"}}`,
+			"OVR.REPORT": `1 1.5 4.5 {"OVR.REPORT":{"chunk.mem_gb":1.5,"chunk.profile":"cpu"}}`,
+			"OVR.OTHER":  `2 2.25 5 {"OVR.OTHER":{"chunk.threads":2,"chunk.mem_gb":2.25,"chunk.vmem_gb":5,"chunk.profile":"cpu"}}`,
+			"OVR.EACH":   `1 0.75 3.75 {"OVR.EACH":{"chunk.mem_gb":0.75,"chunk.profile":"no` + escapedSpace + `such` + escapedSpace + `mode"}}`,
 		}},
 	}
 
@@ -86,10 +87,10 @@ func TestPlanGrantsFromThePool(t *testing.T) {
 		want  map[string]string
 	}{
 		{"local", []string{"-local-cores", "2", "-local-mem-gb", "4"}, map[string]string{
-			"RES_POOL.ADAPT": "2 4 -", "RES_POOL.BIG": "2 4 -", "RES_POOL.CHUNKED": "2 4 -",
+			"RES_POOL.ADAPT": "2 4 9 -", "RES_POOL.BIG": "2 4 203 -", "RES_POOL.CHUNKED": "2 4 8 -",
 		}},
 		{"cluster", nil, map[string]string{
-			"RES_POOL.ADAPT": "1 6 -", "RES_POOL.BIG": "64 200 -", "RES_POOL.CHUNKED": "3 5 -",
+			"RES_POOL.ADAPT": "1 6 9 -", "RES_POOL.BIG": "64 200 203 -", "RES_POOL.CHUNKED": "3 5 8 -",
 		}},
 	}
 

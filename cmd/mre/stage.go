@@ -42,7 +42,8 @@ func runStage(ctx context.Context, argv []string) error {
 	s.post.register(fs)
 
 	root := fs.String("s3-mount", "", "the root every task mounts the input buckets under, read-only, whose paths the task's bundles name as they are, as they do the entry file values every task reads in place")
-	host := fs.Bool("host-in-place", false, "every task reads a head-node entry file value in place, as PLAN planned it under the same flag")
+	inputRoots := fs.String("input-roots", "", inputRootsUsage)
+	host := fs.Bool("host-in-place", false, "every task sees the host's paths: each reads a head-node entry file value in place, as PLAN planned it under the same flag, and, without -confine, a host file outside the run's work dir that a job names and did not write")
 	runWork := fs.String("run-workdir", "", "the run's work dir, whose tasks' files are under no read-only root; a URI holds no path")
 
 	if err := fs.Parse(argv); err != nil {
@@ -54,17 +55,26 @@ func runStage(ctx context.Context, argv []string) error {
 		return fmt.Errorf("stage: %w", err)
 	}
 
+	inputs, err := shim.ParseInputRoots(*inputRoots)
+	if err != nil {
+		return fmt.Errorf("stage: %w", err)
+	}
+
 	g, err := gf.load()
 	if err != nil {
 		return err
 	}
 
-	roots, err := taskRoots(g, cg.ReadInPlace{Mount: mount, Host: *host}, s.run.rt.Work, *runWork)
+	roots, err := taskRoots(g, cg.ReadInPlace{Mount: mount, Inputs: inputs, Host: *host}, s.run.rt.Work, *runWork)
 	if err != nil {
 		return err
 	}
 
 	s.args.roots, s.run.roots = roots, roots
+
+	if *host && !s.run.confine {
+		s.args.roots, s.run.sharedHost = roots.WithHost(), true
+	}
 
 	return s.stage(ctx, g)
 }
@@ -147,7 +157,11 @@ func (s *stageFlags) stage(ctx context.Context, g *cg.Graph) error {
 		return fmt.Errorf("args: %s is %w", inst.Node, errNotEnabled)
 	}
 
-	if s.run.staged, err = s.run.staged.Watch(s.run.args); err != nil {
+	if s.run.refs, err = s.run.refs.OnePath(s.run.args); err != nil {
+		return fmt.Errorf("stage: %w", err)
+	}
+
+	if s.run.staged, err = s.run.staged.Watch(s.run.args, entryDir); err != nil {
 		return fmt.Errorf("stage: %w", err)
 	}
 

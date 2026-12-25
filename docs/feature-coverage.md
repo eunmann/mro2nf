@@ -42,13 +42,15 @@ transpile or the run's PLAN, before any stage starts.
 | map over a split stage, a sub-pipeline, another map call's outputs | Supported | fork *i* reads only upstream fork *i* |
 | nested map calls | Supported | an all-empty inner split known at start fails later than under `mrp` (`nested-empty-forks`) |
 | split of a runtime-gated output | Supported | |
-| map call within a map call over a literal of several stages' collections (`split [A.xs, B.xs]`) | Supported | each stage fixes the inner forks of its own elements; zipped with another such literal, a fork stages only its own element of each |
-| such a map call zipped with rows of a stage's nested output (`split [A.xs, B.xs]` with `split M.xss`) | Refused | each fork would stage its whole row; return each row from its own stage and zip a literal of them |
+| map call within a map call over a literal of several stages' collections (`split [A.xs, B.xs]`) | Supported | each stage fixes the inner forks of its own elements; zipped with another such literal, or with rows of a stage's nested output (`split M.xss`), a fork stages only its own element of each, as it does of a literal of nested outputs (`split [A.xss, B.xss]`) mapped over row by row |
+| such a map call zipped with rows another map call gathers (`split [A.xs, B.xs]` with `split EACH.xs`) | Refused | each fork would stage its whole row; zip a literal of the stages' outputs, or return the rows from one stage |
+| map call over the rows of several stages' nested outputs (`split A.xss` with `split B.xss`), and a map call within it over the row of any | Supported | no stage waits for another; a row the second output lacks fails the run, as under `mrp` |
+| calls that take different members of one element of a mapped struct array or map | Supported | each stages the files of its own members, those the launch values leave it (`fewer_members`) |
 | one fork's collection decided by several stages, such as a stage's output returned through a sub-pipeline another stage disables | Refused | map over a collection one stage returns |
 | a literal of stages' collections and of values | Supported | the values' forks run though the stages are disabled |
 | such a literal within a map call a stage's output forks, one of whose stages is called outside that map call | Refused | call the stage within the map call, or return the literal from one |
 | empty or null split collection | Supported | typed empty result, as Martian 50ad6c0 |
-| a split source gathered over one map call and split by another | Differs | both fail; mro2nf fails at another stage (`post-outer-fork`) |
+| a split source gathered over one map call and split by another | Differs | both fail; mro2nf fails at another stage (`post-outer-fork`); where a gate disables the call, both run |
 
 ## Stages and resources
 
@@ -84,8 +86,8 @@ transpile or the run's PLAN, before any stage starts.
 | local jobmode | Supported | `standard` profile |
 | grid jobmodes | Configured | `slurm`, `sge`, `lsf`, `pbs`, `pbspro` profiles |
 | restart | Differs | Nextflow's `-resume` caches by content (`resume-content-cache`) |
-| `--localcores`, `--localmem` | Supported | in a `-c` config ([`mrp` equivalents](usage.md#mrp-equivalents)) |
+| `--localcores`, `--localmem` | Supported | `--mro2nf_localcores`, `--mro2nf_localmem` ([How a job is sized](usage.md#how-a-job-is-sized)) |
 | `--maxjobs`, `--jobinterval` | Configured | in a `-c` config |
 | `--inspect`, web UI, `mrstat`, `mro graph` | Out of scope | Nextflow's trace, reports, `nextflow log`, `-with-dag` |
-| `--onfinish` | Out of scope | a `workflow.onComplete` handler |
+| `--onfinish` | Out of scope | an `onComplete` handler in a `-c` config ([`mrp` equivalents](usage.md#mrp-equivalents)) |
 | VDR | Out of scope | no mid-run deletion |

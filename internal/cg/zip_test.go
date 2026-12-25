@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -126,11 +127,35 @@ func partnerItems(t *testing.T, forks, root, node, output string) map[string]str
 	t.Helper()
 
 	out := map[string]string{}
-	for _, it := range elementItems(t, forks, PartnerDir(root, node, output)) {
+	for _, it := range memberItems(t, forks, PartnerDir(root, node, output, 0)) {
 		out[itemName(it)] = it
 	}
 
 	return out
+}
+
+// memberItems are the element items written into forks of dir, a root or a
+// partner dir, whichever members of them their one reader takes (Elements).
+func memberItems(t *testing.T, forks, dir string) []string {
+	t.Helper()
+
+	items, err := filepath.Glob(filepath.Join(forks, dir+someMembers+"*", "*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := os.ReadFile(forkValues(forks))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for rec := range strings.FieldsSeq(string(raw)) {
+		if strings.HasPrefix(rec, dir+someMembers) {
+			items = append(items, rec)
+		}
+	}
+
+	return append(items, elementItems(t, forks, dir)...)
 }
 
 // TestZipPartnerElements: a zipped split over another stage's output is
@@ -471,7 +496,7 @@ func TestElementsHoldTheirReadersFiles(t *testing.T) {
 		}{
 			"P.USE":     {partnerItems(t, forks, "P.USE", "P.B", "ms")["0"], tc.zipped},
 			"P.WITHIN":  {partnerItems(t, forks, "P.WITHIN", "P.B", "ms")["0"], tc.zipped},
-			"P.SWAPPED": {elementItems(t, forks, "P.SWAPPED")[0], tc.swapped},
+			"P.SWAPPED": {memberItems(t, forks, "P.SWAPPED")[0], tc.swapped},
 		} {
 			if d := cmp.Diff(c.want, itemFiles(t, c.item)); d != "" {
 				t.Errorf("%s of %s, %s, %s: files its element holds (-want +got):\n%s", reader, tc.own, tc.other, tc.also, d)
@@ -568,7 +593,7 @@ func TestReadTypesBesideAnUntypedMap(t *testing.T) {
 				continue
 			}
 
-			if d := cmp.Diff([]string{"txt"}, typeNames(ps[i].reads)); d != "" {
+			if d := cmp.Diff([]string{"txt"}, readNames(ps[i].reads)[ps[i].nodes["P.INNER.USE"].Dir()]); d != "" {
 				t.Errorf("%s of %s: types %s.%s is read as (-want +got):\n%s", tc.in, arg, stage, output, d)
 			}
 		}
@@ -624,7 +649,7 @@ func TestElementsHoldTheStringsReadAsFiles(t *testing.T) {
 
 		for reader, item := range map[string]string{
 			"P.USE":     partnerItems(t, forks, "P.USE", "P.B", "xs")[tc.index],
-			"P.SWAPPED": elementItems(t, forks, "P.SWAPPED")[0],
+			"P.SWAPPED": memberItems(t, forks, "P.SWAPPED")[0],
 		} {
 			if d := cmp.Diff([]string{"f.txt"}, itemFiles(t, item)); d != "" {
 				t.Errorf("%s of a %s as a %s: files its element holds (-want +got):\n%s", reader, tc.out, tc.in, d)

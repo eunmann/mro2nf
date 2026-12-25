@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
+	"time"
 )
 
 // errOutsideWork is returned when a strict confinement meets a stage output
@@ -36,8 +38,9 @@ var errLinkHops = errors.New("too many levels of symbolic links")
 // target (strict) its path cannot be valid downstream and copying it would
 // upload host data, so the write fails. On a shared filesystem mrp publishes a
 // symlink to it and pipelines legitimately return paths into host reference
-// dirs, so it is copied, never hard-linked, so no later write through the
-// bundle can alias the host file.
+// dirs, so one the job named and did not write stays its path
+// (LeaveHostFiles), and any other is copied, never hard-linked, so no later
+// write through the bundle can alias the host file.
 type Confinement struct {
 	work, phase []string
 	strict      bool
@@ -48,6 +51,151 @@ type Confinement struct {
 	// the phase dir resolve to, read the first time a leaf lands outside it.
 	inputs     []string
 	inputsRead bool
+	// shared, where set, is that every task sees the host's paths, and when
+	// the instance began (LeaveHostFiles); trees is whether each host path
+	// asked for last changed before that.
+	shared time.Time
+	trees  map[string]bool
+	// bundles are those the task staged (Given), whose unwritten leaves a
+	// stage may pass on (vetUnwritten).
+	bundles Staged
+}
+
+// clockSlack is how far behind the job's clock a file system's may stamp a
+// change: a file changed that close before the job counts as the job's.
+const clockSlack = 2 * time.Second
+
+// LeaveHostFiles returns c for a run whose tasks all see the host's paths, of
+// a stage instance whose first job began at start: a host file or dir outside
+// every task that the job names and no job of the instance wrote stays the
+// path it is, as under mrp, with no copy of a tree that may be a whole
+// reference. One they wrote, or changed anything in, is copied, as a dir of
+// a job's own, such as its host's temporary dir, need not outlive it. A
+// strict confinement leaves none.
+func (c *Confinement) LeaveHostFiles(start time.Time) *Confinement {
+	c.shared, c.trees = start.Add(-clockSlack), map[string]bool{}
+
+	return c
+}
+
+// Given returns c for a task that staged bundles.
+func (c *Confinement) Given(bundles Staged) *Confinement {
+	c.bundles = bundles
+
+	return c
+}
+
+// leaves reports whether the existing file or dir at the clean absolute path
+// abs stays the path it is (LeaveHostFiles).
+func (c *Confinement) leaves(abs string) (bool, error) {
+	if c == nil || c.strict || c.shared.IsZero() || withinAny(abs, c.work) {
+		return false, nil
+	}
+
+	if kind, err := c.admit(abs); err != nil || kind != leafOutside {
+		return false, err
+	}
+
+	if in, err := c.inTask(abs); err != nil || in {
+		return false, err
+	}
+
+	if old, err := linksChangedBefore(abs, c.shared); err != nil || !old {
+		return false, err
+	}
+
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return false, fmt.Errorf("resolve %s: %w", abs, err)
+	}
+
+	old, seen := c.trees[resolved]
+	if !seen {
+		if old, err = treeChangedBefore(resolved, c.shared); err != nil {
+			return false, err
+		}
+
+		c.trees[resolved] = old
+	}
+
+	return old, nil
+}
+
+// inTask reports whether the existing file or dir at the clean absolute path
+// abs lies, by that path or its real one, in a dir the run's roots except: a
+// task's work dir.
+func (c *Confinement) inTask(abs string) (bool, error) {
+	if withinAny(abs, c.roots.except) {
+		return true, nil
+	}
+
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return false, fmt.Errorf("resolve %s: %w", abs, err)
+	}
+
+	return withinAny(resolved, c.roots.except), nil
+}
+
+// treeChangedBefore reports whether the file at root, or each entry of the
+// dir there, was last changed before t. It reads no file's content and stops
+// at the first change: a job may write deep inside a dir it was only given,
+// which leaves the dir's own change time as it was. An entry it may not read
+// is one the job did not write; one that goes as it looks is a change. What
+// a link in the dir reaches it does not look at.
+func treeChangedBefore(root string, t time.Time) (bool, error) {
+	old := true
+
+	err := filepath.WalkDir(root, func(p string, _ fs.DirEntry, err error) error {
+		var info fs.FileInfo
+		if err == nil {
+			info, err = os.Lstat(p)
+		}
+
+		switch {
+		case errors.Is(err, fs.ErrPermission):
+			return nil
+		case err != nil && !errors.Is(err, fs.ErrNotExist):
+			return fmt.Errorf("stat %s: %w", p, err)
+		case err == nil && changedBefore(info, t):
+			return nil
+		}
+
+		old = false
+
+		return filepath.SkipAll
+	})
+	if err != nil {
+		return false, fmt.Errorf("read what changed in %s: %w", root, err)
+	}
+
+	return old, nil
+}
+
+// linksChangedBefore reports whether each symlink on the way to abs was last
+// changed before t: one the job made reaches a file it did not.
+func linksChangedBefore(abs string, t time.Time) (bool, error) {
+	for p := abs; p != filepath.Dir(p); p = filepath.Dir(p) {
+		info, err := os.Lstat(p)
+		if err != nil {
+			return false, fmt.Errorf("stat %s: %w", p, err)
+		}
+
+		if info.Mode()&os.ModeSymlink != 0 && !changedBefore(info, t) {
+			return false, nil
+		}
+	}
+
+	return true, nil
+}
+
+// changedBefore reports whether the file info describes was last written,
+// moved or linked before t. Its change time tells, which no program can set,
+// where a copy or a move may keep an old modification time.
+func changedBefore(info fs.FileInfo, t time.Time) bool {
+	st, ok := info.Sys().(*syscall.Stat_t)
+
+	return ok && time.Unix(st.Ctim.Unix()).Before(t)
 }
 
 // leafKind classifies where a stage output leaf resolves.
@@ -267,7 +415,7 @@ func (c *Confinement) classify(src, p string) (leafKind, error) {
 	}
 
 	if c.strict {
-		return leafOwn, fmt.Errorf("%w: %s resolves to %s", errOutsideWork, src, p)
+		return leafOwn, fmt.Errorf("%w: %s resolves to %s; if every task sees that file at that path, name its directory in --mro2nf_input_roots", errOutsideWork, src, p)
 	}
 
 	return leafOutside, nil

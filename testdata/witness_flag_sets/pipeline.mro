@@ -1,0 +1,146 @@
+# Stages of a mapped sub-pipeline that read several stages, each behind a flag
+# of its own: Martian forks a reader on the sample until every stage it reads
+# is disabled, so no one flag alone shows that it can run once for all samples.
+# FLAGS takes three flags as inputs, one of them the gate of REP2 as well, and
+# CONFIG takes two as members of a struct. REP3 reads only readers.
+struct CONFIG(
+    bool a,
+    bool b,
+)
+
+stage MK(
+    in  int x,
+    out int y,
+    src py  "stages/mk",
+)
+
+stage REP(
+    in  int a,
+    in  int b,
+    in  int c,
+    out int n,
+    src py  "stages/rep",
+)
+
+pipeline FLAGS(
+    in  int  s,
+    in  bool a,
+    in  bool b,
+    in  bool c,
+    out int  n,
+    out int  m,
+)
+{
+    call MK as A(
+        x = self.s,
+    ) using (
+        disabled = self.a,
+    )
+
+    call MK as B(
+        x = self.s,
+    ) using (
+        disabled = self.b,
+    )
+
+    call MK as C(
+        x = self.s,
+    ) using (
+        disabled = self.c,
+    )
+
+    call REP(
+        a = A.y,
+        b = B.y,
+        c = C.y,
+    )
+
+    call REP as REP2(
+        a = A.y,
+        b = B.y,
+        c = 1,
+    ) using (
+        disabled = self.c,
+    )
+
+    call REP as REP3(
+        a = REP.n,
+        b = REP2.n,
+        c = 1,
+    )
+
+    return (
+        n = REP.n,
+        m = REP3.n,
+    )
+}
+
+pipeline MEMBERS(
+    in  int    s,
+    in  CONFIG config,
+    out int    n,
+)
+{
+    call MK as A(
+        x = self.s,
+    ) using (
+        disabled = self.config.a,
+    )
+
+    call MK as B(
+        x = self.s,
+    ) using (
+        disabled = self.config.b,
+    )
+
+    call REP(
+        a = A.y,
+        b = B.y,
+        c = 1,
+    )
+
+    return (
+        n = REP.n,
+    )
+}
+
+pipeline TOP(
+    in  int[]  xs,
+    in  bool   a,
+    in  bool   b,
+    in  bool   c,
+    in  CONFIG config,
+    out int[]  ns,
+    out int[]  ms,
+    out int[]  ks,
+)
+{
+    map call FLAGS(
+        s = split self.xs,
+        a = self.a,
+        b = self.b,
+        c = self.c,
+    )
+
+    map call MEMBERS(
+        s      = split self.xs,
+        config = self.config,
+    )
+
+    return (
+        ns = FLAGS.n,
+        ms = FLAGS.m,
+        ks = MEMBERS.n,
+    )
+}
+
+call TOP(
+    xs     = [1, 2],
+    a      = true,
+    b      = true,
+    c      = false,
+    config = {
+        a: true,
+        b: true,
+    },
+)

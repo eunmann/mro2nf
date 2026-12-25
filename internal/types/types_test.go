@@ -173,6 +173,7 @@ func leafShapeCases() []leafCase {
 		// callable's outputs, whose file leaves the walk must reach.
 		{name: "callable output struct", decl: "made MAKE", val: map[string]any{"data": "in/f", "count": json.Number("5")}, want: []string{"in/f"}},
 		{name: "null file tolerated", decl: "f file", val: nil},
+		{name: "file in place of an inner array", decl: "f txt[][]", val: []any{"a", []any{"b"}}, want: []string{"a", "b"}},
 	}
 }
 

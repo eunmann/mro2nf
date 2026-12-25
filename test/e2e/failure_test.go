@@ -38,6 +38,28 @@ func TestInvalidOutputFailsLikeMrp(t *testing.T) {
 	}
 }
 
+// TestMissingRowFailsLikeMrp: of rows zipped from two stages' outputs, an
+// outer fork at which the second holds no row fails the run, as mrp fails
+// computing the forks it fixes there, and is not one of no inner fork.
+func TestMissingRowFailsLikeMrp(t *testing.T) {
+	requireTools(t, "nextflow", "java", "python3")
+
+	proj := transpileMRO(t, filepath.Join(root, "testdata", "row_zips"), "short.mro")
+
+	if err := runNextflowAllowingFailedAttempts(t, proj); err == nil {
+		t.Fatal("run succeeded; an outer fork with no row of the second output must fail it")
+	}
+
+	log, err := os.ReadFile(filepath.Join(proj, "run.log"))
+	if err != nil {
+		t.Fatalf("read run.log: %v", err)
+	}
+
+	if !strings.Contains(string(log), "no row 1 for a fork of SHORT.ROW.USE") {
+		t.Errorf("run.log does not name the missing row:\n%s", log)
+	}
+}
+
 // TestPreflightFailsBeforeItsPipeline: a failed preflight fails the run
 // before any other call of its pipeline starts, mapped or not, as mrp makes
 // the preflight a prenode of each (core/pipestance.go NewPipestance); mrp's
@@ -224,7 +246,7 @@ func TestRetryRequestsTheSameResources(t *testing.T) {
 	var got []string
 
 	for _, row := range readTraceColumns(t, filepath.Join(proj, "trace.txt"), "name", "attempt", "status", "cpus", "memory") {
-		if strings.HasPrefix(row[0], "N0_ONCE") {
+		if strings.HasPrefix(row[0], "ONCE_") {
 			got = append(got, strings.Join(row[1:], " "))
 		}
 	}

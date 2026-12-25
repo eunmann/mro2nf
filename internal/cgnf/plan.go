@@ -30,6 +30,7 @@ import "fmt"
 // relies on.
 const planProcess = `process PLAN {
     cache !params.mro2nf_s3_mount
+    containerOptions { containerFlags(task, meta) }
 
     input:
     val values
@@ -51,7 +52,7 @@ const planProcess = `process PLAN {
     cat > values.json <<'MRO2NF_VALUES'
     ${values}
     MRO2NF_VALUES
-    ${shq(meta.run.mre)} plan -build ${shq(meta.build)} ${code(meta, 'mro')} -values values.json${overrides ? ' -overrides ' + shq(overrides[0]) : ''} -psid ${shq(meta.run.psid)}${meta.run.profile ? ' -profile ' + shq(meta.run.profile) : ''} -host-inputs=${meta.run.host_inputs} -host-in-place=${meta.run.host_in_place} -remote-inputs=${meta.run.remote_inputs} -run-workdir ${shq(workdir)}${meta.run.host_in_place ? ' -launch-dir ' + shq(meta.run.launch_dir) : ''}${meta.run.s3_mount ? ' -s3-mount ' + shq(meta.run.s3_mount) : ''}${pool(task, meta.run.local_jobs)} -call call -nodes nodes -roots roots -leaves leaves -files files -code-mropath ${shq(meta.mropath)} -pipelines pipelines
+    ${shq(meta.run.mre)} plan -build ${shq(meta.build)} ${code(meta, 'mro')} -values values.json${overrides ? ' -overrides ' + shq(overrides[0]) : ''} -psid ${shq(meta.run.psid)}${meta.run.profile ? ' -profile ' + shq(meta.run.profile) : ''} -host-inputs=${meta.run.host_inputs} -host-in-place=${meta.run.host_in_place} -remote-inputs=${meta.run.remote_inputs} -run-workdir ${shq(workdir)}${meta.run.host_in_place ? ' -launch-dir ' + shq(meta.run.launch_dir) : ''}${meta.run.s3_mount ? ' -s3-mount ' + shq(meta.run.s3_mount) : ''}${meta.run.input_roots ? ' -input-roots ' + shq(meta.run.input_roots) : ''}${pool(task, meta.run.local_jobs)} -call call -nodes nodes -roots roots -leaves leaves -files files -code-mropath ${shq(meta.mropath)} -pipelines pipelines
     """
 }
 
@@ -82,12 +83,12 @@ func (p *project) values() string {
 
 // publications maps each node the pipeline outs read to the source of the
 // outs items it publishes for OUTS, which the workflow wiring it mixes.
-func (p *project) publications() map[int]string {
-	pubs := make(map[int]string, len(p.topo.Outs))
+func (p *project) publications() map[int][]string {
+	pubs := make(map[int][]string, len(p.topo.Outs))
 
 	for _, r := range p.topo.Outs {
 		u := p.index[r.Node]
-		pubs[u] = fmt.Sprintf("PUBLISHED(%s, %d, %s)", outsOf(u), u, fieldsArg(r.Fields))
+		pubs[u] = []string{fmt.Sprintf("PUBLISHED(%s, %d, %s)", outsOf(u), u, fieldsArg(r.Fields))}
 	}
 
 	return pubs
@@ -125,13 +126,19 @@ output {
 // holding the files they name by reference, which it stages, with where
 // each producing task keeps the bundle, and the value records it gets as a
 // value; and the entry files they read, which PLAN lists by the pipeline's
-// fqid.
+// fqid. They reach it once every instance of every node is done, whether
+// the outs read it or not (HELD), so a run that fails publishes nothing, as
+// mrp writes no outs/.
 func (p *project) outs() *wiring {
 	w := &wiring{}
 
 	ups := "channel.value([])"
 	if len(p.topo.Outs) > 0 {
 		ups = publishedChannel + ".toList().map { xs -> ordered(xs) }"
+	}
+
+	if len(p.topo.Nodes) > 0 {
+		ups = fmt.Sprintf("HELD(%s, %s)", ups, runsChannel)
 	}
 
 	entry := "channel.value([[], []])"

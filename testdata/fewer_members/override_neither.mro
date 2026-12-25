@@ -1,0 +1,6 @@
+@include "rows.mro"
+
+call FEWER_MEMBERS(
+    no_a = true,
+    no_b = true,
+)

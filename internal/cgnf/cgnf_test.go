@@ -222,16 +222,16 @@ func TestEmitProfilesAtLaunch(t *testing.T) {
 func TestEmitAliases(t *testing.T) {
 	main := byNode(t, "split_test")
 
-	if !strings.Contains(main, "include { STAGE_SPLIT as N<SUM_SQUARES>_SP ; STAGE_MAIN as N<SUM_SQUARES>_MN ; STAGE_JOIN as N<SUM_SQUARES>_JN } from './stage.nf'") {
+	if !strings.Contains(main, "include { STAGE_SPLIT as SUM_SQUARES_SPLIT ; STAGE_MAIN as SUM_SQUARES_MAIN ; STAGE_JOIN as SUM_SQUARES_JOIN } from './stage.nf'") {
 		t.Errorf("split_test's split stage is not the split triad:\n%s", main)
 	}
 
 	up := byNode(t, "map_fork_upstream")
 
 	for _, want := range []string{
-		"include { STAGE as N<GEN> } from './stage.nf'",
-		"include { STAGE as N<DBL> } from './stage.nf'",
-		"i<DBL> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<GEN>_forks, 'MFU.DBL', [], true), [], false)",
+		"include { STAGE as GEN_MAIN } from './stage.nf'",
+		"include { STAGE as DBL_MAIN } from './stage.nf'",
+		"i<DBL> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<GEN>_forks, nodes, 'MFU.DBL', 'MFU.DBL', [], true), [], false)",
 	} {
 		if !strings.Contains(up, want) {
 			t.Errorf("map_fork_upstream's main.nf lacks %q:\n%s", want, up)
@@ -282,9 +282,10 @@ func TestEmitOrdersGathers(t *testing.T) {
 	gather := byNode(t, "fork_mid")
 
 	for _, c := range []struct{ fixture, main, want string }{
-		{"split_test", split, "j<SUM_SQUARES> = JOIN(x<SUM_SQUARES>, N<SUM_SQUARES>_MN.out.chunk)\n    N<SUM_SQUARES>_JN(j<SUM_SQUARES>)"},
+		{"split_test", split, "j<SUM_SQUARES> = JOIN(x<SUM_SQUARES>, SUM_SQUARES_MAIN.out.chunk)\n    SUM_SQUARES_JOIN(j<SUM_SQUARES>)"},
 		{"fork_mid", gather, "u<SUMALL> = READ(b<SUMALL>.run, GATHER(b<SUMALL>.run, o<SCALE>_outs, [], [], ['scaled']))\n    n<SUMALL> = INPUT(u<SUMALL>, [null])"},
-		{"split_test", split, "    outs_pub = channel.empty().mix(PUBLISHED(o<SUM_SQUARES>_outs, 0, ['sum']))\n    outs_in = outs_pub.toList().map { xs -> ordered(xs) }"},
+		{"split_test", split, "    outs_pub = PUBLISHED(o<SUM_SQUARES>_outs, 0, ['sum'])\n"},
+		{"split_test", split, "    outs_in = HELD(outs_pub.toList().map { xs -> ordered(xs) }, node_runs)\n"},
 	} {
 		if !strings.Contains(c.main, c.want) {
 			t.Errorf("%s's main.nf lacks %q:\n%s", c.fixture, c.want, c.main)
@@ -312,7 +313,7 @@ func TestEmitCarriesValueOutputs(t *testing.T) {
 	main := byNode(t, "diamond_min")
 
 	for _, want := range []string{
-		"o<GEN>_outs = POSTED(N<GEN>.out.posted, b<GEN>.skip, r<GEN>, 1)",
+		"o<GEN>_outs = POSTED(GEN_MAIN.out.posted, b<GEN>.skip, r<GEN>, 1)",
 		"outs_files = outs_in.map { xs -> skeletons(bundlesOf(xs)) }",
 		", outs_in.map { xs -> recordsOf(xs) }, ",
 	} {
@@ -323,8 +324,8 @@ func TestEmitCarriesValueOutputs(t *testing.T) {
 
 	for _, want := range []string{
 		"'-fields outs -field-values outs_values -field-refs outs_refs -forks forks -fork-values fork_values -fork-refs fork_refs -gates gates'",
-		"posted.join(sources).map { v -> [v[0], referred(v[at], v[at + 2], v[-1] + ownOuts(v[1])) + v[at + 1].tokenize(' ')] }",
-		"ds.collectEntries { d -> [('outs/' + d.name): d] }",
+		"posted.join(sources).map { v -> [v[0], referred(v[at], v[at + 2], v[-1] + written(v[1], '') + written(v[at], 'forks/')) + v[at + 1].tokenize(' ')] }",
+		"ds.collectEntries { d -> [(under + itemPath(d).join('/')): d] }",
 		"ds.findAll { e -> itemName(e) in fields }",
 		"keyOrder(a[0], b[0]) ?: itemName(a[1]) <=> itemName(b[1])",
 		"return (e instanceof Path) ? [e.parent.name, e.name] : e.substring(0, e.indexOf(':')).tokenize('/')",
@@ -345,8 +346,8 @@ func TestEmitCarriesValueOutputs(t *testing.T) {
 // postedOutput is the one output of a posting process: its outs dirs,
 // value records and refs, its fork dirs, value records and refs, and its
 // gates.
-const postedOutput = "tuple val(key), path('outs/*', type: 'dir', arity: '0..*'), eval('cat outs_values'), eval('cat outs_refs'), " +
-	"path('forks/*/*', type: 'dir', arity: '0..*'), eval('cat fork_values'), eval('cat fork_refs'), eval('cat gates'), emit: posted"
+const postedOutput = "tuple val(key), path('outs/*', type: 'dir', arity: '0..*'), env('outs_values'), env('outs_refs'), " +
+	"path('forks/*/*', type: 'dir', arity: '0..*'), env('fork_values'), env('fork_refs'), env('gates'), emit: posted"
 
 // TestEmitPostsOneOutput (#559): every output a process declares costs
 // Nextflow's DAG an edge, consumed or not, and most nodes' forks and
@@ -362,10 +363,10 @@ func TestEmitPostsOneOutput(t *testing.T) {
 	}
 
 	for fixture, want := range map[string]string{
-		"diamond_min":      "o<GEN>_outs = POSTED(N<GEN>.out.posted, b<GEN>.skip, r<GEN>, 1)",
-		"zip_runtime":      "o<TWO>_forks = POSTED(N<TWO>.out.posted, b<TWO>.skip, r<TWO>, 4)",
-		"split_gate_entry": "o<SRC>_gates = GATES(N<SRC>.out.posted, b<SRC>.skip)",
-		"preflight_order":  "d<TOP_CHECK> = DONE(N<TOP_CHECK>.out.posted)",
+		"diamond_min":      "o<GEN>_outs = POSTED(GEN_MAIN.out.posted, b<GEN>.skip, r<GEN>, 1)",
+		"zip_runtime":      "o<TWO>_forks = POSTED(TWO_MAIN.out.posted, b<TWO>.skip, r<TWO>, 4)",
+		"split_gate_entry": "o<SRC>_gates = GATES(SRC_MAIN.out.posted, b<SRC>.skip)",
+		"preflight_order":  "d<TOP_CHECK> = DONE(TOP_CHECK_MAIN.out.posted)",
 	} {
 		if main := byNode(t, fixture); !strings.Contains(main, want) {
 			t.Errorf("%s's wiring lacks %q:\n%s", fixture, want, main)
@@ -384,9 +385,9 @@ func TestEmitCarriesValueElements(t *testing.T) {
 	main := byNode(t, "zip_runtime")
 
 	for _, want := range []string{
-		"o<TWO>_forks = POSTED(N<TWO>.out.posted, b<TWO>.skip, r<TWO>, 4)",
-		"ELEMENTS(o<TWO>_forks, 'ZIP_RUNTIME.LONG', [], false)",
-		"ZIP(i<LONG>, o<THREE>_forks, [], 'ZIP_RUNTIME.LONG@ZIP_RUNTIME.THREE.xs', 0, 'none', [])",
+		"o<TWO>_forks = POSTED(TWO_MAIN.out.posted, b<TWO>.skip, r<TWO>, 4)",
+		"ELEMENTS(o<TWO>_forks, nodes, 'ZIP_RUNTIME.LONG', 'ZIP_RUNTIME.LONG', [], false)",
+		"ZIP(i<LONG>, o<THREE>_forks, nodes, [], 'ZIP_RUNTIME.LONG', 'ZIP_RUNTIME.LONG@ZIP_RUNTIME.THREE.xs', [0], 'none', [])",
 	} {
 		if !strings.Contains(main, want) {
 			t.Errorf("zip_runtime's main.nf lacks %q:\n%s", want, main)
@@ -394,9 +395,9 @@ func TestEmitCarriesValueElements(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"ds.findAll { e -> itemParent(e) == root }",
+		"ds.findAll { e -> rootItem(e, root) }",
 		"def name = itemName(e)",
-		"ds.findAll { e -> itemParent(e) == partner }.collectEntries { e -> [(itemName(e)): e] }",
+		"ds.findAll { e -> itemParent(e) == dir }.collectEntries { e -> [(itemName(e)): e] }",
 		"def items = v[3] + readItems(v, fields)\n    return [v[4], v[1], v[2], recordsOf(items), bundlesOf(items), refsOf(items), ids, entries, callStaged(v[4])]",
 	} {
 		if !strings.Contains(stageModule, want) {
@@ -593,7 +594,7 @@ func TestEmitSplitTasksBuildTheirArgs(t *testing.T) {
 
 	for _, want := range []string{
 		"s<SUM_SQUARES> = INPUT(b<SUM_SQUARES>.run, [])",
-		"N<SUM_SQUARES>_SP(s<SUM_SQUARES>)",
+		"SUM_SQUARES_SPLIT(s<SUM_SQUARES>)",
 		sumSquaresTriad,
 	} {
 		if !strings.Contains(main, want) {
@@ -607,10 +608,10 @@ func TestEmitSplitTasksBuildTheirArgs(t *testing.T) {
 // the split's outputs joined to its input once (#559), which cost
 // CellRanger 6 edges of Nextflow's DAG per split stage when each joined
 // them anew.
-const sumSquaresTriad = "    x<SUM_SQUARES> = SPLITS(N<SUM_SQUARES>_SP.out.split, s<SUM_SQUARES>)\n" +
-	"    N<SUM_SQUARES>_MN(CHUNKS(x<SUM_SQUARES>))\n" +
-	"    j<SUM_SQUARES> = JOIN(x<SUM_SQUARES>, N<SUM_SQUARES>_MN.out.chunk)\n" +
-	"    N<SUM_SQUARES>_JN(j<SUM_SQUARES>)\n"
+const sumSquaresTriad = "    x<SUM_SQUARES> = SPLITS(SUM_SQUARES_SPLIT.out.split, s<SUM_SQUARES>)\n" +
+	"    SUM_SQUARES_MAIN(CHUNKS(x<SUM_SQUARES>))\n" +
+	"    j<SUM_SQUARES> = JOIN(x<SUM_SQUARES>, SUM_SQUARES_MAIN.out.chunk)\n" +
+	"    SUM_SQUARES_JOIN(j<SUM_SQUARES>)\n"
 
 // TestEmitSizesChunksAndJoin: each chunk's main and the join are scheduled
 // with the resources their jobs get, the split's resources table, a value
@@ -644,8 +645,8 @@ func TestEmitSplitNamesFilesByReference(t *testing.T) {
 		"-args args -o chunks -out-refs chunk_refs\")}",
 		"-o ${shq('chunkout/' + name)} -out-refs chunkout_refs\")}",
 		"path('chunks/resources.tsv'), path('chunk_refs'), emit: split",
-		"tuple val(meta), val(key), path('chunkout/*', type: 'dir'), eval('cat chunkout_refs'), emit: chunk",
-		"return referred(cs, table.text, sources(us, rs, [], [])).collect { e -> [bundlesOf([e])[0], unstaged(rs + refsOf([e]), us)] }",
+		"tuple val(meta), val(key), path('chunkout/*', type: 'dir'), env('chunkout_refs'), emit: chunk",
+		"return referred(cs, table.text, sources(us, rs, [], []) + written(cs, '')).collect { e -> [bundlesOf([e])[0], unstaged(rs + refsOf([e]), us)] }",
 		"refsOf(referred([o], recs, sources(us, c[1], [], []) + [('chunk/' + o.name): c[0]]))",
 		"return unstaged(rs + chunked.collectMany { e -> e[1] } + outs, us + chunked.collect { e -> e[0] } + os.collect { o -> o[0] })",
 		"joinRefs(us, rs, chunked(us, rs, cs, t), os), ids, ef, cs, j, os.collect { o -> o[0] }, callStaged(m)]",
@@ -699,7 +700,7 @@ func TestEmitSizesNodesUnderOverrides(t *testing.T) {
 		"stage.nf": {
 			"${cmd} -overrides overrides.json",
 			"[k[next], k, fs, es, planned(c, meta, r), r[1] == '1'",
-			"cpus: d[3] as int, mem_gb: d[4] as double, overrides: d[5] == '-' ? '' : d[5], special: meta.special, digest: d[0]]",
+			"cpus: d[3] as int, mem_gb: d[4] as double, vmem_gb: d[8] as double, overrides: d[5] == '-' ? '' : d[5], special: meta.special, digest: d[0]]",
 		},
 	} {
 		for _, want := range wants {
@@ -729,7 +730,7 @@ func TestEmitRetriesWhatMrpRetries(t *testing.T) {
 		}
 	}
 
-	if n := strings.Count(stageModule, `memory { "${meta.mem_gb} GB" }`); n != 4 || strings.Contains(stageModule, "attempt") {
+	if n := strings.Count(stageModule, `memory { requested(task, meta) }`); n != 4 || strings.Contains(stageModule, "attempt") {
 		t.Errorf("stage.nf sizes %d of its 4 stage processes by their job's memory alone, or by the attempt", n)
 	}
 }
@@ -858,11 +859,17 @@ func TestEmitStagesEntryFilesIntoTheirReaders(t *testing.T) {
 
 	for _, want := range []string{
 		"entry = ENTRY(PLAN.out.files, PLAN.out.leaves)",
-		"n<COUNTARR> = INPUT_ENTRY(b<COUNTARR>.run, entry, [], [])",
+		"n<COUNTARR> = INPUT_ENTRY(b<COUNTARR>.run, entry, [[]], [])",
 	} {
 		if !strings.Contains(arr, want) {
 			t.Errorf("entry_filearr's main.nf lacks %q:\n%s", want, arr)
 		}
+	}
+
+	// PLAN writes some forks of EACH.TWO and LIST the others.
+	mixed := byNode(t, "entry_mixed")
+	if want := "n<EACH.TWO> = INPUT_ENTRY(b<EACH.TWO>.run, entry, [[0, 1], [0]], [])"; !strings.Contains(mixed, want) {
+		t.Errorf("entry_mixed's main.nf lacks %q:\n%s", want, mixed)
 	}
 
 	plain := byNode(t, "diamond_min")
@@ -874,7 +881,7 @@ func TestEmitStagesEntryFilesIntoTheirReaders(t *testing.T) {
 		"val(leaves), path(entry, stageAs: 'entry/?/*', arity: '0..*')",
 		"cmd += ' -leaves leaves'",
 		"file(new String(f[1].decodeBase64(), 'UTF-8'), glob: false)",
-		"def ids = ef.files[v[4].node + ' ' + (v[1][at].join('.') ?: '-')] ?: []",
+		"def ids = at.findResult([]) { ps -> ef.files[v[4].node + ' ' + (v[1][ps].join('.') ?: '-')] }",
 		"inputOf(v, fields, ids, ids.collect { x -> ef.leaves[x] })",
 		"out = inst.map { v -> inputOf(v, fields, [], []) }",
 	} {
@@ -959,8 +966,8 @@ func TestEmitWritesEntryIndicesToAFile(t *testing.T) {
 // zip_runtime_map: BY_AX zips ABC.m by key token).
 func TestEmitZipsByToken(t *testing.T) {
 	for _, c := range []struct{ fixture, fork, zip string }{
-		{"zip_runtime", "i<LONG> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<TWO>_forks, 'ZIP_RUNTIME.LONG', [], false), [], true)", "i<LONG> = ZIP(i<LONG>, o<THREE>_forks, [], 'ZIP_RUNTIME.LONG@ZIP_RUNTIME.THREE.xs', 0, 'none', [])"},
-		{"zip_runtime_map", "i<BY_AX> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<AX>_forks, 'ZIP_RUNTIME_MAP.BY_AX', [], true), [], true)", "i<BY_AX> = ZIP(i<BY_AX>, o<ABC>_forks, [], 'ZIP_RUNTIME_MAP.BY_AX@ZIP_RUNTIME_MAP.ABC.m', 0, 'none', [])"},
+		{"zip_runtime", "i<LONG> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<TWO>_forks, nodes, 'ZIP_RUNTIME.LONG', 'ZIP_RUNTIME.LONG', [], false), [], true)", "i<LONG> = ZIP(i<LONG>, o<THREE>_forks, nodes, [], 'ZIP_RUNTIME.LONG', 'ZIP_RUNTIME.LONG@ZIP_RUNTIME.THREE.xs', [0], 'none', [])"},
+		{"zip_runtime_map", "i<BY_AX> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<AX>_forks, nodes, 'ZIP_RUNTIME_MAP.BY_AX', 'ZIP_RUNTIME_MAP.BY_AX', [], true), [], true)", "i<BY_AX> = ZIP(i<BY_AX>, o<ABC>_forks, nodes, [], 'ZIP_RUNTIME_MAP.BY_AX', 'ZIP_RUNTIME_MAP.BY_AX@ZIP_RUNTIME_MAP.ABC.m', [0], 'none', [])"},
 	} {
 		main := byNode(t, c.fixture)
 
@@ -976,8 +983,8 @@ func TestEmitZipsByToken(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"keyed ? name.tokenize('@')[1] : t[-1].toString()",
-		"[k, fs, mine ? es + ([m[tk[token]] ?: m[absent]] - [null]) : es, tk]",
+		"keyed ? name.tokenize('@')[1] : own.toString()",
+		"[k, fs, mine ? es + ([partnerAt(m, tk[tokens], absent)] - [null]) : es, tk]",
 	} {
 		if !strings.Contains(stageModule, want) {
 			t.Errorf("stage.nf lacks %q", want)
@@ -995,7 +1002,7 @@ func TestEmitGatesBySet(t *testing.T) {
 	main := byNode(t, "split_gate_entry")
 
 	for _, want := range []string{
-		"o<SRC>_gates = GATES(N<SRC>.out.posted, b<SRC>.skip)",
+		"o<SRC>_gates = GATES(SRC_MAIN.out.posted, b<SRC>.skip)",
 		"b<INNER.WORK> = ENABLED(GATED(g<INNER.WORK>, o<SRC>_gates), [[[0], 'SPLIT_GATE_ENTRY.INNER.WORK@SPLIT_GATE_ENTRY.INNER@']], [])",
 		"b<KEYED.WORK> = ENABLED(GATED(g<KEYED.WORK>, o<SRC>_gates), [[[0], 'SPLIT_GATE_ENTRY.KEYED.WORK@SPLIT_GATE_ENTRY.KEYED@']], [])",
 	} {
@@ -1007,7 +1014,7 @@ func TestEmitGatesBySet(t *testing.T) {
 	mains := wiringMains()
 
 	for name, want := range map[string]string{
-		"NODES":   "[(f[0]): [f[1], f[2], f[3].tokenize(',').toSet()] + f.subList(4, 8) + [f[8] == '-' ? [] : f[8].tokenize(',').collect { x -> x as int }]]",
+		"NODES":   "[(f[0]): [f[1], f[2], f[3].tokenize(',').toSet()] + f.subList(4, 8) + [f[8] == '-' ? [] : f[8].tokenize(',').collect { x -> x as int }, f[9], f[10] == '-' ? [:] : f[10].tokenize(',').collate(2).collectEntries()]]",
 		"GATE":    "r[1] == '1' || r[2].contains(k[r[7]].join('.'))",
 		"GATES":   "posted.map { v -> [v[0], v[7].tokenize(' ').toSet()] }.mix(skip.map { v -> [v[1], [].toSet()] })",
 		"ENABLED": "skip: disabled(v, gates)",
@@ -1040,14 +1047,14 @@ func TestEmitForkedGatherWaitsForItsUpstream(t *testing.T) {
 
 	for _, want := range []string{
 		"u<BY_ENTRY.TOTAL> = READ(b<BY_ENTRY.TOTAL>.run, GATHER(b<BY_ENTRY.TOTAL>.run, o<BY_ENTRY.SQ>_outs, [0], [0], ['y']))",
-		"u<BY_STAGE.TOTAL> = READ(u<BY_STAGE.TOTAL>, GATHER(b<BY_STAGE.TOTAL>.run, o<BY_STAGE.SQ>_outs, [0], [0], ['y']))",
+		"u<BY_STAGE.TOTAL> = READ(b<BY_STAGE.TOTAL>.run, GATHER(b<BY_STAGE.TOTAL>.run, o<BY_STAGE.SQ>_outs, [0], [0], ['y']))",
 	} {
 		if !strings.Contains(main, want) {
 			t.Errorf("map_nested_gather's main.nf lacks %q:\n%s", want, main)
 		}
 	}
 
-	for _, unwanted := range []string{"counts", "COUNTS", "groupKey"} {
+	for _, unwanted := range []string{"counts", "groupKey"} {
 		if strings.Contains(main, unwanted) {
 			t.Errorf("map_nested_gather's main.nf sizes a gather (%q):\n%s", unwanted, main)
 		}
@@ -1089,7 +1096,8 @@ func TestEmitGathersAReadAlsoAligned(t *testing.T) {
 
 	main := wiringNF(readTree(t, out))
 
-	if strings.Contains(main, "NEEDS(") || strings.Count(main, "GATHER(") != 2 {
+	// B_RUN gathers the count of A_RUN's forks besides.
+	if strings.Contains(main, "NEEDS(") || strings.Count(main, "GATHER(") != 3 || strings.Count(main, ".run, COUNTS(") != 1 {
 		t.Errorf("mapgather's main.nf reads its upstreams other than through one GATHER each:\n%s", main)
 	}
 }
@@ -1099,16 +1107,17 @@ func TestEmitGathersAReadAlsoAligned(t *testing.T) {
 // so the reader combines the node's outs channel as it comes, and its
 // process's INPUT picks the outputs each read reads; keying or selecting
 // them per read cost CellRanger 1,263 edges of Nextflow's DAG
-// (map_nested_gather: BY_STAGE.TOTAL reads MKLIST's xs at its fork of their
-// map root, and gathers SQ's y).
+// (row_reads: GATED_ROW.TOT reads FLAG's off at its fork of their map root,
+// and gathers USE's s and the count of USE's forks).
 func TestEmitReadsOutsAsTheyCome(t *testing.T) {
-	main := byNode(t, "map_nested_gather")
+	main := byNode(t, "row_reads")
 
-	want := "u<BY_STAGE.TOTAL> = READ(b<BY_STAGE.TOTAL>.run, o<BY_STAGE.MKLIST>_outs)\n" +
-		"    u<BY_STAGE.TOTAL> = READ(u<BY_STAGE.TOTAL>, GATHER(b<BY_STAGE.TOTAL>.run, o<BY_STAGE.SQ>_outs, [0], [0], ['y']))\n" +
-		"    n<BY_STAGE.TOTAL> = INPUT(u<BY_STAGE.TOTAL>, [['xs'], null])"
+	want := "u<GATED_ROW.TOT> = READ(b<GATED_ROW.TOT>.run, o<GATED_ROW.FLAG>_outs)\n" +
+		"    u<GATED_ROW.TOT> = READ(u<GATED_ROW.TOT>, GATHER(b<GATED_ROW.TOT>.run, o<GATED_ROW.USE>_outs, [0], [0], ['s']))\n" +
+		"    u<GATED_ROW.TOT> = READ(u<GATED_ROW.TOT>, GATHER(b<GATED_ROW.TOT>.run, COUNTS(o<ROWS>_forks, 'P.GATED_ROW.USE@count', [-1]), [0], [0], null))\n" +
+		"    n<GATED_ROW.TOT> = INPUT(u<GATED_ROW.TOT>, [['off'], null, null])"
 	if !strings.Contains(main, want) {
-		t.Errorf("map_nested_gather's main.nf lacks %q:\n%s", want, main)
+		t.Errorf("row_reads' wiring lacks %q:\n%s", want, main)
 	}
 
 	mains := wiringMains()
@@ -1119,6 +1128,54 @@ func TestEmitReadsOutsAsTheyCome(t *testing.T) {
 
 	if _, ok := mains["SELECT"]; ok {
 		t.Errorf("stage.nf keeps SELECT, a step per read:\n%s", mains["SELECT"])
+	}
+}
+
+// TestEmitStagesNoRow: an instance of a map call over a row of a stage's
+// nested output takes the fork of the row without the row (@fork first), an
+// element of a row zipped with it by the tokens of both forks, and one that
+// gathers the row's forks their count, and none reads ROWS's outs
+// (row_reads). One that reads its row takes the row (EACH).
+func TestEmitStagesNoRow(t *testing.T) {
+	main := byNode(t, "row_reads")
+
+	for _, want := range []string{
+		"i<ROW.USE> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<ROWS>_forks, nodes, 'P.ROW.USE', 'P.ROW', [], false), [], false)\n" +
+			"    i<ROW.USE> = FORK(i<ROW.USE>, ELEMENTS(o<ROWS>_forks, nodes, 'P.ROW.USE', 'P.ROW.USE', [-1], false), [0], false)",
+		"i<ZIP_ROW.TWO> = ZIP(i<ZIP_ROW.TWO>, o<ROWS>_forks, nodes, [], 'P.ZIP_ROW.TWO', 'P.ZIP_ROW.TWO@1@P.ROWS.gss', [0, 1], 'none', [])",
+		"COUNTS(o<ROWS>_forks, 'P.ROW.USE@count', [-1])",
+		"i<READ_ROW.EACH> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<ROWS>_forks, nodes, 'P.READ_ROW.EACH', 'P.READ_ROW', [], false), [], false)",
+	} {
+		if !strings.Contains(main, want) {
+			t.Errorf("row_reads' wiring lacks %q:\n%s", want, main)
+		}
+	}
+
+	if strings.Contains(main, "READ(b<ROW.TOT>.run, o<ROWS>_outs)") || strings.Contains(main, ", o<ROWS>_outs, ") {
+		t.Errorf("a row_reads instance reads ROWS's outs:\n%s", main)
+	}
+}
+
+// TestEmitJoinsRowsOnce: the forks of a call over the second of two zipped
+// rows are joined with the outer forks the first fixes in one channel, which
+// every node that reads them shares (row_zips).
+func TestEmitJoinsRowsOnce(t *testing.T) {
+	main := byNode(t, "row_zips")
+
+	join := regexp.MustCompile(`(rows\d+) = ROWS\(f\S+, o<LONG>_forks, \[\], 'ROW_ZIPS\.LONGER\.USE'\)`)
+
+	found := join.FindAllStringSubmatch(main, -1)
+	if len(found) != 1 {
+		t.Fatalf("LONGER.USE's rows are joined %d times, want once:\n%s", len(found), main)
+	}
+
+	for _, want := range []string{
+		"ELEMENTS(" + found[0][1] + ", nodes, 'ROW_ZIPS.LONGER.USE', 'ROW_ZIPS.LONGER.USE', [0], false)",
+		"COUNTS(" + found[0][1] + ", 'ROW_ZIPS.LONGER.USE@count', [0])",
+	} {
+		if !strings.Contains(main, want) {
+			t.Errorf("row_zips' wiring lacks %q:\n%s", want, main)
+		}
 	}
 }
 
@@ -1240,17 +1297,16 @@ func wiringNF(tree map[string]string) string {
 }
 
 var (
-	numberedAlias   = regexp.MustCompile(`\bN(\d+)_\w+`)
 	numberedHold    = regexp.MustCompile(`\bnodes_after((?:_\d+)+)\b`)
 	numberedChannel = regexp.MustCompile(`(^|[\s(\[,])([a-z])(\d+)(_outs|_forks|_gates)?\b`)
 )
 
 // byNode is fixture's project's wiring (wiringNF) with each name the emitter
-// numbers by its node's place in the dependency order, a process alias
-// (N0_GEN), a node's channels (b0, o0_outs) and a hold of its preflights
-// (nodes_after_0_2), naming the node by its fqid less the pipeline's own id
-// (N<GEN>, b<GEN>, o<GEN>_outs, nodes_after<TOP_CHECK><SUB.CHECK>): a pin
-// names the nodes it wires, whatever their order.
+// numbers by its node's place in the dependency order, a node's channels
+// (b0, o0_outs) and a hold of its preflights (nodes_after_0_2), naming the
+// node by its fqid less the pipeline's own id (b<GEN>, o<GEN>_outs,
+// nodes_after<TOP_CHECK><SUB.CHECK>): a pin names the nodes it wires,
+// whatever their order.
 func byNode(t *testing.T, fixture string) string {
 	t.Helper()
 
@@ -1266,7 +1322,7 @@ func byNode(t *testing.T, fixture string) string {
 		t.Fatal(err)
 	}
 
-	node := func(digits string) (int, string) {
+	node := func(digits string) string {
 		i, err := strconv.Atoi(digits)
 		if err != nil || i >= len(p.topo.Nodes) {
 			t.Fatalf("%s: no node %s", fixture, digits)
@@ -1274,23 +1330,17 @@ func byNode(t *testing.T, fixture string) string {
 
 		fqid := p.topo.Nodes[i].Fqid
 		if _, rest, ok := strings.Cut(fqid, "."); ok {
-			return i, "<" + rest + ">"
+			return "<" + rest + ">"
 		}
 
-		return i, "<" + fqid + ">"
+		return "<" + fqid + ">"
 	}
 
-	nf := numberedAlias.ReplaceAllStringFunc(wiringNF(readTree(t, emitFixture(t, fixture))), func(m string) string {
-		i, name := node(numberedAlias.FindStringSubmatch(m)[1])
-
-		return "N" + name + strings.TrimPrefix(m, alias(i, p.topo.Nodes[i].Fqid))
-	})
-	nf = numberedHold.ReplaceAllStringFunc(nf, func(m string) string {
+	nf := numberedHold.ReplaceAllStringFunc(wiringNF(readTree(t, emitFixture(t, fixture))), func(m string) string {
 		out := "nodes_after"
 		var outSb1189 strings.Builder
 		for d := range strings.SplitSeq(strings.TrimPrefix(numberedHold.FindStringSubmatch(m)[1], "_"), "_") {
-			_, name := node(d)
-			outSb1189.WriteString(name)
+			outSb1189.WriteString(node(d))
 		}
 		out += outSb1189.String()
 
@@ -1299,9 +1349,8 @@ func byNode(t *testing.T, fixture string) string {
 
 	return numberedChannel.ReplaceAllStringFunc(nf, func(m string) string {
 		s := numberedChannel.FindStringSubmatch(m)
-		_, name := node(s[3])
 
-		return s[1] + s[2] + name + s[4]
+		return s[1] + s[2] + node(s[3]) + s[4]
 	})
 }
 
@@ -1323,11 +1372,11 @@ func TestEmitWaitsForPreflights(t *testing.T) {
 
 	want := []string{
 		"b<TOP_CHECK> = ENABLED(GATE(channel.of([[], [], [], []]), nodes, [node: 'TOP.TOP_CHECK', special: ''], []), [], [])",
-		"d<TOP_CHECK> = DONE(N<TOP_CHECK>.out.posted)",
+		"d<TOP_CHECK> = DONE(TOP_CHECK_MAIN.out.posted)",
 		"nodes_after<TOP_CHECK> = AFTER(nodes, d<TOP_CHECK>)",
 		"b<EMIT> = ENABLED(GATE(channel.of([[], [], [], []]), nodes_after<TOP_CHECK>, [node: 'TOP.EMIT', special: ''], []), [], [])",
 		"b<SUB.CHECK> = ENABLED(GATE(channel.of([[], [], [], []]), nodes_after<TOP_CHECK>, [node: 'TOP.SUB.CHECK', special: ''], []), [], [])",
-		"d<SUB.CHECK> = DONE(N<SUB.CHECK>.out.posted)",
+		"d<SUB.CHECK> = DONE(CHECK_MAIN.out.posted)",
 		"nodes_after<TOP_CHECK><SUB.CHECK> = AFTER(nodes_after<TOP_CHECK>, d<SUB.CHECK>)",
 		"b<SUB.WORK> = ENABLED(GATE(channel.of([[], [], [], []]), nodes_after<TOP_CHECK><SUB.CHECK>, [node: 'TOP.SUB.WORK', special: ''], []), [], [])",
 	}

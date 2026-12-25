@@ -356,7 +356,7 @@ func joinProcesses(t *testing.T, dir, mro string) []string {
 		t.Fatal(err)
 	}
 
-	return slices.DeleteFunc(names, func(name string) bool { return !strings.HasSuffix(name, "_JN") })
+	return slices.DeleteFunc(names, func(name string) bool { return !strings.HasSuffix(name, "_JOIN") })
 }
 
 // seq is the MRO int array body 1, 2, ..., n.

@@ -175,8 +175,12 @@ func TestPostSkipsUnreadOutputs(t *testing.T) {
 	}
 
 	readers, err := g.postReaders(st)
-	if err != nil || !slices.Equal(readers.Outs, []string{"a", "n"}) {
-		t.Errorf("MAKE's readers read %v (%v), want [a n]", readers.Outs, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if d := cmp.Diff([]itemKey{{Name: "a"}, {Name: "n"}}, readers.Outs); d != "" {
+		t.Errorf("what MAKE's readers read (-want +got):\n%s", d)
 	}
 
 	whole := loadFixture(t, "disabled_wholeref")
@@ -186,8 +190,8 @@ func TestPostSkipsUnreadOutputs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if posted, err := whole.g.postedOutputs(zero); err != nil || len(posted) != 1 || posted[0].Id != "v" {
-		t.Errorf("a whole-call reference to ZERO reads %v (%v), want its one output v", posted, err)
+	if posted := whole.g.postedItems(zero); len(posted) != 1 || posted[0].name != "v" {
+		t.Errorf("a whole-call reference to ZERO reads %v, want its one output v", posted)
 	}
 }
 
@@ -267,12 +271,22 @@ func (f *fixture) storedOuts(t *testing.T, node string, in, values []string) cor
 		t.Fatal(err)
 	}
 
-	outs, err := s.outs(st, nil)
-	if err != nil {
-		t.Fatal(err)
+	all := core.LazyArgumentMap{}
+
+	for _, p := range st.Callable().GetOutParams().List {
+		outs, err := s.outs(st, nil, p.GetId(), nil)
+		if errors.Is(err, ErrNotStaged) {
+			continue
+		}
+
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		maps.Copy(all, outs)
 	}
 
-	return outs
+	return all
 }
 
 // TestPostGates: a producer's post names the instances its outs disable:
@@ -321,10 +335,10 @@ type readCounter struct {
 	reads int
 }
 
-func (c *readCounter) outs(st *syntax.CallGraphStage, f Fork) (core.LazyArgumentMap, error) {
+func (c *readCounter) outs(st *syntax.CallGraphStage, f Fork, path string, t syntax.Type) (core.LazyArgumentMap, error) {
 	c.reads++
 
-	return c.store.outs(st, f)
+	return c.store.outs(st, f, path, t)
 }
 
 // TestPostGatesReadOnce: FLAGS's post in bench/forkdisabled gates GATED's
@@ -432,7 +446,7 @@ func forkDisabledFlags(tb testing.TB, n int) flagsOuts {
 		tb.Fatal(err)
 	}
 
-	if err := writeInstance(dir, Instance{Node: "FORKDISABLED.FLAGS"}); err != nil {
+	if err := writeInstance(dir, Instance{Node: "FORKDISABLED.FLAGS"}, ""); err != nil {
 		tb.Fatal(err)
 	}
 

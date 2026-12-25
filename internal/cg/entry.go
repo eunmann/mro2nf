@@ -1,11 +1,13 @@
 package cg
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -24,6 +26,8 @@ var (
 	ErrEntryFile = errors.New("entry file value refused")
 
 	errStagedEntry = errors.New("staged entry file")
+
+	errInputRoot = errors.New("input root refused")
 
 	// uriScheme is the prefix Nextflow's file() dispatches on: a value
 	// starting `<scheme>:/` names a filesystem provider; anything else,
@@ -51,20 +55,64 @@ type EntryLeaf struct {
 }
 
 // ReadInPlace is which entry file values every task of a run reads where
-// they are: a path under the S3 mount, and, where Host, any absolute path,
-// as on the profiles whose tasks run on the host's own filesystem. A
-// container profile's task sees only what it stages and mounts, so there
-// Host is false and a head-node path is staged. Launch is the dir the run
-// was launched in, where Host, else "".
+// they are: a path under the S3 mount or one of the input roots the launch
+// names (Inputs), and, where Host, any absolute path, as on the profiles
+// whose tasks run on the host's own filesystem. A container profile's task
+// sees only what it stages and mounts, so there Host is false and any other
+// head-node path is staged. Launch is the dir the run was launched in, where
+// Host, else "".
 type ReadInPlace struct {
 	Mount  shim.Mount
+	Inputs []shim.Mount
 	Host   bool
 	Launch string
 }
 
 // Holds reports whether every task reads value in place.
 func (r ReadInPlace) Holds(value string) bool {
-	return r.Mount.Holds(value) || r.Host && filepath.IsAbs(value)
+	return r.Mount.Holds(value) || r.Host && filepath.IsAbs(value) || r.HoldsInput(value)
+}
+
+// HoldsInput reports whether value lies under an input root.
+func (r ReadInPlace) HoldsInput(value string) bool {
+	return slices.ContainsFunc(r.Inputs, func(m shim.Mount) bool { return m.Holds(value) })
+}
+
+// VetInputRoots refuses an input root this task sees no files under, as no
+// other will, and one that holds the run's work dir, workDir, whose tasks'
+// outputs would then read as inputs. A container engine that mounts a dir its
+// host lacks may make it, empty.
+func (r ReadInPlace) VetInputRoots(workDir string) error {
+	for _, m := range r.Inputs {
+		if es, err := os.ReadDir(string(m)); err != nil || len(es) == 0 {
+			return fmt.Errorf("%w: %s holds no file a task sees (%w); mount it, read-only, at that path in every task", errInputRoot, m, cmp.Or(err, fs.ErrNotExist))
+		}
+
+		if !filepath.IsAbs(workDir) {
+			continue
+		}
+
+		held, err := holdsAny(shim.NewRoots(string(m)), workDir)
+		if err != nil {
+			return fmt.Errorf("input root %s: %w", m, err)
+		}
+
+		if held {
+			return fmt.Errorf("%w: %s is or holds the run's work dir %s", errInputRoot, m, workDir)
+		}
+	}
+
+	return nil
+}
+
+// VetRootLeaf refuses an entry file value under an input root that names
+// nothing there, which would fail a stage later and quietly.
+func VetRootLeaf(l EntryLeaf) error {
+	if _, err := os.Stat(l.Value); err != nil {
+		return fmt.Errorf("%w: entry input '%s' names no file under its input root: %w", ErrEntryFile, l.Input, unnamed(err))
+	}
+
+	return nil
 }
 
 // EntryLeaves are the file values of the run's entry inputs that name a
@@ -89,10 +137,10 @@ func (g *Graph) EntryLeaves() ([]EntryLeaf, error) {
 	return out, nil
 }
 
-// Roots are the read-only roots of the run's tasks: the S3 mount, each
-// entry file value in reads in place, and the pipeline's code, its include
-// path and its stages' code dirs, code, which every task finds at the paths
-// the project was transpiled from, on the host or in the image.
+// Roots are the read-only roots of the run's tasks: the S3 mount, the input
+// roots, each entry file value in reads in place, and the pipeline's code,
+// its include path and its stages' code dirs, code, which every task finds at
+// the paths the project was transpiled from, on the host or in the image.
 func (g *Graph) Roots(in ReadInPlace, code ...string) (shim.Roots, error) {
 	leaves, err := g.EntryLeaves()
 	if err != nil {
@@ -100,6 +148,9 @@ func (g *Graph) Roots(in ReadInPlace, code ...string) (shim.Roots, error) {
 	}
 
 	paths := []string{string(in.Mount)}
+	for _, m := range in.Inputs {
+		paths = append(paths, string(m))
+	}
 
 	for _, l := range leaves {
 		if in.Holds(l.Value) {
@@ -509,29 +560,56 @@ func VetEntryLeaf(l EntryLeaf, hostPaths, remote bool) error {
 }
 
 // PlanFiles are the entry file values an instance of a node stages: at
-// the fork of its entry-fed roots Key names (DottedKey), the indices into
-// the run's EntryLeaves its bindings read.
+// the fork of its roots Key names (DottedKey), the indices into the run's
+// EntryLeaves its bindings read. Key names those PLAN writes a fork of
+// (TopoRoot.planned), or, where a stage writes others, those it writes
+// every fork of: an instance no record of the first kind names, at a fork a
+// stage fixes, stages those of the second.
 type PlanFiles struct {
 	Key    string
 	Leaves []int
 }
 
-// entryFiles are, per fork of node n's entry-fed roots, the entry file
-// values st's bindings read there, in Martian's specialization of each
-// binding to the fork, so a map call over entry files stages only its own.
+// entryFiles are, per fork of node n's roots PLAN writes, the entry file
+// values st's bindings read there (PlanFiles), so a map call over entry
+// files stages only its own.
 func (g *Graph) entryFiles(st *syntax.CallGraphStage, n TopoNode, wt Topology, planned *plannedForks, leaves map[string]int) ([]PlanFiles, error) {
 	if len(leaves) == 0 {
 		return nil, nil
 	}
 
-	var roots []string
+	var fed, every []string
 
 	for _, r := range n.Roots {
-		if slices.ContainsFunc(wt.Roots, func(x TopoRoot) bool { return x.Fqid == r && len(x.Producers) == 0 }) {
-			roots = append(roots, r)
+		i := slices.IndexFunc(wt.Roots, func(x TopoRoot) bool { return x.Fqid == r })
+		if i < 0 || !wt.Roots[i].planned() {
+			continue
+		}
+
+		every = append(every, r)
+
+		if len(wt.Roots[i].Producers) == 0 {
+			fed = append(fed, r)
 		}
 	}
 
+	out, err := g.filesAt(st, fed, planned, leaves)
+	if err != nil || !slices.ContainsFunc(out, func(f PlanFiles) bool { return len(f.Leaves) > 0 }) {
+		return nil, err
+	}
+
+	if len(every) == len(fed) {
+		return slices.DeleteFunc(out, func(f PlanFiles) bool { return len(f.Leaves) == 0 }), nil
+	}
+
+	own, err := g.filesAt(st, every, planned.every, leaves)
+
+	return append(out, own...), err
+}
+
+// filesAt are the entry file values st's bindings read at each fork planned
+// for roots, in Martian's specialization of each binding to the fork.
+func (g *Graph) filesAt(st *syntax.CallGraphStage, roots []string, planned *plannedForks, leaves map[string]int) ([]PlanFiles, error) {
 	r := &resolver{g: g, st: emptyStore{}}
 
 	var out []PlanFiles
@@ -552,9 +630,7 @@ func (g *Graph) entryFiles(st *syntax.CallGraphStage, n TopoNode, wt Topology, p
 			}
 		}
 
-		if len(found) > 0 {
-			out = append(out, PlanFiles{Key: DottedKey(entryFork{ords: in.ords}.key(roots)), Leaves: slices.Sorted(maps.Keys(found))})
-		}
+		out = append(out, PlanFiles{Key: DottedKey(entryFork{ords: in.ords}.key(roots)), Leaves: slices.Sorted(maps.Keys(found))})
 	}
 
 	return out, nil
@@ -629,6 +705,29 @@ func (g *Graph) StagedEntryFiles(dir string, ids []int) (map[string]string, erro
 		}
 
 		out[leaves[id].Value] = p
+	}
+
+	return out, nil
+}
+
+// EntryOrigins maps the path of each of files, entry file values the task
+// staged below dir (StagedEntryFiles), that is a copy of the task's own to
+// the path that identifies it in every task staging the value: the value,
+// escaped to one path component, and the file's name. Any other is read at
+// the value's own path, which is the same in each.
+func EntryOrigins(dir string, files map[string]string) (map[string]string, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errStagedEntry, err)
+	}
+
+	below := abs + string(filepath.Separator)
+	out := map[string]string{}
+
+	for value, p := range files {
+		if strings.HasPrefix(p, below) {
+			out[p] = filepath.Join(string(filepath.Separator), url.PathEscape(value), filepath.Base(p))
+		}
 	}
 
 	return out, nil

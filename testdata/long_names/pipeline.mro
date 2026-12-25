@@ -1,0 +1,74 @@
+# Names a pipeline may have but no one file may. TAKE splits two stages'
+# outputs, whose elements FILES posts by the ids of TAKE and of FILES, together
+# longer than a file name. LIST's output has a name that alone is longer, and
+# more values than a task passes as text.
+filetype bin;
+
+stage IDS(
+    out int[] ids,
+    src py    "stages/ids",
+)
+
+stage FILES(
+    out bin[] fs,
+    src py    "stages/files",
+)
+
+stage TAKE(
+    in  int i,
+    in  bin f,
+    out int n,
+    src py  "stages/take",
+)
+
+stage LIST(
+    out int[] every_value_of_a_very_long_output_name_of_a_very_long_output_name_of_a_very_long_output_name_of_a_very_long_output_name_of_a_very_long_output_name_of_a_very_long_output_name_of_a_very_long_output_name_of_a_very_long_output_name_of_a_very_long_output_name_of_a_very_long_output_name,
+    src py    "stages/list",
+)
+
+stage SUM(
+    in  int[] xs,
+    out int   n,
+    src py    "stages/sum",
+)
+
+pipeline PER_SAMPLE_ANALYZER_OF_EVERY_ONE_OF_THE_BARCODES_AND_THE_FEATURES(
+    out int[] ns,
+    out int   total,
+)
+{
+    call IDS()
+
+    call FILES()
+
+    map call TAKE(
+        i = split IDS.ids,
+        f = split FILES.fs,
+    )
+
+    call LIST()
+
+    call SUM(
+        xs = LIST.every_value_of_a_very_long_output_name_of_a_very_long_output_name_of_a_very_long_output_name_of_a_very_long_output_name_of_a_very_long_output_name_of_a_very_long_output_name_of_a_very_long_output_name_of_a_very_long_output_name_of_a_very_long_output_name_of_a_very_long_output_name,
+    )
+
+    return (
+        ns    = TAKE.n,
+        total = SUM.n,
+    )
+}
+
+pipeline GEM_WELL_PROCESSOR_FOR_ALL_THE_LIBRARIES_AND_ALL_THE_SAMPLES(
+    out int[] ns,
+    out int   total,
+)
+{
+    call PER_SAMPLE_ANALYZER_OF_EVERY_ONE_OF_THE_BARCODES_AND_THE_FEATURES()
+
+    return (
+        ns    = PER_SAMPLE_ANALYZER_OF_EVERY_ONE_OF_THE_BARCODES_AND_THE_FEATURES.ns,
+        total = PER_SAMPLE_ANALYZER_OF_EVERY_ONE_OF_THE_BARCODES_AND_THE_FEATURES.total,
+    )
+}
+
+call GEM_WELL_PROCESSOR_FOR_ALL_THE_LIBRARIES_AND_ALL_THE_SAMPLES()

@@ -46,6 +46,8 @@ The staging probe reads every task work dir (see probe_task_dirs):
                  (#614)
   gathers     -- set by --gathers: the stage calls bench_report.py lets stage
                  more at a wider width
+  value_gathers -- set by --value-gathers: the stage calls it lets carry
+                 more value records, but stage no more
   uploaded_bytes / plumbing_uploaded_bytes -- bytes of the files all tasks /
                  plumbing tasks wrote into their work dirs, every hard link
                  counted: an upper bound on what an object-store backend
@@ -114,7 +116,8 @@ def parse_trace(path, stages):
     still count each task once.
 
     The fully qualified task name (`WF:PROC (n)`; the generated
-    processes set no `tag`, so the index makes each task's name unique) is the
+    stage processes' `tag`, or the index of one with none, makes each task's
+    name unique) is the
     stable task identity, and every attempt of one task repeats it. Keying
     rows by that name and letting the last attempt win therefore counts each
     task once, retried or not, and reads rchar/wchar from the attempt that
@@ -136,16 +139,17 @@ def parse_trace(path, stages):
     tasks, plumb_tasks, procs, rchar, wchar = 0, 0, set(), 0.0, 0.0
     for name, cols in by_name.items():
         tasks += 1
-        # Strip the workflow path prefix (A:B:PROC) and the chunk tag " (n)".
-        base = name.split(" (")[0].split(":")[-1]
-        procs.add(base)
-        if base not in stages:
+        # Strip the chunk tag " (n)", then the workflow path (A:B:PROC), whose
+        # calls may each hold a process of one name.
+        proc = name.split(" (")[0]
+        procs.add(proc)
+        if proc.split(":")[-1] not in stages:
             plumb_tasks += 1
         if "rchar" in idx:
             rchar += parse_size(cols[idx["rchar"]])
         if "wchar" in idx:
             wchar += parse_size(cols[idx["wchar"]])
-    plumbing = sorted(p for p in procs if p not in stages)
+    plumbing = sorted(p for p in procs if p.split(":")[-1] not in stages)
     return tasks, plumb_tasks, len(procs), int(rchar), int(wchar), plumbing
 
 
@@ -529,6 +533,11 @@ def parse_args():
         default="",
         help="comma-separated stage calls whose jobs each read one input per unit of width",
     )
+    p.add_argument(
+        "--value-gathers",
+        default="",
+        help="comma-separated stage calls whose jobs each read one value per unit of width",
+    )
     p.add_argument("--gc-logs", default="", help="dir of the driver JVM's -Xlog:gc files")
     p.add_argument("--wall-seconds", type=float, default=0, help="the run's wall time")
     return p.parse_args()
@@ -569,6 +578,8 @@ def main():
         m["wall_seconds"] = round(a.wall_seconds, 1)
     if a.gathers:
         m["gathers"] = a.gathers.split(",")
+    if a.value_gathers:
+        m["value_gathers"] = a.value_gathers.split(",")
     print(json.dumps(m))
 
 

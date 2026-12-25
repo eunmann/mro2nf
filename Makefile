@@ -16,7 +16,7 @@ DEADCODE := go run golang.org/x/tools/cmd/deadcode@v0.52.0
 GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@v1.9.0
 SCC := go run github.com/boyter/scc/v3@v3.7.0
 
-.PHONY: build test cross cover test-e2e test-e2e-docker test-mrp-diff gen-diff record-goldens lint-nf bench test-scale test-cellranger test-corpus shard-weights lint lint-check vulncheck deadcode docs-divergences notices cloc install clean help
+.PHONY: build test test-timing cross cover test-e2e test-e2e-full test-e2e-docker test-mrp-diff gen-diff record-goldens lint-nf bench test-scale test-cellranger test-corpus shard-weights lint lint-check vulncheck deadcode docs-divergences notices cloc install clean help
 
 # Minimum total statement coverage (cross-package) the cover gate accepts. Keep
 # it a little under the current `make cover` total so refactors don't flap while
@@ -37,6 +37,9 @@ build: ## Build mro2nf, mre and mrjob
 
 test: ## Run unit tests
 	go test ./... 2>&1 | tee artifacts/test.log
+
+test-timing: ## Nightly unit tests that measure time, which a busy machine fails
+	MRO2NF_TIMING=1 go test -count=1 -v -run '^TestPlanEntryLinear$$' ./internal/cg/
 
 # The platforms release.yml ships archives for (TestCrossCompilesReleasePlatforms).
 # go test -exec=true compiles and links each test binary for the platform and
@@ -72,15 +75,24 @@ cover: ## Unit-test coverage gate: fails below COVER_MIN% total statements
 # running Nextflow. Partitioned by -run/-skip so CI runs the docker suite as
 # its own job. test-e2e includes the mrp differential, which needs a
 # Martian build at MARTIAN_BIN: it skips without one, and fails under
-# E2E_REQUIRE=1 (CI).
+# E2E_REQUIRE=1 (CI). test-e2e is what a PR runs, test-e2e-full what the
+# nightly does: E2E_NIGHTLY besides, the generated and corpus programs and the
+# tests that measure rather than check behaviour
+# (TestE2ETargetsPartitionTheSuite).
 # Each parallel case is an idle-heavy `nextflow run` (JVM startup + tiny
 # tasks), so oversubscribing cores is a win; the harness caps every JVM at
 # -Xmx512m, bounding 10 concurrent runs to ~5 GB.
 E2E_PARALLEL ?= 10
 GO_E2E := go test -tags e2e -count=1 -parallel $(E2E_PARALLEL) -v ./test/e2e/
 
-test-e2e: build ## Run the e2e suite (golden table, mrp differential, cloud-sim, failure paths, knobs)
-	$(GO_E2E) -timeout 30m -skip '^TestDocker|^TestGenerated|^TestRecordGoldens|^TestBench|^TestNextflowLint|^TestCellRanger|^TestScale'
+E2E_OTHER := ^TestDocker|^TestGenerated|^TestRecordGoldens|^TestBench|^TestNextflowLint|^TestCellRanger|^TestScale
+E2E_NIGHTLY := ^TestCorpusStubDiff$$|^TestGenDiff$$|^TestGroupingScalesLinearly$$|^TestLaunchEdges$$|^TestMrpDiffBenchJobs$$
+
+test-e2e: build ## Run a PR's e2e suite (golden table, mrp differential, cloud-sim, failure paths, knobs)
+	$(GO_E2E) -timeout 30m -skip '$(E2E_OTHER)|$(E2E_NIGHTLY)'
+
+test-e2e-full: build ## Run the nightly's e2e suite: test-e2e, the corpus and generative differentials, and the scaling tests
+	$(GO_E2E) -timeout 30m -skip '$(E2E_OTHER)'
 
 test-e2e-docker: build ## Run pipelines under the generated docker profile, each in an image built FROM the runtime image (cloud isolation)
 	$(GO_E2E) -timeout 30m -run '^TestDocker|^TestGenerated'
@@ -88,7 +100,7 @@ test-e2e-docker: build ## Run pipelines under the generated docker profile, each
 test-mrp-diff: build ## Differential test vs real Martian mrp (set MARTIAN_BIN; default ~/workdir/martian/bin)
 	$(GO_E2E) -timeout 30m -run '^TestMrpDiff'
 
-# The long generative differential (#350). test-e2e runs TestGenDiff on the
+# The long generative differential (#350). test-e2e-full runs TestGenDiff on the
 # checked-in smoke seeds; this runs GEN_COUNT seeds from GEN_SEEDS (a number,
 # "random", or a comma list), within GEN_TIMEOUT. The other GEN_* knobs
 # (prebuilt binaries, artifact dir, shrink and time budgets) are documented in
@@ -145,10 +157,12 @@ test-corpus: build ## Corpus sweeps, nextflow lint and stub differential over CO
 
 # The shards balance on these weights (test/shard). Worth re-recording when
 # one shard's time pulls away from the others'; tests added since run on the
-# shard their name hashes to.
-shard-weights: ## Record the e2e shard weights from RUN=<id of a green PR Validation run>
-	@test -n '$(RUN)' || { echo 'shard-weights: set RUN to the id of a green PR Validation run'; exit 1; }
-	gh run view '$(RUN)' --log | go run ./test/shard/recordweights
+# shard their name hashes to. A PR Validation run records its own tests and
+# keeps the weights of the nightly's; a daily Nightly run records every one,
+# from its latest-stable lane, as the floor lane runs the same tests again.
+shard-weights: ## Record the e2e shard weights from RUN=<id of a green PR Validation or daily Nightly run>
+	@test -n '$(RUN)' || { echo 'shard-weights: set RUN to the id of a green PR Validation or daily Nightly run'; exit 1; }
+	gh run view '$(RUN)' --log | grep -v '^Nightly test-e2e shard .* (Nextflow [0-9]' | go run ./test/shard/recordweights
 
 # --build-tags e2e pulls the tag-gated test/e2e harness into the lint set; the
 # tag is additive (no !e2e constraints exist), so every other package lints

@@ -1,0 +1,125 @@
+# Map calls three deep over the rows of a literal of several stages' nested
+# outputs, zipped with one stage's: a fork of the innermost call stages its
+# own element of the literal's output its outermost fork takes, not that
+# output or its row. The literal an array and a typed map, and one whose
+# elements are themselves literals, over empty and null rows.
+filetype txt;
+
+stage ROWS(
+    in  string       name,
+    out txt[]        fs,
+    out txt[][]      fss,
+    out txt[][][]    deep,
+    out map<txt[][]> keyed,
+    src py           "stages/rows",
+)
+
+stage TWO(
+    in  txt    f,
+    in  txt    g,
+    out string s,
+    src py     "stages/two",
+)
+
+stage TOT(
+    in  string[] ss,
+    out string   s,
+    src py       "stages/tot",
+)
+
+pipeline ROW(
+    in  txt[]    fs,
+    in  txt[]    gs,
+    out string   tot,
+    out string[] ss,
+)
+{
+    map call TWO(
+        f = split self.fs,
+        g = split self.gs,
+    )
+
+    call TOT(
+        ss = TWO.s,
+    )
+
+    return (
+        tot = TOT.s,
+        ss  = TWO.s,
+    )
+}
+
+pipeline TABLE(
+    in  txt[][] fss,
+    in  txt[][] gss,
+    out ROW[]   rows,
+)
+{
+    map call ROW(
+        fs = split self.fss,
+        gs = split self.gss,
+    )
+
+    return (
+        rows = ROW,
+    )
+}
+
+pipeline ROW_LITERAL(
+    out TABLE[]    tables,
+    out map<TABLE> keyed,
+    out TABLE[]    nested,
+)
+{
+    call ROWS as A(
+        name = "a",
+    )
+
+    call ROWS as B(
+        name = "b",
+    )
+
+    map call TABLE(
+        fss = split A.deep,
+        gss = split [
+            B.fss,
+            A.fss,
+        ],
+    )
+
+    map call TABLE as KEYED(
+        fss = split {
+            "x": A.fss,
+            "y": A.fss,
+        },
+        gss = split {
+            "x": B.fss,
+            "y": A.fss,
+        },
+    )
+
+    map call TABLE as NESTED(
+        fss = split [
+            [
+                A.fs,
+                B.fs,
+            ],
+            [
+                B.fs,
+                A.fs,
+            ],
+        ],
+        gss = split [
+            B.fss,
+            A.fss,
+        ],
+    )
+
+    return (
+        tables = TABLE,
+        keyed  = KEYED,
+        nested = NESTED,
+    )
+}
+
+call ROW_LITERAL()

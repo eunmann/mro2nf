@@ -29,17 +29,22 @@ var (
 // store serves the upstream values one task staged.
 type store interface {
 	// outs returns the outs stage st wrote at fork f (f has one part per
-	// root of st), or an error wrapping ErrNotStaged.
-	outs(st *syntax.CallGraphStage, f Fork) (core.LazyArgumentMap, error)
+	// root of st), at least what a reference to path, taken as a t, reads of
+	// them, or an error wrapping ErrNotStaged.
+	outs(st *syntax.CallGraphStage, f Fork, path string, t syntax.Type) (core.LazyArgumentMap, error)
 	// element returns the staged fork element of root at f, the fork of
 	// root's outer roots plus root's own part: its element of root's own
 	// source. It is false when no element is staged or it carries no value.
 	element(root *syntax.CallGraphStage, f Fork) (json.RawMessage, bool, error)
-	// partner returns the staged partner element of ref's output at index
-	// ix of root (partner): its value, nil for a null output, or
+	// partner returns the staged partner element of ref's output for a
+	// split over root at the indices path, those of the rows the split is
+	// within and then root's (partner): its value, nil for a null output, or
 	// errNoElement for an index it has no element at. It is false when no
 	// partner element of the output is staged.
-	partner(root *syntax.CallGraphStage, ref *syntax.RefExp, ix syntax.CollectionIndex) (json.RawMessage, bool, error)
+	partner(root *syntax.CallGraphStage, ref *syntax.RefExp, path []syntax.CollectionIndex) (json.RawMessage, bool, error)
+	// count returns the indices of root's forks at the fork outer of its
+	// outer roots, false when the task staged no count of them.
+	count(root *syntax.CallGraphStage, outer Fork) ([]syntax.CollectionIndex, bool)
 }
 
 // resolver evaluates call-graph expressions at a fork by Martian core's own
@@ -133,7 +138,7 @@ func (r *resolver) resolveRef(e *syntax.RefExp, t syntax.Type, fork Fork) (json.
 		return nil, fmt.Errorf("ref %s.%s: %w", e.Id, e.OutputId, err)
 	}
 
-	outs, err := r.st.outs(up, uf)
+	outs, err := r.st.outs(up, uf, e.OutputId, t)
 	if err != nil {
 		return nil, fmt.Errorf("ref %s.%s: %w", e.Id, e.OutputId, err)
 	}

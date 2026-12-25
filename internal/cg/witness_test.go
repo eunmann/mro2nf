@@ -151,6 +151,14 @@ func TestCoversRefuses(t *testing.T) {
 		t.Errorf("a subset is not covered: %v", err)
 	}
 
+	// A post writes its forks by row or by ordinal, as the wiring joins them.
+	fed := Topology{Nodes: w.Nodes, Roots: []TopoRoot{{Fqid: "P.B", Producers: []string{"P.A"}}}}
+	byRow := Topology{Nodes: w.Nodes, Roots: []TopoRoot{{Fqid: "P.B", Producers: []string{"P.A"}, Rows: []string{"P.C"}}}}
+
+	if fed.Covers(byRow) == nil || byRow.Covers(fed) == nil || byRow.Covers(byRow) != nil {
+		t.Error("a root's forks posted by row are covered by those posted by ordinal, or not by row")
+	}
+
 	w.Nodes[1].Collapsible = true
 
 	if err := w.Covers(fewer); err != nil {

@@ -339,3 +339,29 @@ func TestOutsReadNoUnpublishedGate(t *testing.T) {
 		t.Errorf("the pipeline outs read TOP.GATE: %v", topo.Outs)
 	}
 }
+
+// TestCountOfACallNoStageForksOn: a stage that gathers a sub-pipeline's outs
+// none of its stages fork reads the count of its forks, and no output of the
+// stage whose structs, files and all, it maps over.
+func TestCountOfACallNoStageForksOn(t *testing.T) {
+	g, err := Load("../../bench/rowmembers/pipeline_w4.mro", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := g.Stage("GRID.TALLY")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reads := g.nodeReads(st)
+	got := make([]string, len(reads))
+
+	for i, r := range reads {
+		got[i] = r.Node
+	}
+
+	if d := cmp.Diff([]string{"GRID.EACH.TALLY", CountNode("GRID.EACH")}, got); d != "" {
+		t.Errorf("nodes TALLY reads (-want +got):\n%s", d)
+	}
+}

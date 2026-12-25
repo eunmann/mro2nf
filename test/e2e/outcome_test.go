@@ -311,7 +311,9 @@ func outcomeOf(m divergence.OutcomeMatcher) runOutcome {
 // mrp with --monitor and the Nextflow run with --mro2nf_monitor true.
 // autoretry launches mrp with --autoretry and the Nextflow run with
 // process.maxRetries set to it, the mapping docs/usage.md gives, and
-// retries is how many times the Nextflow run retries one task.
+// retries is how many times the Nextflow run retries one task. scratch runs
+// each Nextflow task in a scratch dir with copied inputs (cloudConfig), which
+// keeps no stamp of the stage a failed task ran.
 type mrpOutcomeCase struct {
 	name       string
 	mrp        runOutcome
@@ -320,6 +322,7 @@ type mrpOutcomeCase struct {
 	params     string
 	mro        string
 	monitor    bool
+	scratch    bool
 	autoretry  int
 	retries    int
 }

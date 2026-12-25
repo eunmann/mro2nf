@@ -1,0 +1,125 @@
+filetype txt;
+
+
+# Benchmark: a map call over the files of a row, beside a call that reads the
+# row whole. ROW runs over the structs of A zipped with B's, each of W files:
+# a USE reads one file and the two structs' ids, so its task stages that file
+# alone, though WHOLE's stages every one of both. Run at two widths
+# (pipeline_w4.mro, pipeline_w8.mro): plumbing tasks must be identical at both,
+# and no USE task may stage more at the wider one. TALLY gathers what a map
+# call over A's structs returns of them, no file: it takes their count alone,
+# and stages none. EACH's own TALLY is forked on no struct and reads A's
+# count: mrp waits for the stages behind what a stage gathers, not for the one
+# its forks come from, and would now and then hand TALLY a null before A ends.
+
+struct REC(
+    int   id,
+    txt[] parts,
+)
+
+struct ID(
+    int id,
+)
+
+stage MKROWS(
+    in  int   n,
+    out REC[] recs,
+    out int   count,
+    src py    "stages/mkrows",
+)
+
+stage USE(
+    in  txt part,
+    in  ID  own,
+    in  ID  other,
+    out int size,
+    src py  "stages/use",
+)
+
+stage WHOLE(
+    in  REC own,
+    in  REC other,
+    out int size,
+    src py  "stages/whole",
+)
+
+stage TALLY(
+    in  int[] ids,
+    out int   n,
+    src py    "stages/tally",
+)
+
+pipeline EACH(
+    in  REC rec,
+    in  int count,
+    out int id,
+    out int n,
+)
+{
+    call TALLY(
+        ids = [self.count],
+    )
+
+    return (
+        id = self.rec.id,
+        n  = TALLY.n,
+    )
+}
+
+pipeline ROW(
+    in  REC   own,
+    in  REC   other,
+    out int[] sizes,
+    out int   whole,
+)
+{
+    map call USE(
+        part  = split self.own.parts,
+        own   = self.own,
+        other = self.other,
+    )
+
+    call WHOLE(
+        own   = self.own,
+        other = self.other,
+    )
+
+    return (
+        sizes = USE.size,
+        whole = WHOLE.size,
+    )
+}
+
+pipeline GRID(
+    in  int   n,
+    out ROW[] rows,
+    out int   ids,
+)
+{
+    call MKROWS as A(
+        n = self.n,
+    )
+
+    call MKROWS as B(
+        n = self.n,
+    )
+
+    map call ROW(
+        own   = split A.recs,
+        other = split B.recs,
+    )
+
+    map call EACH(
+        rec   = split A.recs,
+        count = A.count,
+    )
+
+    call TALLY(
+        ids = EACH.n,
+    )
+
+    return (
+        rows = ROW,
+        ids  = TALLY.n,
+    )
+}

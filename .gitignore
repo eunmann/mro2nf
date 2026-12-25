@@ -7,8 +7,6 @@
 /work/
 /results/
 /artifacts/*
-# scripts/aws/perf run directories: they hold an AWS account's data.
-/runs/
 !/artifacts/.gitkeep
 __pycache__/
 *.pyc

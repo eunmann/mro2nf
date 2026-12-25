@@ -38,9 +38,9 @@ const (
 	// resolved the ref input to.
 	releaseSHA = "${{ needs.gate.outputs.sha }}"
 
-	// releaseNotesPath is where the tag step writes the notes the release
-	// step reads.
-	releaseNotesPath = "${{ runner.temp }}/release-notes.md"
+	// releaseNotesFile is the file in $RUNNER_TEMP the tag step writes the
+	// notes to and the release step reads.
+	releaseNotesFile = "release-notes.md"
 
 	// releaseCuratedNotes has Markdown headings, which git's default cleanup
 	// drops as comments, and a paragraph spanning lines.
@@ -454,8 +454,8 @@ func TestReleaseChecksumsCoverArchives(t *testing.T) {
 }
 
 // TestReleasePublishesArchives follows each archive from the build job's
-// upload to the release: the publish job downloads every platform's
-// artifact and attaches the archives and SHA256SUMS, and nothing else.
+// upload to the publish job, which downloads every platform's artifact and
+// not the image's. TestReleaseCreateStep pins what the release attaches.
 func TestReleasePublishesArchives(t *testing.T) {
 	upload := releaseStep(t, "build", stepUses("actions/upload-artifact")).get("with")
 	if got := scalarOf(upload.get("path")); got != "${{ steps.archive.outputs.file }}" {
@@ -463,17 +463,6 @@ func TestReleasePublishesArchives(t *testing.T) {
 	}
 
 	pattern := scalarOf(releaseStep(t, "publish", func(s *yamlNode) bool { return s.get("with").get("pattern") != nil }).get("with").get("pattern"))
-
-	gh := releaseStep(t, "publish", stepUses("softprops/action-gh-release")).get("with")
-
-	assets := strings.Split(scalarOf(gh.get("files")), "\n")
-	if diff := cmp.Diff([]string{"mro2nf-*.tar.gz", "SHA256SUMS"}, assets); diff != "" {
-		t.Errorf("%s release files (-want +got):\n%s", releaseWorkflow, diff)
-	}
-
-	if got := scalarOf(gh.get("fail_on_unmatched_files")); got != "true" {
-		t.Errorf("%s fail_on_unmatched_files = %q, want true", releaseWorkflow, got)
-	}
 
 	image := scalarOf(releaseStep(t, "image", stepUses("actions/upload-artifact")).get("with").get("name"))
 	if ok, err := path.Match(pattern, image); err != nil || ok {
@@ -486,10 +475,6 @@ func TestReleasePublishesArchives(t *testing.T) {
 
 		if ok, err := path.Match(pattern, name); err != nil || !ok {
 			t.Errorf("%s download pattern %q misses artifact %q", releaseWorkflow, pattern, name)
-		}
-
-		if ok, err := path.Match(assets[0], "mro2nf-"+releaseTag+"-"+p+".tar.gz"); err != nil || !ok {
-			t.Errorf("%s release files %q miss the %s archive", releaseWorkflow, assets[0], p)
 		}
 	}
 }
@@ -890,7 +875,7 @@ var releasePublishing = map[string]func(*yamlNode) bool{
 	"skopeo":   func(s *yamlNode) bool { return stepRuns("skopeo copy")(s) && stepRuns("docker://")(s) },
 	"login":    stepUses("docker/login-action"),
 	"attest":   stepUses("actions/attest-build-provenance"),
-	"release":  stepUses("softprops/action-gh-release"),
+	"release":  stepRuns("gh release"),
 }
 
 // TestReleasePublishesInOrder keeps every step that tags, pushes or releases
@@ -917,7 +902,7 @@ func TestReleasePublishesInOrder(t *testing.T) {
 	steps := jobs.get("publish").get("steps").items
 	tag := slices.IndexFunc(steps, stepRuns("git push"))
 	image := slices.IndexFunc(steps, stepRuns("skopeo copy"))
-	release := slices.IndexFunc(steps, stepUses("softprops/action-gh-release"))
+	release := slices.IndexFunc(steps, stepRuns("gh release create"))
 
 	latest := slices.IndexFunc(steps, stepRuns(":latest"))
 
@@ -972,29 +957,62 @@ func TestReleaseRequiresSkopeo(t *testing.T) {
 	}
 }
 
-// TestReleaseNotesFromInput pins the release on the tag the workflow
-// created: its title is the tag and its body the notes the tag step wrote,
-// above GitHub's generated list of merged PRs.
-func TestReleaseNotesFromInput(t *testing.T) {
-	gh := releaseStep(t, "publish", stepUses("softprops/action-gh-release")).get("with")
+// TestReleaseCreateStep runs the publish job's release step with a stand-in
+// gh that records its arguments: one `gh release create`, on the tag the
+// workflow created, titled with it, takes every archive and SHA256SUMS and
+// nothing else, so gh publishes only after uploading them, as an immutable
+// release needs. Its body is the notes the tag step wrote and GitHub's
+// generated list of merged PRs.
+func TestReleaseCreateStep(t *testing.T) {
+	requireTools(t, "bash")
 
-	got := map[string]string{}
-	for _, k := range []string{"tag_name", "body_path", "generate_release_notes", "prerelease"} {
-		got[k] = scalarOf(gh.get(k))
+	step := releaseStep(t, "publish", stepRuns("gh release create"))
+	if got := scalarOf(step.get("env").get("GH_TOKEN")); got != "${{ github.token }}" {
+		t.Errorf("%s release env GH_TOKEN = %q, want the job's token", releaseWorkflow, got)
 	}
 
-	want := map[string]string{
-		"tag_name":               "${{ inputs.version }}",
-		"body_path":              releaseNotesPath,
-		"generate_release_notes": "true",
-		"prerelease":             "${{ env.PRERELEASE }}",
-	}
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("%s release (-want +got):\n%s", releaseWorkflow, diff)
+	bin, tmp := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/bash\nprintf '%s\\n' \"$@\" >> \"$GH_LOG\"\n"), 0o755); err != nil {
+		t.Fatal(err)
 	}
 
-	if gh.get("name") != nil || gh.get("body") != nil {
-		t.Errorf("%s release sets name or body; the title is the tag and the body the notes file", releaseWorkflow)
+	for _, c := range []struct{ version, prerelease, latest string }{
+		{releaseTag, "false", "true"},
+		{releaseTag, "false", "false"},
+		{releaseTag + "-rc1", "true", "false"},
+	} {
+		dir, log := t.TempDir(), filepath.Join(t.TempDir(), "gh.log")
+		platforms := releasePlatforms(t)
+
+		assets := make([]string, 0, len(platforms)+1)
+		for _, p := range platforms {
+			assets = append(assets, "mro2nf-"+c.version+"-"+p+".tar.gz")
+		}
+
+		assets = append(assets, "SHA256SUMS")
+
+		for _, f := range slices.Concat([]string{"README.md", releaseImageArchive}, assets) {
+			if err := os.WriteFile(filepath.Join(dir, f), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		want := slices.Concat([]string{"release", "create", c.version}, assets, []string{
+			"--verify-tag", "--title", c.version, "--notes-file", filepath.Join(tmp, releaseNotesFile), "--generate-notes",
+			"--prerelease=" + c.prerelease, "--latest=" + c.latest,
+		})
+
+		runReleaseStep(t, scalarOf(step.get("run")), dir, "PATH="+bin+":"+os.Getenv("PATH"), "GH_LOG="+log, "RUNNER_TEMP="+tmp,
+			"VERSION="+c.version, "PRERELEASE="+c.prerelease, "LATEST="+c.latest)
+
+		raw, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if diff := cmp.Diff(want, strings.Split(strings.TrimSpace(string(raw)), "\n")); diff != "" {
+			t.Errorf("%s latest=%s: gh arguments (-want +got):\n%s", c.version, c.latest, diff)
+		}
 	}
 }
 
@@ -1044,7 +1062,7 @@ func runTagStep(t *testing.T, step *yamlNode, dir, commit, version, notes string
 		return log, err
 	}
 
-	written, err := os.ReadFile(strings.Replace(releaseNotesPath, "${{ runner.temp }}", tmp, 1))
+	written, err := os.ReadFile(filepath.Join(tmp, releaseNotesFile))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1166,8 +1184,8 @@ func TestReleaseLatestIsHighestVersion(t *testing.T) {
 		t.Errorf("%s publish decides latest at step %d, after the tag at %d", releaseWorkflow, verdict, tag)
 	}
 
-	if got := scalarOf(releaseStep(t, "publish", stepUses("softprops/action-gh-release")).get("with").get("make_latest")); got != "${{ steps.latest.outputs.latest }}" {
-		t.Errorf("%s make_latest = %q, want the latest step's verdict", releaseWorkflow, got)
+	if got := scalarOf(releaseStep(t, "publish", stepRuns("gh release create")).get("env").get("LATEST")); got != "${{ steps.latest.outputs.latest }}" {
+		t.Errorf("%s release env LATEST = %q, want the latest step's verdict", releaseWorkflow, got)
 	}
 
 	cases := []struct{ version, tags, want string }{

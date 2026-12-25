@@ -2,8 +2,9 @@ name: PR Validation
 
 # A PR that changes only files no code job reads (the `changes` job lists them)
 # skips the heavy jobs and runs only the tests of docs and agent files; one
-# that changes the CDK app also runs the CDK job. This workflow is the ONLY
-# source of the seven required contexts (#280): a second workflow posting the
+# that changes the CDK app also runs the CDK job, and only one that changes
+# what the bench measures runs the bench. This workflow is the ONLY
+# source of the required contexts (#280): a second workflow posting the
 # same names lets branch protection accept its success before the real job
 # reports. TestRequiredContexts* guards that.
 on:
@@ -30,7 +31,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# Every required job but Unit tests carries the same gate:
+# Every required job but Unit tests, CDK app and Bench carries the same gate:
 #   needs: changes
 #   if: ${{ <status> && !(needs.changes.result == 'success' && needs.changes.outputs.code == 'false') }}
 # It skips only on a successful no-code verdict, and GitHub counts a job
@@ -39,8 +40,8 @@ concurrency:
 # success(): without it a FAILED `changes` job would skip every required job,
 # and those skips would pass branch protection. With it, a failed `changes`
 # runs full validation. Unit tests runs on every PR and gates its code steps
-# on the same verdict. The CDK job has the same gate on the `cdk` verdict, so
-# it too can be made required.
+# on the same verdict. CDK app has the same gate on the `cdk` verdict, and
+# Bench on the `bench` one.
 jobs:
   changes:
     name: Detect code changes
@@ -49,6 +50,7 @@ jobs:
     outputs:
       code: ${{ steps.diff.outputs.code }}
       cdk: ${{ steps.diff.outputs.cdk }}
+      bench: ${{ steps.diff.outputs.bench }}
     steps:
       # fetch-depth 2: a pull_request checkout is the PR's merge commit, and
       # its first parent is the base tip the PR merges into.
@@ -64,21 +66,29 @@ jobs:
           # --no-renames: a code file renamed into docs/ is still a code
           # deletion. Written to a file so a git failure fails the step.
           git diff --name-only --no-renames -z HEAD^1 HEAD > "$RUNNER_TEMP/changed"
-          code=false cdk=false
+          code=false cdk=false bench=false
           # A path no arm names is code. The CDK app's go.mod is code too: it
           # keeps the app's node_modules out of every ./... walk.
           while IFS= read -r -d '' f; do
             case "$f" in
               *.md | docs/* | .claude/* | LICENSE) ;;
-              .github/dependabot.yml | .gitignore | scripts/aws/perf/*) ;;
+              .github/dependabot.yml | .gitignore) ;;
               deploy/awsbatch-cdk/go.mod | .github/workflows/pr-validation.yml)
                 echo "code and CDK change: $f"; code=true cdk=true ;;
               deploy/awsbatch-cdk/*) echo "CDK change: $f"; cdk=true ;;
               *) echo "code change: $f"; code=true ;;
             esac
+            # What the bench measures: the wiring and the bundles, its shapes,
+            # and its own harness.
+            case "$f" in
+              internal/cg/*_test.go | internal/cgnf/*_test.go | internal/shim/*_test.go) ;;
+              internal/cg/* | internal/cgnf/* | internal/shim/* | bench/* | test/e2e/bench_* | .github/workflows/pr-validation.yml)
+                echo "bench change: $f"; bench=true ;;
+            esac
           done < "$RUNNER_TEMP/changed"
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "cdk=$cdk" >> "$GITHUB_OUTPUT"
+          echo "bench=$bench" >> "$GITHUB_OUTPUT"
 
   lint:
     name: Lint
@@ -192,8 +202,8 @@ jobs:
   # contiguous range 0..N-1 that harness shardSkip's partition requires.
   #
   # NOTE: "Detect code changes", "E2E shard config" and "E2E shard N" are
-  # internal contexts. Do NOT mark them required in branch protection: only the
-  # seven aggregate contexts are gates, and a PR without code skips the shards.
+  # internal contexts. Do NOT mark them required in branch protection: a PR
+  # without code skips the shards, and the `e2e` job aggregates them.
   e2e-config:
     name: E2E shard config
     needs: changes
@@ -206,7 +216,7 @@ jobs:
     steps:
       - id: set
         run: |
-          shards='[0, 1, 2, 3]'
+          shards='[0, 1, 2, 3, 4]'
           total=$(echo "$shards" | jq 'length')
           echo "$shards" | jq -e 'to_entries | all(.key == .value)' >/dev/null \
             || { echo "shard list $shards is not the contiguous range 0..$((total-1))"; exit 1; }
@@ -217,12 +227,16 @@ jobs:
   # the committed real-mrp golden, and (TestMrpDiff) against a live mrp run of
   # the same fixture: published tree, _outs and every stage's _args/_outs.
   #
+  # The generated and corpus programs and the scaling tests run nightly
+  # (make test-e2e-full).
+  #
   # Sharded across runners: every `nextflow run` is a fresh JVM, so the suite is
-  # JVM-boot-bound and core-throttled — one runner serializes ~130 runs. The
-  # E2E_SHARD_* pair partitions the runs by subtest name and recorded duration
-  # (harness shardSkip), so N runners share the load near-linearly. Full
-  # coverage is the union of shards, enforced by the `e2e` gate below. To change
-  # the shard count, edit only the e2e-config shard list — the total derives.
+  # JVM-boot-bound and core-throttled. Five shards are the fewest that keep each
+  # under 8 minutes by the recorded weights. The E2E_SHARD_* pair partitions the
+  # runs by subtest name and recorded duration (harness shardSkip), so N runners
+  # share the load near-linearly. Full coverage is the union of shards, enforced
+  # by the `e2e` gate below. To change the shard count, edit only the e2e-config
+  # shard list — the total derives.
   e2e-shard:
     name: E2E shard ${{ matrix.shard }}
     needs: e2e-config
@@ -335,11 +349,12 @@ jobs:
       - run: make lint-nf
 
   # Data-plane epic gate (#17/#13): the transfer-multiplier benchmark must not
-  # regress vs bench/baseline.json.
+  # regress vs bench/baseline.json. A PR that changes nothing it measures skips
+  # it; the nightly always runs it.
   bench:
     name: Bench (data movement gate)
     needs: changes
-    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.code == 'false') }}
+    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.bench == 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:

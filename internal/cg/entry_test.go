@@ -140,6 +140,94 @@ func TestPlanStagesEachForksOwnEntryFiles(t *testing.T) {
 	}
 }
 
+// TestPlanStagesEntryFilesOfPartlyFedForks: of a map call within one over a
+// literal of a stage's collection and entry inputs, an inner fork an input
+// fixes stages its own file of it, not the input's every file, and one the
+// stage fixes only what every fork reads.
+func TestPlanStagesEntryFilesOfPartlyFedForks(t *testing.T) {
+	p := planUnder(t, `filetype txt;
+
+stage LIST(
+    out txt[] fs,
+    src py    "stages/list",
+)
+
+stage USE(
+    in  txt f,
+    in  txt ref,
+    src py  "stages/use",
+)
+
+pipeline EACH(
+    in  txt[] fs,
+    in  txt   ref,
+)
+{
+    map call USE(
+        f   = split self.fs,
+        ref = self.ref,
+    )
+
+    return ()
+}
+
+pipeline P(
+    in  txt[] xs,
+    in  txt[] ys,
+    in  txt   ref,
+)
+{
+    call LIST()
+
+    map call EACH as MIXED(
+        fs  = split [LIST.fs, self.xs, self.ys],
+        ref = self.ref,
+    )
+
+    map call EACH as PLAIN(
+        fs  = split [LIST.fs, self.xs, self.ys],
+        ref = null,
+    )
+
+    return ()
+}
+
+call P(
+    xs  = ["s3://b/0.txt", "s3://b/1.txt"],
+    ys  = ["y.txt"],
+    ref = "s3://b/ref.txt",
+)
+`, ReadInPlace{})
+
+	files := map[string][]PlanFiles{}
+	for _, n := range p.Nodes {
+		files[n.Fqid] = n.Files
+	}
+
+	want := map[string][]PlanFiles{
+		"P.LIST": nil,
+		"P.MIXED.USE": {
+			{Key: "0", Leaves: []int{2}},
+			{Key: "1", Leaves: []int{0, 1, 2}},
+			{Key: "2", Leaves: []int{2}},
+			{Key: "1.0", Leaves: []int{0, 2}},
+			{Key: "1.1", Leaves: []int{1, 2}},
+			{Key: "2.0", Leaves: []int{2}},
+		},
+		"P.PLAIN.USE": {
+			{Key: "0"},
+			{Key: "1", Leaves: []int{0, 1}},
+			{Key: "2"},
+			{Key: "1.0", Leaves: []int{0}},
+			{Key: "1.1", Leaves: []int{1}},
+			{Key: "2.0"},
+		},
+	}
+	if d := cmp.Diff(want, files); d != "" {
+		t.Errorf("entry files per node and fork (-want +plan):\n%s", d)
+	}
+}
+
 // TestEntryFileReaders: of the witness's nodes, those whose bindings read
 // an entry file value read entry files, whatever value the run gives it;
 // a stage whose outs are read is no reader for that.

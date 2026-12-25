@@ -10,16 +10,44 @@ import (
 	"github.com/eunmann/mro2nf/internal/cg"
 )
 
-// wiring is a run of workflow statements: its lines, the stage module
-// aliases they call, and the channels they define and read, which tie it
-// to the runs before and after it.
+// wiring is a run of workflow statements: its steps, the stage module
+// aliases they call, the channels they define and read, which tie it to the
+// runs before and after it, and a node's sources of runsChannel.
 type wiring struct {
-	lines, incs []string
-	uses, defs  []string
+	steps      []step
+	incs       []string
+	uses, defs []string
+	runs       []string
+}
+
+// step is statements that call no process, or the statements that call one
+// process or sub-workflow, calls.
+type step struct {
+	lines []string
+	calls string
 }
 
 func (w *wiring) linef(format string, args ...any) {
-	w.lines = append(w.lines, fmt.Sprintf(format, args...))
+	if n := len(w.steps); n == 0 || w.steps[n-1].calls != "" {
+		w.steps = append(w.steps, step{})
+	}
+
+	last := &w.steps[len(w.steps)-1]
+	last.lines = append(last.lines, fmt.Sprintf(format, args...))
+}
+
+// run calls process with the channel in.
+func (w *wiring) run(process, in string) {
+	w.steps = append(w.steps, step{lines: []string{process + "(" + in + ")"}, calls: process})
+}
+
+func (w *wiring) lines() []string {
+	var out []string
+	for _, st := range w.steps {
+		out = append(out, st.lines...)
+	}
+
+	return out
 }
 
 // use is channel name, which w reads.
@@ -56,6 +84,9 @@ const (
 // entry-fed root, a map by root.
 const entryForks = "entry_forks"
 
+// seed is the instance forkOn extends by the first of a node's roots.
+const seed = "channel.of([[], [], [], []])"
+
 // entryRoot is the channel of root's own forks of entryForks.
 func entryRoot(w *wiring, root string) string {
 	return fmt.Sprintf("ENTRY_ROOT(%s, %s)", w.use(entryForks), gstr(root))
@@ -66,7 +97,7 @@ func entryRoot(w *wiring, root string) string {
 // invocation's node is not forked on run at one fork only (ALIASES); its
 // gates, which the
 // driver evaluates once its preflights are done so a disabled instance
-// runs no task; the outs its enabled instances stage, field by field; its
+// runs no task; the outs its enabled instances stage, item by item; its
 // process call; its outputs, each file one names by reference resolved
 // against what its posting task staged, and a disabled instance standing
 // in with none; and, of a preflight, PLAN's records held until it is done.
@@ -93,19 +124,22 @@ func (p *project) node(i int, n cg.TopoNode) (*wiring, error) {
 	p.gate(w, i, n, inst, meta, first)
 
 	run, fields := readAll(w, i, reads)
-	proc := alias(i, n.Fqid)
+	proc := stageProcess(n.Fqid)
 	in := p.input(w, n, run, fields)
 
-	sources := fmt.Sprintf("SOURCES(n%d)", i)
+	taken, sources := fmt.Sprintf("n%d", i), fmt.Sprintf("SOURCES(n%d)", i)
 	if n.Split {
 		splitTriad(w, i, proc, in)
-		proc += "_JN"
-		sources = fmt.Sprintf("JOIN_SOURCES(j%d)", i)
+		proc += joinPhase
+		taken, sources = fmt.Sprintf("s%d", i), fmt.Sprintf("JOIN_SOURCES(j%d)", i)
 	} else {
+		proc += mainPhase
 		w.incs = append(w.incs, "STAGE as "+proc)
 		w.linef("n%d = %s", i, in)
-		w.linef("%s(n%d)", proc, i)
+		w.run(proc, fmt.Sprintf("n%d", i))
 	}
+
+	w.runs = []string{taken, proc + ".out.posted"}
 
 	if holds := p.holdsAt(i); len(holds) > 0 {
 		done := w.def(doneOf(i))
@@ -193,28 +227,39 @@ func readAll(w *wiring, i int, reads []readArgs) (string, string) {
 // input is the channel of node i's enabled instances, run, as its process
 // takes them, with the outputs fields gives each read since they were last
 // keyed, each with the entry files it reads: those PLAN lists for its fork
-// of the node's entry-fed roots.
+// of the node's roots PLAN writes, or, where a stage writes that fork, of
+// those PLAN alone writes (cg.PlanFiles).
 func (p *project) input(w *wiring, n cg.TopoNode, run, fields string) string {
 	if !p.readers[n.Fqid] {
 		return fmt.Sprintf("INPUT(%s, %s)", run, fields)
 	}
 
-	var at []int
+	var fed, every []int
 
 	for x, r := range n.Roots {
-		if len(p.roots[r].Producers) == 0 {
-			at = append(at, x)
+		root := p.roots[r]
+		if len(root.Producers) == 0 {
+			fed = append(fed, x)
+		}
+
+		if len(root.Producers) == 0 || root.Entry {
+			every = append(every, x)
 		}
 	}
 
-	return fmt.Sprintf("INPUT_ENTRY(%s, %s, %s, %s)", run, w.use("entry"), ilist(at), fields)
+	at := ilist(fed)
+	if len(every) > len(fed) {
+		at = ilist(every) + ", " + at
+	}
+
+	return fmt.Sprintf("INPUT_ENTRY(%s, %s, [%s], %s)", run, w.use("entry"), at, fields)
 }
 
 // instances is the expression of node i's instances: root by root, each
 // with the partner elements it zips. Each step is assigned to i<i>, which
 // it returns, or the seed channel when the node has no step.
 func (p *project) instances(w *wiring, i int, n cg.TopoNode) string {
-	inst := "channel.of([[], [], [], []])"
+	inst := seed
 	step := func(expr string) {
 		w.linef("i%d = %s", i, expr)
 		inst = "i" + strconv.Itoa(i)
@@ -281,12 +326,13 @@ func (p *project) holdsAt(i int) [][]int {
 }
 
 // zipRoots are node n's roots, in its order, that one of its zips splits
-// over: an instance carries the index token of its fork of each.
+// over, or takes a row at: an instance carries the index token of its fork
+// of each.
 func zipRoots(n cg.TopoNode) []string {
 	var out []string
 
 	for _, r := range n.Roots {
-		if slices.ContainsFunc(n.Zips, func(z cg.Zip) bool { return z.Root == r }) {
+		if slices.ContainsFunc(n.Zips, func(z cg.Zip) bool { return slices.Contains(z.Path(), r) }) {
 			out = append(out, r)
 		}
 	}
@@ -307,15 +353,15 @@ func positions(roots, xs []string) []int {
 // forkOn extends node n's instances, inst, by one of its roots. An
 // entry-fed root's forks are PLAN's records, passed as values; a stage-fed
 // root's are the element items its producers posted, each those of its own
-// outer forks, and PLAN's records where an invocation's entry can fix some
-// (TopoRoot.Entry), which no producer posts. A root in zr takes its index
-// token.
+// outer forks, with the element where n reads it, and PLAN's records where an
+// invocation's entry can fix some (TopoRoot.Entry), which no producer posts.
+// A root in zr takes its index token.
 func (p *project) forkOn(w *wiring, inst string, n cg.TopoNode, root string, zr []string) string {
 	r := p.roots[root]
 
 	srcs := make([]string, 0, len(r.Producers)+1)
 	for _, prod := range r.Producers {
-		srcs = append(srcs, p.elements(w, r, prod))
+		srcs = append(srcs, p.elements(w, r, prod, n.Fqid))
 	}
 
 	if len(r.Producers) == 0 || r.Entry {
@@ -331,8 +377,8 @@ func (p *project) forkOn(w *wiring, inst string, n cg.TopoNode, root string, zr 
 }
 
 // zip adds to node n's instances, inst, z.Node's partner element at the
-// index token of their fork of z.Root, to those within one of z's patterns
-// where it has any.
+// index tokens of their forks of z's roots (cg.Zip.Path), to those within
+// one of z's patterns where it has any.
 func (p *project) zip(w *wiring, inst string, z cg.Zip, n cg.TopoNode, zr []string) string {
 	q := p.index[z.Node]
 
@@ -341,17 +387,79 @@ func (p *project) zip(w *wiring, inst string, z cg.Zip, n cg.TopoNode, zr []stri
 		limits[x] = limitsArg(n, rp)
 	}
 
-	return fmt.Sprintf("ZIP(%s, %s, %s, %s, %d, %s, [%s])", inst, w.use(forksOf(q)), ilist(positions(n.Roots, p.topo.Nodes[q].Roots)),
-		gstr(cg.PartnerDir(z.Root, z.Node, z.Output)), slices.Index(zr, z.Root), gstr(cg.AbsentName), strings.Join(limits, ", "))
+	return fmt.Sprintf("ZIP(%s, %s, %s, %s, %s, %s, %s, %s, [%s])", inst, w.use(forksOf(q)), w.use("nodes"), ilist(positions(n.Roots, p.topo.Nodes[q].Roots)),
+		gstr(n.Fqid), gstr(z.Partner()), ilist(positions(zr, z.Path())), gstr(cg.AbsentName), strings.Join(limits, ", "))
 }
 
-// elements is the channel of r's fork element items its producer fqid
-// posted: an outer root the producer is forked on takes the producer's
-// ordinal for it, any other the ordinal the item's name carries.
-func (p *project) elements(w *wiring, r cg.TopoRoot, fqid string) string {
+// elements is the channel of the fork items of r its producer fqid posted,
+// one per fork, as node reads them, any where node is none: an outer root the
+// producer is forked on takes the producer's ordinal for it, any other the
+// ordinal the item's name carries.
+func (p *project) elements(w *wiring, r cg.TopoRoot, fqid, node string) string {
+	forks, at := p.postedForks(w, r, fqid)
+
+	return fmt.Sprintf("ELEMENTS(%s, %s, %s, %s, %s, %t)", forks, w.use("nodes"), gstr(node), gstr(r.Fqid), at, r.Keyed)
+}
+
+// postedForks is the channel of the forks fqid, a producer of r, posted, and
+// the positions of r's outer roots among those fqid is forked on: of a root
+// posted by row, those rows gives each fork of the outer roots, keyed by it.
+func (p *project) postedForks(w *wiring, r cg.TopoRoot, fqid string) (string, string) {
+	if len(r.Rows) > 0 {
+		return p.rows(w, r), ilist(positions(r.Outer, r.Outer))
+	}
+
 	prod := p.index[fqid]
 
-	return fmt.Sprintf("ELEMENTS(%s, %s, %s, %t)", w.use(forksOf(prod)), gstr(r.Fqid), ilist(positions(p.topo.Nodes[prod].Roots, r.Outer)), r.Keyed)
+	return w.use(forksOf(prod)), ilist(positions(p.topo.Nodes[prod].Roots, r.Outer))
+}
+
+// rows is the channel of the forks of r, which its producer posts by row
+// (cg.TopoRoot.Rows), each fork of its outer roots with those of its row: the
+// outer forks enumerated as a node's are (forkOn), then given the row their
+// index tokens of r's Rows name. The first node to read r defines it, for
+// all.
+func (p *project) rows(w *wiring, r cg.TopoRoot) string {
+	at := slices.IndexFunc(p.topo.Roots, func(x cg.TopoRoot) bool { return x.Fqid == r.Fqid })
+	name := fmt.Sprintf("rows%d", at)
+
+	if p.joined[r.Fqid] {
+		return w.use(name)
+	}
+
+	p.joined[r.Fqid] = true
+
+	prod := p.index[r.Producers[0]]
+	inst := seed
+
+	for _, o := range r.Outer {
+		w.linef("f%d = %s", at, p.forkOn(w, inst, cg.TopoNode{Roots: r.Outer}, o, r.Rows))
+		inst = fmt.Sprintf("f%d", at)
+	}
+
+	w.linef("%s = ROWS(%s, %s, %s, %s)", w.def(name), inst, w.use(forksOf(prod)), ilist(positions(r.Outer, p.topo.Nodes[prod].Roots)),
+		gstr(r.Fqid))
+
+	return name
+}
+
+// counts is the channel of root's count records (cg.CountNode), keyed by
+// the ordinals of its outer roots as a node's outs are by the node's.
+func (p *project) counts(w *wiring, root string) string {
+	r := p.roots[root]
+
+	srcs := make([]string, len(r.Producers))
+	for x, prod := range r.Producers {
+		forks, at := p.postedForks(w, r, prod)
+		srcs[x] = fmt.Sprintf("COUNTS(%s, %s, %s)", forks, gstr(cg.CountNode(root)), at)
+	}
+
+	src := srcs[0]
+	if len(srcs) > 1 {
+		src += ".mix(" + strings.Join(srcs[1:], ", ") + ")"
+	}
+
+	return src
 }
 
 // gate decides each of node i's instances, inst, enabled or disabled,
@@ -369,7 +477,7 @@ func (p *project) elements(w *wiring, r cg.TopoRoot, fqid string) string {
 func (p *project) gate(w *wiring, i int, n cg.TopoNode, inst, meta, at string) {
 	keys := make([]string, len(n.Gates))
 	for x, gp := range n.Gates {
-		mine, _, _ := p.joinOn(n, p.index[gp.Node], gp.Align)
+		mine, _, _ := p.joinOn(n, p.rootsOf(gp.Node), gp.Align)
 		keys[x] = ilist(mine)
 	}
 
@@ -413,11 +521,19 @@ type readArgs struct {
 // every instance under the roots it shares and aligns, ordered by the
 // upstream's key, not by completion, which waits for all of the upstream,
 // as mrp waits for every fork of a node a node reads. With more, or a
-// limit, it is the instances each instance's patterns give it (NEEDS).
+// limit, it is the instances each instance's patterns give it (NEEDS). A
+// read of a root's counts always gathers: a disabled producer posts none.
 func (p *project) read(w *wiring, i int, n cg.TopoNode, r cg.Read) readArgs {
-	u := p.index[r.Node]
+	upRoots := p.rootsOf(r.Node)
 	fields := fieldsArg(r.Fields)
-	outs := w.use(outsOf(u))
+	counted, isCount := cg.CountRoot(r.Node)
+
+	var outs string
+	if isCount {
+		outs = p.counts(w, counted)
+	} else {
+		outs = w.use(outsOf(p.index[r.Node]))
+	}
 
 	if len(r.Patterns) > 1 || (len(r.Patterns) == 1 && r.Patterns[0].When != nil) {
 		all := make([]int, len(n.Roots))
@@ -425,7 +541,7 @@ func (p *project) read(w *wiring, i int, n cg.TopoNode, r cg.Read) readArgs {
 			all[x] = x
 		}
 
-		return readArgs{fmt.Sprintf("NEEDS(b%d.run, %s, %s, %s)", i, outs, p.patternsArg(n, u, r.Patterns), fields), ilist(all), allFields}
+		return readArgs{fmt.Sprintf("NEEDS(b%d.run, %s, %s, %s)", i, outs, p.patternsArg(n, upRoots, r.Patterns), fields), ilist(all), allFields}
 	}
 
 	var align map[string]string
@@ -433,24 +549,34 @@ func (p *project) read(w *wiring, i int, n cg.TopoNode, r cg.Read) readArgs {
 		align = r.Patterns[0].Align
 	}
 
-	mine, theirs, gather := p.joinOn(n, u, align)
-	if gather {
+	mine, theirs, gather := p.joinOn(n, upRoots, align)
+	if gather || isCount {
 		return readArgs{fmt.Sprintf("GATHER(b%d.run, %s, %s, %s, %s)", i, outs, ilist(mine), ilist(theirs), fields), ilist(mine), allFields}
 	}
 
 	return readArgs{outs, ilist(mine), fields}
 }
 
-// joinOn are the positions in node n's key, mine, and in upstream node u's,
-// theirs, of each root of u that n shares or align pairs with one of its
-// own, in u's order, and whether u has a root that is neither, which a read
-// gathers.
-func (p *project) joinOn(n cg.TopoNode, u int, align map[string]string) ([]int, []int, bool) {
+// rootsOf are the roots the items of node, a stage node or a root's counts
+// (cg.CountNode), are keyed by.
+func (p *project) rootsOf(node string) []string {
+	if root, ok := cg.CountRoot(node); ok {
+		return p.roots[root].Outer
+	}
+
+	return p.topo.Nodes[p.index[node]].Roots
+}
+
+// joinOn are the positions in node n's key, mine, and in the key of an
+// upstream node forked on up, theirs, of each root of up that n shares or
+// align pairs with one of its own, in up's order, and whether up has a root
+// that is neither, which a read gathers.
+func (p *project) joinOn(n cg.TopoNode, up []string, align map[string]string) ([]int, []int, bool) {
 	var mine, theirs []int
 
 	gather := false
 
-	for x, root := range p.topo.Nodes[u].Roots {
+	for x, root := range up {
 		at := slices.Index(n.Roots, root)
 		if aligned, ok := align[root]; ok {
 			at = slices.Index(n.Roots, aligned)
@@ -466,15 +592,15 @@ func (p *project) joinOn(n cg.TopoNode, u int, align map[string]string) ([]int, 
 	return mine, theirs, gather
 }
 
-// patternsArg is NEEDS's patterns of node n's read of upstream node u, each
-// [limits, mine, theirs]: the limits a list of [position in n's key,
-// ordinals], and the positions in n's key and in u's of the roots the
-// pattern joins on (joinOn).
-func (p *project) patternsArg(n cg.TopoNode, u int, ps []cg.ReadPattern) string {
+// patternsArg is NEEDS's patterns of node n's read of an upstream node
+// forked on up, each [limits, mine, theirs]: the limits a list of [position
+// in n's key, ordinals], and the positions in n's key and in the upstream's
+// of the roots the pattern joins on (joinOn).
+func (p *project) patternsArg(n cg.TopoNode, up []string, ps []cg.ReadPattern) string {
 	out := make([]string, len(ps))
 
 	for x, rp := range ps {
-		mine, theirs, _ := p.joinOn(n, u, rp.Align)
+		mine, theirs, _ := p.joinOn(n, up, rp.Align)
 		out[x] = fmt.Sprintf("[%s, %s, %s]", limitsArg(n, rp), ilist(mine), ilist(theirs))
 	}
 
@@ -511,11 +637,12 @@ func fieldsArg(fields []string) string {
 // each task staging the instance's inputs, which the chunks and the join
 // read joined to the split's outputs once, x<i>.
 func splitTriad(w *wiring, i int, proc, in string) {
-	w.incs = append(w.incs, fmt.Sprintf("STAGE_SPLIT as %[1]s_SP ; STAGE_MAIN as %[1]s_MN ; STAGE_JOIN as %[1]s_JN", proc))
+	split, chunk, join := proc+splitPhase, proc+mainPhase, proc+joinPhase
+	w.incs = append(w.incs, fmt.Sprintf("STAGE_SPLIT as %s ; STAGE_MAIN as %s ; STAGE_JOIN as %s", split, chunk, join))
 	w.linef("s%d = %s", i, in)
-	w.linef("%s_SP(s%d)", proc, i)
-	w.linef("x%[2]d = SPLITS(%[1]s_SP.out.split, s%[2]d)", proc, i)
-	w.linef("%[1]s_MN(CHUNKS(x%[2]d))", proc, i)
-	w.linef("j%[2]d = JOIN(x%[2]d, %[1]s_MN.out.chunk)", proc, i)
-	w.linef("%[1]s_JN(j%[2]d)", proc, i)
+	w.run(split, fmt.Sprintf("s%d", i))
+	w.linef("x%d = SPLITS(%s.out.split, s%d)", i, split, i)
+	w.run(chunk, fmt.Sprintf("CHUNKS(x%d)", i))
+	w.linef("j%d = JOIN(x%d, %s.out.chunk)", i, i, chunk)
+	w.run(join, fmt.Sprintf("j%d", i))
 }

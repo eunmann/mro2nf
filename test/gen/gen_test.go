@@ -124,6 +124,7 @@ func TestGrammarCoverage(t *testing.T) {
 		"shape:gate-by-map-call", "shape:gate-by-literal", "shape:split-literal-of-calls", "shape:in-mapped-sub",
 		"shape:gated-literal-element", "shape:zip-literals-of-calls",
 		FeatureElementReads, "shape:untyped-map-beside-literal", "shape:string-as-file",
+		FeatureMemberReads, FeatureRowZips,
 		"key:empty", "key:tilde", "key:contains-tilde", "key:newline", "key:unicode", "key:numeric",
 	}
 

@@ -108,11 +108,10 @@ func TestNextflowLint(t *testing.T) {
 }
 
 // TestNextflowLintSubworkflows (#541): no testdata fixture's project is
-// large enough for the modules below subworkflows/, which a project too
-// large for one workflow calls, so TestNextflowLint lints none; this lints
-// a generated pipeline's project that has them. A copy with a syntax error
-// in one module, linted in the same invocation, must report it, so the
-// modules are proven linted, not passed over.
+// large enough for a pipeline whose wiring its module holds apart from its
+// calls; this lints a generated pipeline's project that is. A copy with a
+// syntax error in one module, linted in the same invocation, must report
+// it, so the modules are proven linted, not passed over.
 func TestNextflowLintSubworkflows(t *testing.T) {
 	t.Parallel()
 
@@ -121,7 +120,7 @@ func TestNextflowLintSubworkflows(t *testing.T) {
 	buildBinaries(t)
 
 	src := t.TempDir()
-	if err := wide.New(8, 40, 0).Write(src); err != nil {
+	if err := wide.New(2, 40, 0).Pad(2, 100).Write(src); err != nil {
 		t.Fatal(err)
 	}
 
@@ -132,28 +131,34 @@ func TestNextflowLintSubworkflows(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	modules, err := filepath.Glob(filepath.Join(parent, proj, "subworkflows", "*.nf"))
+	modules, err := subworkflowModules(filepath.Join(parent, proj))
 	if err != nil || len(modules) == 0 {
-		t.Fatalf("the generated project has no module below subworkflows/ to lint (%v): grow the pipeline past one workflow", err)
+		t.Fatalf("the generated project has no module below subworkflows/ to lint (%v)", err)
 	}
+
+	if block, err := os.ReadFile(filepath.Join(parent, proj, "subworkflows", "B0", "main.nf")); err != nil || !strings.Contains(string(block), "workflow wiring0 {") {
+		t.Fatalf("B0's module holds its wiring and its calls in one workflow (%v): grow the pipeline", err)
+	}
+
+	module := filepath.ToSlash(strings.TrimPrefix(modules[0], filepath.Join(parent, proj)+string(filepath.Separator)))
 
 	assertParsesFast(t, parent, []string{proj})
 
-	breakModule(t, filepath.Join(parent, proj), filepath.Join(parent, broken), filepath.Base(modules[0]))
+	breakModule(t, filepath.Join(parent, proj), filepath.Join(parent, broken), module)
 
 	errs := batchLint(t, parent, []string{proj, broken})
 	if len(errs[proj]) > 0 {
 		t.Errorf("nextflow lint reported diagnostics for the %d-module project:\n%s", len(modules), strings.Join(errs[proj], "\n"))
 	}
 
-	want := "subworkflows/" + filepath.Base(modules[0]) + ":"
+	want := module + ":"
 	if !slices.ContainsFunc(errs[broken], func(e string) bool { return strings.HasPrefix(e, want) }) {
 		t.Errorf("nextflow lint reported %q for a syntax error in %s, want an error there", errs[broken], want)
 	}
 }
 
 // breakModule copies the project proj to dst and appends a syntax error to
-// its sub-workflow module.
+// its module, a path in it.
 func breakModule(t *testing.T, proj, dst, module string) {
 	t.Helper()
 
@@ -161,7 +166,7 @@ func breakModule(t *testing.T, proj, dst, module string) {
 		t.Fatalf("copy %s -> %s: %v", proj, dst, err)
 	}
 
-	f, err := os.OpenFile(filepath.Join(dst, "subworkflows", module), os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(filepath.Join(dst, module), os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		t.Fatalf("open %s: %v", module, err)
 	}
@@ -595,6 +600,15 @@ func requireNextflowLint(t *testing.T) {
 		t.Fatalf("generated nextflow.config declares no manifest.nextflowVersion floor:\n%s", cfg)
 	}
 
+	if v := nextflowVersion(t); slices.Compare(versionParts(t, v), versionParts(t, string(floor[1]))) < 0 {
+		t.Fatalf("nextflow %s is older than the engine floor %s", v, floor[1])
+	}
+}
+
+// nextflowVersion is the installed Nextflow's release number.
+func nextflowVersion(t *testing.T) string {
+	t.Helper()
+
 	out, err := exec.Command("nextflow", "-version").CombinedOutput()
 	if err != nil {
 		t.Fatalf("nextflow -version: %v\n%s", err, out)
@@ -605,9 +619,7 @@ func requireNextflowLint(t *testing.T) {
 		t.Fatalf("could not parse nextflow version from:\n%s", out)
 	}
 
-	if slices.Compare(versionParts(t, string(m[1])), versionParts(t, string(floor[1]))) < 0 {
-		t.Fatalf("nextflow %s is older than the engine floor %s", m[1], floor[1])
-	}
+	return string(m[1])
 }
 
 // versionParts is a dotted release number's parts, "26.04.7" as [26 4 7].

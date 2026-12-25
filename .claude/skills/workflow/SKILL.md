@@ -63,7 +63,7 @@ Locally, run only the fast checks; PR Validation is the full gate.
 2. `make test`, all green.
 3. Targeted e2e for what the change touches: `go test -tags e2e -count=1 -run '<the touched fixtures and suites>' ./test/e2e/`. Keep each run under about 4 minutes, because an agent's prompt cache expires after 5 idle minutes.
 
-Do not run the full `make test-e2e`, `make lint-nf`, `make bench` or `make cover` locally before a PR. PR Validation runs all of them, plus `-race`, govulncheck and deadcode, on GitHub's runners. When a run fails, read only the failing job's log tail (`gh run view <id> --log-failed | tail -n 100`) and fix that.
+Do not run the full `make test-e2e`, `make lint-nf`, `make bench` or `make cover` locally before a PR. PR Validation runs them, plus `-race`, govulncheck and deadcode, on GitHub's runners: `make bench` only when the PR changes what it measures. Benchmarks (`make bench`, `make test-scale`, `make test-timing`) run locally only when the change directly affects what they measure. The nightly runs what a PR leaves out (`make test-e2e-full`). When a run fails, read only the failing job's log tail (`gh run view <id> --log-failed | tail -n 100`) and fix that.
 
 ## Bumping the Martian Pin
 
@@ -86,7 +86,7 @@ Run `/review-loop`: one full review of the branch, then checks of its own fixes,
 3. **Before merging**, in this order:
    1. `/review-loop` has finished on the branch.
    2. Every open review thread (from a person, or from an optional Copilot review) is addressed with `/address-pr-comments`.
-   3. PR Validation (lint, build, unit tests, both e2e suites, lint-nf, bench) is green on the final head. Branch protection requires the branch to be up to date with `main`, so update it after another PR lands.
+   3. PR Validation (lint, build, unit tests, both e2e suites, lint-nf, bench, CDK app) is green on the final head. Branch protection requires the branch to be up to date with `main`, so update it after another PR lands.
    4. Merge with `gh pr merge --squash --delete-branch`, or enable auto-merge (`gh pr merge --auto --squash`) once steps 1–2 are done. Never push directly to `main`.
 
    A Copilot review is optional, since `/review-loop` is the required review. When the account has Copilot quota, `.claude/scripts/wait-copilot-review.sh <pr>`, run in the background, requests one and notifies once it lands.

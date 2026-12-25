@@ -1,0 +1,119 @@
+# A sub-pipeline mapped over a mapped stage's outs, which hands its element
+# on, gathered by a stage and by the pipeline's outs. mrp takes an element out
+# of the element again: a value that is no array fails that and is passed as it
+# is ("Error resolving input argument bindings"), so USE gets each instance's,
+# and null for the empty one; of arrays of files, instance i's gives its
+# element i, which the pipeline outs publish.
+filetype txt;
+
+struct REC(
+    txt file,
+    int n,
+)
+
+struct KEPT(
+    int n,
+)
+
+stage IDS(
+    out int[] ids,
+    src py    "stages/ids",
+)
+
+stage REC_OF(
+    in  int   id,
+    out int   n,
+    out txt   file,
+    out int[] ns,
+    out REC   rec,
+    out REC[] recs,
+    out REC[] three,
+    src py    "stages/rec",
+)
+
+stage NOTE(
+    in  int n,
+    out int m,
+    src py  "stages/note",
+)
+
+stage USE(
+    in  int[]   n,
+    in  txt[]   file,
+    in  int[][] ns,
+    in  REC[]   rec,
+    in  REC[][] recs,
+    in  KEPT[]  kept,
+    out string  s,
+    src py      "stages/use",
+)
+
+pipeline HAND(
+    in  int   n,
+    in  txt   file,
+    in  int[] ns,
+    in  REC   rec,
+    in  REC[] recs,
+    in  REC[] three,
+    out int   m,
+    out int   n,
+    out txt   file,
+    out int[] ns,
+    out REC   rec,
+    out REC[] recs,
+    out REC[] three,
+)
+{
+    call NOTE(
+        n = 1,
+    )
+
+    return (
+        m     = NOTE.m,
+        n     = self.n,
+        file  = self.file,
+        ns    = self.ns,
+        rec   = self.rec,
+        recs  = self.recs,
+        three = self.three,
+    )
+}
+
+pipeline GATHERED_ELEMENTS(
+    out string  s,
+    out int[]   m,
+    out txt[][] diagonal,
+)
+{
+    call IDS()
+
+    map call REC_OF(
+        id = split IDS.ids,
+    )
+
+    map call HAND(
+        n     = split REC_OF.n,
+        file  = split REC_OF.file,
+        ns    = split REC_OF.ns,
+        rec   = split REC_OF.rec,
+        recs  = split REC_OF.recs,
+        three = split REC_OF.three,
+    )
+
+    call USE(
+        n    = HAND.n,
+        file = HAND.file,
+        ns   = HAND.ns,
+        rec  = HAND.rec,
+        recs = HAND.recs,
+        kept = HAND.rec,
+    )
+
+    return (
+        s        = USE.s,
+        m        = HAND.m,
+        diagonal = HAND.three.file,
+    )
+}
+
+call GATHERED_ELEMENTS()

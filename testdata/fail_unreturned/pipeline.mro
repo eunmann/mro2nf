@@ -1,0 +1,60 @@
+# Failure-path fixture: a stage whose outs the pipeline does not return
+# fails, in one of its two forks, well after the stage it does return has
+# finished. mrp writes no outs/ for it (TestFailedRunPublishesNothing). With
+# QC_PASS set in its environment QC passes, and the run publishes, though
+# OFF is disabled and NONE maps over nothing.
+filetype bam;
+
+stage MAKE(
+    out bam b,
+    src py  "stages/make",
+)
+
+stage QC(
+    in  bam  b,
+    in  bool fails,
+    out int  size,
+    src py   "stages/qc",
+)
+
+stage NEVER(
+    in  int x,
+    out int y,
+    src py  "stages/never",
+)
+
+pipeline FAIL_UNRETURNED(
+    in  bool  off,
+    in  int[] none,
+    out bam   b,
+)
+{
+    call MAKE()
+
+    map call QC(
+        b     = MAKE.b,
+        fails = split [
+            false,
+            true,
+        ],
+    )
+
+    call NEVER as OFF(
+        x = 1,
+    ) using (
+        disabled = self.off,
+    )
+
+    map call NEVER as NONE(
+        x = split self.none,
+    )
+
+    return (
+        b = MAKE.b,
+    )
+}
+
+call FAIL_UNRETURNED(
+    off  = true,
+    none = [],
+)

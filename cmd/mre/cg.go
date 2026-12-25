@@ -191,7 +191,12 @@ func (a *argsFlags) spec(g *cg.Graph, out string, refs shim.Refs) (cg.ArgsSpec, 
 		return cg.ArgsSpec{}, fmt.Errorf("args: %w", err)
 	}
 
-	return cg.ArgsSpec{Node: a.node, In: a.in, Values: values, Refs: refs, Forks: forks, Out: out, Log: os.Stderr, Digest: a.digest, EntryFiles: files, Roots: a.roots}, nil
+	origins, err := cg.EntryOrigins(entryDir, files)
+	if err != nil {
+		return cg.ArgsSpec{}, fmt.Errorf("args: %w", err)
+	}
+
+	return cg.ArgsSpec{Node: a.node, In: a.in, Values: values, Refs: refs, Forks: forks, Out: out, Log: os.Stderr, Digest: a.digest, EntryFiles: files, EntryOrigins: origins, Roots: a.roots}, nil
 }
 
 // writeArgs resolves the instance and its args from spec.
@@ -205,6 +210,9 @@ func writeArgs(g *cg.Graph, spec cg.ArgsSpec) (cg.Instance, core.LazyArgumentMap
 }
 
 const leavesUsage = "file of the indices of the run's entry file values the task staged, whitespace-separated, the i-th in entry/<i>/, from 1"
+
+// entryDir is the dir a task stages the entry files it reads below.
+const entryDir = "entry"
 
 // stagedEntryFiles maps the entry file values the file at path lists, which
 // the task staged below entry/, to the paths it reads them at; "" lists
@@ -231,7 +239,7 @@ func stagedEntryFiles(g *cg.Graph, path string) (map[string]string, error) {
 		ids = append(ids, id)
 	}
 
-	files, err := g.StagedEntryFiles("entry", ids)
+	files, err := g.StagedEntryFiles(entryDir, ids)
 	if err != nil {
 		return nil, fmt.Errorf("staged entry files: %w", err)
 	}
@@ -250,13 +258,13 @@ func (p *postFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&p.forks, "forks", "forks", "dir to write <root>/<ordinal>/ fork elements and <root>@<node>.<output>/<index token>/ partner elements into, but for those -fork-values receives")
 	fs.StringVar(&p.forkValues, "fork-values", "fork_values", "file to write the elements with no file leaf and small JSON into: space-separated records, each <dir>/<name>:<base64 of its JSON and record>, named as the dir below -forks it stands in for")
 	fs.StringVar(&p.forkRefs, "fork-refs", "fork_refs", "file to write the references of the element dirs into"+refsUsage)
-	fs.StringVar(&p.fields, "fields", "outs", "dir to write one stamped bundle per output into, named by it, but for those -field-values receives")
-	fs.StringVar(&p.values, "field-values", "outs_values", "file to write the outputs with no file leaf and small JSON into: space-separated records, each <output>:<base64 of its JSON and instance>")
-	fs.StringVar(&p.fieldRefs, "field-refs", "outs_refs", "file to write the references of the output bundles into"+refsUsage)
+	fs.StringVar(&p.fields, "fields", "outs", "dir to write one stamped bundle per output, or member of one, a reader reads into, named by it, but for those -field-values receives")
+	fs.StringVar(&p.values, "field-values", "outs_values", "file to write those with no file leaf and small JSON into: space-separated records, each <output>[.<member>]:<base64 of its JSON and instance>")
+	fs.StringVar(&p.fieldRefs, "field-refs", "outs_refs", "file to write the references of the bundles under -fields into"+refsUsage)
 	fs.StringVar(&p.gates, "gates", "", "file to write the instances the instance disables into, space-separated gate tokens (<node>@<roots>@<ordinals>)")
 }
 
-// post posts the finished instance's outs, done, field by field, and
+// post posts the finished instance's outs, done, item by item, and
 // writes the fork elements of every root it feeds and the gates it sets,
 // naming by reference each file the outs name that is a whole leaf of a
 // bundle in staged. args is what the instance's args were resolved from.

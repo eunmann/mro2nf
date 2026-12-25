@@ -1,0 +1,68 @@
+# A gated sub-pipeline mapped over the rows of a stage's outs, whose second
+# map call maps over what its first returned, read whole by a stage. The gate
+# is on: mrp counts a null per fork of the first map call, not one per row,
+# and fails where it is off ("circular fork sources").
+stage GATE(
+    out bool       off,
+    out map<int>[] rows,
+    src py         "stages/gate",
+)
+
+stage KEEP(
+    in  int   n,
+    out int[] ns,
+    src py    "stages/keep",
+)
+
+stage SUM(
+    in  int[] ns,
+    out int   total,
+    src py    "stages/sum",
+)
+
+stage READ(
+    in  map<int>[] totals,
+    out string     s,
+    src py         "stages/read",
+)
+
+pipeline ROW(
+    in  map<int> row,
+    out map<int> totals,
+)
+{
+    map call KEEP(
+        n = split self.row,
+    )
+
+    map call SUM(
+        ns = split KEEP.ns,
+    )
+
+    return (
+        totals = SUM.total,
+    )
+}
+
+pipeline GATED_ROW_CHAIN(
+    out string s,
+)
+{
+    call GATE()
+
+    map call ROW(
+        row = split GATE.rows,
+    ) using (
+        disabled = GATE.off,
+    )
+
+    call READ(
+        totals = ROW.totals,
+    )
+
+    return (
+        s = READ.s,
+    )
+}
+
+call GATED_ROW_CHAIN()

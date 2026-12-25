@@ -19,7 +19,8 @@ then applies independent gates:
     STAGING_SLACK and STAGING_SLACK_BYTES): a fork stages its own share of
     the data, never all N forks' shares. Only a stage call the lanes list in
     `gathers`, whose mrp jobs each read one input per fork, may stage more,
-    in proportion to the width.
+    in proportion to the width; one in `value_gathers`, whose inputs per fork
+    are values, may carry more so, and stage no more.
     Every group must write, per producer, the same `restaged_bytes` at every
     width (within STAGING_SLACK): a file every fork reads is referenced
     where it was staged, not copied into each fork, by a non-split stage
@@ -216,14 +217,18 @@ def check_staging(g, lanes):
     for narrow, wide in zip(names, names[1:]):
         n, w = lanes[narrow], lanes[wide]
         ratio = lane_width(wide) / lane_width(narrow)
-        gathers = set(w.get("gathers", []))
+        growing = {
+            "stage_staged_bytes_max": set(w.get("gathers", [])),
+            "stage_carried_bytes_max": set(w.get("value_gathers", [])),
+        }
         procs = set(n.get("stage_staged_bytes_max", {})) | set(w.get("stage_staged_bytes_max", {}))
-        bad = [f"no stage process gathers as {p}" for p in sorted(gathers - {stage_call(p) for p in procs})]
+        calls = {stage_call(p) for p in procs}
+        bad = [f"no stage process gathers as {p}" for p in sorted(set().union(*growing.values()) - calls)]
         if not procs:
             bad.append("no stage process was measured")
-        for metric in ("stage_staged_bytes_max", "stage_carried_bytes_max"):
+        for metric, gathers in growing.items():
             for p in sorted(procs):
-                gather = metric == "stage_staged_bytes_max" and stage_call(p) in gathers
+                gather = stage_call(p) in gathers
                 why = growth(n.get(metric, {}).get(p), w.get(metric, {}).get(p), ratio if gather else 1, gather)
                 if why:
                     bad.append(f"{metric} of {p} {why}")
@@ -234,8 +239,8 @@ def check_staging(g, lanes):
 
 
 def stage_call(process):
-    """The call name of a stage process alias, such as B_LIT for N3_B_LIT."""
-    return re.sub(r"^N\d+_", "", process)
+    """The call name of a stage process alias, such as B_LIT for B_LIT_MAIN."""
+    return re.sub(r"_(SPLIT|MAIN|JOIN)$", "", process)
 
 
 def growth(narrow, wide, ratio, must_grow):

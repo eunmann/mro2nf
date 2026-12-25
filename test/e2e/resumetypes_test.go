@@ -44,14 +44,14 @@ func TestResumeKeysOnStructMembers(t *testing.T) {
 	cached := map[string]bool{}
 
 	for _, row := range readTrace(t, filepath.Join(proj, "edited.txt")) {
-		if _, node, ok := strings.Cut(row.Name, " ("); ok {
-			cached[strings.TrimSuffix(node, ")")] = row.Status == "CACHED"
+		if process, _, ok := strings.Cut(row.Name, " ("); ok {
+			cached[process] = row.Status == "CACHED"
 		}
 	}
 
 	want := map[string]bool{
-		"P.UP": true, "P.UPW": true, "P.NARROW.UPW": true,
-		"P.UPX": false, "P.PEEK": false, "P.SAME": false, "P.DOWN": false,
+		"UP_MAIN": true, "UPW_MAIN": true, "NARROW:UPW_MAIN": true,
+		"UPX_MAIN": false, "PEEK_MAIN": false, "SAME_MAIN": false, "DOWN_MAIN": false,
 	}
 	if d := cmp.Diff(want, cached); d != "" {
 		t.Errorf("stages -resume reuses (-want +got):\n%s", d)

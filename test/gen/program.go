@@ -45,6 +45,10 @@ type Stage struct {
 	Fail     *Fail   `json:"fail,omitempty"`
 	// PathStrings makes the stage's string outputs name files it writes.
 	PathStrings bool `json:"path_strings,omitempty"`
+	// Lengths, where set, names what alone the lengths and keys of the
+	// stage's collection outputs, at every level, are drawn from, so a map
+	// call may zip those of two stages of one name, and their rows.
+	Lengths string `json:"lengths,omitempty"`
 }
 
 // Fail makes a stage fail in Phase whenever the hash of its inputs is a

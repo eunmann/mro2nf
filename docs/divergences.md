@@ -41,9 +41,11 @@ on every fixture.
 | an entry input named with a Groovy or Nextflow keyword | ⚠️ outcome, permanent | [`keyword-input`](#keyword-input) |
 | a nested map call over an outer split whose elements are all empty | ⚠️ outcome, permanent | [`nested-empty-forks`](#nested-empty-forks) |
 | an int beyond int64, or `-0.0`, in a JSON `-params-file` | ⚠️ outcome, permanent | [`params-json-int-wrap`](#params-json-int-wrap) |
+| a file's path a stage passes on as a string | ⚠️ outcome, permanent | [`path-carried-as-text`](#path-carried-as-text) |
 | a map call whose forks vary with an outer map call its source's producer is not forked on | ⚠️ outcome, permanent | [`post-outer-fork`](#post-outer-fork) |
 | a retried stage that deleted its file input | ⚠️ outcome, permanent | [`stage-deletes-input`](#stage-deletes-input) |
 | a stage output string that is not Unicode text | ⚠️ outcome, permanent | [`unpaired-surrogate`](#unpaired-surrogate) |
+| a file output that names nothing the task sees, on a container profile or under `--mro2nf_confine` | ⚠️ outcome, permanent | [`unseen-output-path`](#unseen-output-path) |
 | an adaptive (negative) `mem_gb` request on the local profiles | ⚠️ mechanism, permanent | [`adaptive-memory-pool`](#adaptive-memory-pool) |
 | `(local)` | ⚠️ mechanism, permanent | [`local-modifier-ignored`](#local-modifier-ignored) |
 | `outs/` move+symlink layout | ⚠️ mechanism, permanent | [`outs-files-copied`](#outs-files-copied) |
@@ -140,6 +142,14 @@ Nextflow changes both numbers before any mro2nf code sees them: it reads a JSON 
 
 Tests: `TestMrpDiffFailureParity/params_json_int_wrap`, `TestOutOfRangeLaunchValues/yaml_int`, `TestOutOfRangeLaunchValues/cli_int`, `TestRemovingAnOutcomeEntryFailsItsCase`.
 
+### `path-carried-as-text`
+
+A stage that was given another stage's file path as a `string` and returns it as one, for a third stage or the pipeline outs to read as a file, works under mrp, whose pipestance keeps the file at that path. Under mro2nf it works where the first stage's work dir outlives it, and fails the stage that passes the path on, naming it, where the first ran in a scratch dir, as tasks do on isolated executors.
+
+The first stage's output is a string that no reader takes as a file, so nothing stages the file, and the scratch dir ends with its task. The transpiler cannot tell such a string from any other, as the stage in between is code that may return anything, and staging every string that names a file would upload files no reader opens. Declaring the output a file type at each stage carries the file ([Paths written into text](usage.md#paths-written-into-text)).
+
+Tests: `TestMrpDiffFailureParity/path_carried_as_text`, `TestMrpDiffPathCarriedAsText`, `TestUnwrittenLeaves`, `TestRemovingAnOutcomeEntryFailsItsCase`.
+
 ### `post-outer-fork`
 
 When a map call's split source is a stage's outs gathered over one map call and split again by another, as `post_outer_fork`'s USE splits OUTER's element, which is SRC's outs gathered over INNER, and INNER maps over two or more elements, mrp fails resolving USE's forks (`matched 2 out of 2 forks of ID.mrp.TOP.INNER.SRC, need exactly 1`) before it runs USE; mro2nf fails SRC's post, which writes USE's forks, at the first fork of OUTER whose element another instance of SRC holds.
@@ -163,6 +173,14 @@ A stage can write a string that is not Unicode text into its outs, such as a fil
 mro2nf decodes a stage's outs to find the files they name, and Go's `encoding/json` replaces what it cannot hold with U+FFFD, so the next stage would get another string, and a path that names no file. The failure is loud where the replacement was silent.
 
 Tests: `TestMrpDiffFailureParity/unpaired_surrogate`, `TestDecodeJSONRefusesWhatIsNotText`, `TestRemovingAnOutcomeEntryFailsItsCase`.
+
+### `unseen-output-path`
+
+mrp publishes null for a file output that names nothing. So does mro2nf where the task sees that no file is there: in its own work dir, below a root of `--mro2nf_input_roots` or the S3 mount, in what an input holds, or at a path an upstream stage declared and never wrote. Any other absolute path that names nothing, a file the stage deleted from `/tmp` included, fails the task on the container profiles and under `--mro2nf_confine`, naming the param.
+
+A container sees only what its task stages and what is mounted, so the path may name a file of the host, such as one read from a config CSV. mro2nf cannot tell that from a file never written, and publishing null for it would lose the file while the run reports success ([Files a stage names but did not write](usage.md#files-a-stage-names-but-did-not-write)).
+
+Tests: `TestMrpDiffFailureParity/unseen_output_path`, `TestUnwrittenLeaves`, `TestDockerInputRoots`, `TestRemovingAnOutcomeEntryFailsItsCase`.
 
 ### `adaptive-memory-pool`
 
@@ -228,3 +246,7 @@ sub-pipeline, it logs `Error resolving input argument bindings` and runs the
 stage with that parameter `null`. mro2nf fails the run, as `mrp --strict=error`
 does ([#606](https://github.com/eunmann/mro2nf/issues/606)). No entry covers
 it: the generative differential skips such a run.
+
+An element a mapped sub-pipeline hands on, itself an element of a mapped
+stage's outs, `mrp` logs the same error for but passes to a stage that gathers
+it, and mro2nf does too (`gathered_elements`).

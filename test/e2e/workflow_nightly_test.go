@@ -290,25 +290,29 @@ func TestNightlyScansRunDaily(t *testing.T) {
 	}
 }
 
-// nightlyJobRuns are the nightly jobs that run one command, and the command.
-var nightlyJobRuns = map[string]string{
-	"unit":      "go test -race ./...",
-	"lint":      "make lint-check",
-	"vulncheck": "make vulncheck",
+// nightlyJobRuns are the commands of nightly jobs that run checks a PR runs
+// not at all, or only when it changes what they check.
+var nightlyJobRuns = map[string][]string{
+	"unit":      {"go test -race ./...", "make test-timing"},
+	"bench":     {"make bench"},
+	"lint":      {"make lint-check"},
+	"vulncheck": {"make vulncheck"},
 }
 
 var makeVulncheck = regexp.MustCompile(`(?m)^vulncheck: build .*\n((?:\t.*\n)+)`)
 
-// TestNightlyChecksCodeAndAdvisories pins the daily unit tests, lint, and
-// govulncheck on
-// the source and on every binary make build builds, mrjob included, which
-// PR Validation's Lint job runs too.
+// TestNightlyChecksCodeAndAdvisories pins the daily unit tests, those that
+// measure time included, bench, lint, and govulncheck on the source and on
+// every binary make build builds, mrjob included, which PR Validation's Lint
+// job runs too.
 func TestNightlyChecksCodeAndAdvisories(t *testing.T) {
 	jobs := readWorkflow(t, nightlyWorkflow).get("jobs")
 
-	for id, run := range nightlyJobRuns {
-		if !slices.ContainsFunc(jobs.get(id).get("steps").items, func(s *yamlNode) bool { return scalarOf(s.get("run")) == run }) {
-			t.Errorf("%s job %q never runs %q", nightlyWorkflow, id, run)
+	for id, runs := range nightlyJobRuns {
+		for _, run := range runs {
+			if !slices.ContainsFunc(jobs.get(id).get("steps").items, func(s *yamlNode) bool { return scalarOf(s.get("run")) == run }) {
+				t.Errorf("%s job %q never runs %q", nightlyWorkflow, id, run)
+			}
 		}
 	}
 

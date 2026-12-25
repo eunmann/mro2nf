@@ -312,18 +312,28 @@ func walkPublishedRel(path, rel string, linked bool, rootMeta []string, visit fu
 // with its inputs copied in, as on an object-store work dir. overrides names
 // an mrp --overrides file in the fixture's dir, which both runs are launched
 // with. overwrites marks a stage that writes over its input, so mrp's
-// finished pipestance holds that file as no producer wrote it.
+// finished pipestance holds that file as no producer wrote it. launch, where
+// set, is the params file that launches the project of the fixture's
+// pipeline.mro with the values mro's invocation has.
 type mrpDiffCase struct {
 	name       string
 	mro        string
 	cloud      bool
 	overrides  string
 	overwrites bool
+	launch     string
 	// reattachPanics marks a case mrp runs, but panics on when it attaches
 	// to the finished pipestance anew: it reads a gate before it restores
 	// the forks of the gate's stage (core/fork.go getDisabledSource).
 	reattachPanics bool
+	// unresolved are the stages whose forks mrp cannot resolve, and leaves
+	// disabled in fork dirs of other numbers, as a gate disables each
+	// (post_outer_fork, where none does).
+	unresolved []string
 }
+
+// launchParams names, in a project, the params file of a case's launch.
+const launchParams = "params.json"
 
 // benchCase reports whether the case is a bench/ fixture's.
 func (tc mrpDiffCase) benchCase() bool {
@@ -350,11 +360,31 @@ func (tc mrpDiffCase) label() string {
 	return tc.name + ":" + strings.TrimSuffix(tc.mro, ".mro")
 }
 
+// project is the case's transpiled project, with its params file.
+func (tc mrpDiffCase) project(t *testing.T) string {
+	t.Helper()
+
+	dir, mro := tc.source()
+	if tc.launch == "" {
+		return transpileMRO(t, dir, mro)
+	}
+
+	proj := transpileMRO(t, dir, "pipeline.mro")
+	writeTestFile(t, filepath.Join(proj, launchParams), tc.launch)
+
+	return proj
+}
+
 // flags are the case's launch flags of mrp and of Nextflow.
 func (tc mrpDiffCase) flags() ([]string, []string) {
 	dir, _ := tc.source()
+	mrp, nf := overridesFlags(dir, tc.overrides)
 
-	return overridesFlags(dir, tc.overrides)
+	if tc.launch != "" {
+		nf = append(nf, "-params-file", launchParams)
+	}
+
+	return mrp, nf
 }
 
 // overridesFlags are the flags that launch mrp, and a transpiled project,
@@ -420,9 +450,17 @@ var mrpDiffCases = []mrpDiffCase{
 	// #217: a split phase creates a custom-filetype file and returns it as a
 	// per-chunk arg the JOIN reads.
 	{name: "split_chunk_file"},
+	// A path into a job's tmp dir, which mrp removes once the job is done.
+	{name: "tmp_dir_out", cloud: true},
+	// Partner elements and an output whose names no file can have.
+	{name: "long_names", cloud: true},
 	// A chunk def over a file input of the stage itself: its main reads the
 	// split's file, from the split's bundle and from a copy of it.
 	{name: "chunk_overrides_input", cloud: true},
+	// A file several chunk defs, the stage's args and chunk outs name is one
+	// file at one path in every job of the split, from the producer's bundle
+	// and from a copy of it.
+	{name: "split_shared_files", cloud: true},
 	// Coverage matrix: file leaves at the split/join chunk boundary — the
 	// region #217 lived in. Nested struct chunk-def, array-of-files chunk-out,
 	// and a directory chunk-out.
@@ -671,6 +709,9 @@ var mrpDiffCases = []mrpDiffCase{
 	{name: "bench/splitbroadcast", mro: "pipeline_w4.mro"},
 	{name: "bench/mapchain", mro: "pipeline_w4.mro"},
 	{name: "bench/mapgather", mro: "pipeline_w4.mro"},
+	{name: "bench/maprows", mro: "pipeline_w4.mro"},
+	{name: "bench/memberreads", mro: "pipeline_w4.mro"},
+	{name: "bench/rowmembers", mro: "pipeline_w4.mro", cloud: true},
 	// #464: a map call zipping splits forks over its master source, and the
 	// other sources read null past their end.
 	{name: "zip_runtime"},
@@ -707,6 +748,47 @@ var mrpDiffCases = []mrpDiffCase{
 	{name: "gated_feeders"},
 	{name: "gate_below_forks", reattachPanics: true},
 	{name: "element_reads", cloud: true},
+	// Map calls within map calls over the rows of one stage's nested outputs,
+	// each fork staging its own element and each gather the count of its forks,
+	// from a scratch dir too, where an element or a row a task reads and did
+	// not stage is no file.
+	{name: "row_reads", cloud: true},
+	// A row zipped with a sibling map call's outs over the same row, whose
+	// forks the rows' stage fixes; and the rows of a literal's outputs zipped
+	// with one stage's, each fork staging its own element alone.
+	{name: "row_siblings", cloud: true},
+	{name: "row_literal", cloud: true},
+	// Rows zipped from two stages' outputs, whose inner forks the second
+	// fixes and whose outer forks the first does.
+	{name: "row_zips", cloud: true},
+	// Calls that take different members of one row, whose files two of the
+	// row's elements share.
+	{name: "row_members", cloud: true},
+	{name: "row_zip_gated", cloud: true},
+	{name: "row_gate_nested", cloud: true},
+	{name: "gathered_unsplit", cloud: true},
+	// A mapped stage's elements handed on by a sub-pipeline mapped over them,
+	// gathered by a stage and by the pipeline outs.
+	{name: "gathered_elements", cloud: true},
+	// Rows whose files a launch value or two leaves a call none of, own and
+	// zipped, transpiled with neither set.
+	{name: "fewer_members", cloud: true},
+	{name: "fewer_members", mro: "override_no_a.mro", launch: `{"no_a": true}`, cloud: true},
+	{name: "fewer_members", mro: "override_neither.mro", launch: `{"no_a": true, "no_b": true}`, cloud: true},
+	// Calls one gate disables with the stage whose outs they split; and calls
+	// a gate disables over a row one fork of a mapped stage returned.
+	{name: "gated_split_source", cloud: true},
+	{name: "gated_sibling_rows", cloud: true, unresolved: []string{
+		"GATED_SIBLING_ROWS.ROW.USE", "GATED_SIBLING_ROWS.KEYED_ROW.USE", "GATED_SIBLING_ROWS.WHOLE.USE",
+	}},
+	{name: "gated_row_chain", cloud: true, unresolved: []string{"GATED_ROW_CHAIN.ROW.SUM"}},
+	// Readers of a struct output's members beside readers of the whole, each
+	// staging the files its members hold; and forks that read one output at
+	// their own index and others at every one.
+	{name: "member_reads", cloud: true},
+	{name: "item_patterns", cloud: true},
+	// The entry input's collection of a literal is empty, the stage's not.
+	{name: "entry_mixed"},
 	// #601: a map call over a mapped sub-pipeline's merged outs, each fork
 	// staging only the inner forks of its own outer fork.
 	{name: "map_chain_partial"},
@@ -737,6 +819,9 @@ var mrpDiffCases = []mrpDiffCase{
 	// job does, and serves the rest.
 	{name: "witness_flag_disables"},
 	{name: "witness_drops_outer"},
+	// Readers of several gated stages, forked on fewer roots only once every
+	// stage they read is disabled.
+	{name: "witness_flag_sets"},
 	// #621: invocations whose roots and reads the witness's variants hold:
 	// a null source that leaves a gated map call no fork (null_gated, with
 	// the gate off and on), samples of one length whose merge Martian
@@ -811,6 +896,9 @@ var mrpOutcomeCases = []mrpOutcomeCase{
 	{name: "missing_struct_key", mrp: failedIn(failError, "UP")},
 	// #314: a failing preflight runs alone; its siblings would fail too.
 	{name: "preflight_fail", mrp: failedIn(failAssert, "CHECK")},
+	// A stage the pipeline does not return fails after the one it returns
+	// (TestFailedRunPublishesNothing).
+	{name: "fail_unreturned", mrp: failedIn(failAssert, "QC")},
 	{name: "bad_out_type", mrp: failedIn(failError, "BAD")},
 	// A split returning a chunk resource key of the wrong JSON type fails the
 	// split (#275): a number __special, a string __mem_gb or __threads.
@@ -853,6 +941,11 @@ var mrpOutcomeCases = []mrpOutcomeCase{
 	// A stage output string that is not Unicode text. mrp hands it on as
 	// written; mro2nf fails the stage.
 	{name: "unpaired_surrogate", mrp: runOutcome{}, divergence: "unpaired-surrogate"},
+	// A path a stage passes on as a string from one that ran in a scratch
+	// dir, and an output that names nothing a confined task can see. mrp's
+	// pipestance holds the first, and it publishes null for the second.
+	{name: "path_carried_as_text", mrp: runOutcome{}, divergence: "path-carried-as-text", scratch: true},
+	{name: "unseen_output_path", mrp: runOutcome{}, divergence: "unseen-output-path", params: "params.json", mro: "pipeline.mro"},
 	// An int beyond int64 in a JSON params file. mrp refuses the literal
 	// before it makes a pipestance; Nextflow wraps the JSON int into int64,
 	// and the run succeeds.
@@ -1030,7 +1123,7 @@ func runMrpDiffCase(t *testing.T, bin string, tc mrpDiffCase) {
 		t.Run("cloud", func(t *testing.T) {
 			t.Parallel()
 
-			proj := transpileMRO(t, dir, mro)
+			proj := tc.project(t)
 			writeCloudConfig(t, proj)
 
 			if err := runNextflow(t, proj, append([]string{"-c", "cloud.config"}, nfFlags...)...); err != nil {
@@ -1048,8 +1141,7 @@ func runMrpDiffCase(t *testing.T, bin string, tc mrpDiffCase) {
 func diffNextflow(t *testing.T, tc mrpDiffCase, tmp string) string {
 	t.Helper()
 
-	dir, mro := tc.source()
-	proj := transpileMRO(t, dir, mro)
+	proj := tc.project(t)
 	_, nfFlags := tc.flags()
 
 	if err := runNextflow(t, proj, append(mrpPoolArgs(t, proj), nfFlags...)...); err != nil {
@@ -1157,6 +1249,10 @@ func (c mrpOutcomeCase) flags(t *testing.T, dir string) ([]string, []string) {
 	if c.monitor {
 		mrpFlags = append(mrpFlags, "--monitor")
 		nfFlags = append(nfFlags, "--mro2nf_monitor", "true")
+	}
+
+	if c.scratch {
+		nfFlags = append(nfFlags, "-c", writeTestFile(t, filepath.Join(t.TempDir(), "cloud.config"), cloudConfig))
 	}
 
 	if c.autoretry > 0 {

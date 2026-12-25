@@ -21,10 +21,13 @@ var errUntypedRead = errors.New("the type a split is read as is unknown")
 // walk an element for its file leaves, by the type its stage declares and by
 // each its readers take it as, since a reader may take a string as a file;
 // reads are those readers' types, whose filter of the element holds the
-// leaves they stage.
+// leaves they stage; and an element, a declared, holds the members at paths
+// alone, or every one where nil.
 type elementType struct {
-	params []*syntax.StructMember
-	reads  []syntax.Type
+	params   []*syntax.StructMember
+	reads    []syntax.Type
+	declared syntax.Type
+	paths    []string
 }
 
 // leaves is whether each file leaf of raw, an element of type t, is in what
@@ -68,6 +71,17 @@ func (g *Graph) leaves(raw json.RawMessage, v any, t elementType) (func(string) 
 	return func(leaf string) bool { return read[leaf] }, nil
 }
 
+// views are the types readers take an element of type t as, where they are
+// not its own.
+func (t elementType) views() []types.View {
+	out := make([]types.View, len(t.reads))
+	for i, r := range t.reads {
+		out[i] = types.View{Param: t.params[0], As: r}
+	}
+
+	return out
+}
+
 func addStrings(v any, to map[string]bool) {
 	switch x := v.(type) {
 	case string:
@@ -83,20 +97,26 @@ func addStrings(v any, to map[string]bool) {
 	}
 }
 
+// boundExp is an expression and the type its reader takes it as.
+type boundExp struct {
+	exp syntax.Exp
+	typ syntax.Type
+}
+
 // typedBindings are st's bindings, each split made a collection of the type
 // st's input reads there: a split keeps the type of the call it was written
 // on, which a call within a mapped pipeline may narrow.
-func (g *Graph) typedBindings(st *syntax.CallGraphStage) []syntax.Exp {
+func (g *Graph) typedBindings(st *syntax.CallGraphStage) []boundExp {
 	in := st.ResolvedInputs()
-	out := make([]syntax.Exp, 0, len(in)+len(st.Disabled()))
+	out := make([]boundExp, 0, len(in)+len(st.Disabled()))
 
 	for _, k := range slices.Sorted(maps.Keys(in)) {
-		out = append(out, g.retype(in[k].Exp, in[k].Type))
+		out = append(out, boundExp{g.retype(in[k].Exp, in[k].Type), in[k].Type})
 	}
 
 	flag := g.types.Get(syntax.TypeId{Tname: syntax.KindBool})
 	for _, d := range st.Disabled() {
-		out = append(out, g.retype(d, flag))
+		out = append(out, boundExp{g.retype(d, flag), flag})
 	}
 
 	return out
@@ -149,7 +169,7 @@ func (g *Graph) retypeSplit(x *syntax.SplitExp, t syntax.Type) *syntax.SplitExp 
 	out.Type = nil
 
 	if t != nil {
-		if c, err := g.types.AddDim(t, x.Source.CallMode()); err == nil {
+		if c, err := g.types.AddDim(t, splitMode(x)); err == nil {
 			out.Type = c
 		}
 	}
@@ -159,20 +179,21 @@ func (g *Graph) retypeSplit(x *syntax.SplitExp, t syntax.Type) *syntax.SplitExp 
 	return &out
 }
 
-// elementOf is the type of an element of a collection of type t, nil when
-// t is no collection. Martian's ArrayType.ElementType is the innermost type
-// whatever the dimension, so an element of a T[][] is a T[] only one
-// dimension down.
-func (g *Graph) elementOf(t syntax.Type) syntax.Type {
-	switch ct := t.(type) {
-	case *syntax.ArrayType:
-		return g.types.GetArray(ct.Elem, ct.Dim-1)
-	case *syntax.TypedMapType:
-		return ct.Elem
+// splitMode is the kind of collection x splits, an array where x's source
+// does not tell, a bare reference once a gate is bound about it: AddDim adds
+// no dimension for one, and what is read of either kind is an element.
+func splitMode(x *syntax.SplitExp) syntax.CallMode {
+	switch m := x.Source.CallMode(); m {
+	case syntax.ModeUnknownMapCall, syntax.ModeSingleCall:
+		return syntax.ModeArrayCall
+	default:
+		return m
 	}
-
-	return nil
 }
+
+// elementOf is the type of an element of a collection of type t, nil when
+// t is no collection (types.Table.Elem).
+func (g *Graph) elementOf(t syntax.Type) syntax.Type { return g.Table().Elem(t) }
 
 // memberOf is the type of the value at key k of a struct or typed map of
 // type t, nil when t is neither.
@@ -202,10 +223,18 @@ func (g *Graph) readAs(st *syntax.CallGraphStage, sp *syntax.SplitExp) (syntax.T
 	return t, nil
 }
 
-// indexOwnReads are, by root, the types the inputs that read its fork
-// elements take them as.
-func (g *Graph) indexOwnReads() (map[string][]syntax.Type, error) {
-	out := map[string][]syntax.Type{}
+// ownReads is, by root, what reads its fork elements: the members nodes take
+// of them, the elements each of those nodes reads, and whether a node forked on
+// it reads none (bare).
+type ownReads struct {
+	reads map[string][]elementRead
+	nodes map[string]map[string]Elements
+	bare  map[string]bool
+}
+
+func (g *Graph) indexOwnReads() (ownReads, error) {
+	out := ownReads{reads: map[string][]elementRead{}, nodes: map[string]map[string]Elements{}, bare: map[string]bool{}}
+	taken := map[string]map[string][]syntax.Type{}
 
 	var errs []error
 
@@ -213,7 +242,7 @@ func (g *Graph) indexOwnReads() (map[string][]syntax.Type, error) {
 		st := g.stages[fqid]
 
 		for _, e := range g.typedBindings(st) {
-			walkSplits(e, func(sp *syntax.SplitExp) {
+			g.elementSplits(st, e.exp, func(sp *syntax.SplitExp) {
 				r := rootOn(st, sp.Call)
 				if r == nil || !g.readsOwn(r, sp) {
 					return
@@ -224,12 +253,67 @@ func (g *Graph) indexOwnReads() (map[string][]syntax.Type, error) {
 					errs = append(errs, err)
 				}
 
-				out[r.Fqid] = addType(out[r.Fqid], t)
+				if taken[r.Fqid] == nil {
+					taken[r.Fqid] = map[string][]syntax.Type{}
+				}
+
+				taken[r.Fqid][fqid] = addType(taken[r.Fqid][fqid], t)
 			})
+		}
+
+		for _, r := range st.ForkRoots() {
+			if _, reads := taken[r.Fqid][fqid]; !reads {
+				out.bare[r.Fqid] = true
+			}
 		}
 	}
 
+	for _, root := range slices.Sorted(maps.Keys(taken)) {
+		declared, err := g.ownDeclared(g.roots[root])
+		if err != nil {
+			errs = append(errs, err)
+		}
+
+		out.reads[root], out.nodes[root] = g.elementReads(root, declared, taken[root])
+	}
+
 	return out, errors.Join(errs...)
+}
+
+// ownDeclared are the types root's fork elements are declared as: its own
+// source's element, or those of its literal's (literalRefs).
+func (g *Graph) ownDeclared(root *syntax.CallGraphStage) ([]syntax.Type, error) {
+	if src, ok := splitSourceOf(root.Split().Value); ok {
+		t, err := g.elementOfRef(src.ref, len(src.outer))
+
+		return []syntax.Type{t}, err
+	}
+
+	var out []syntax.Type
+
+	for _, ref := range g.literalRefs(root) {
+		t, err := g.elementOfRef(ref, 0)
+		if err != nil {
+			return nil, err
+		}
+
+		out = append(out, t)
+	}
+
+	return out, nil
+}
+
+// ownElements are the fork elements st reads, in the order of its roots.
+func (g *Graph) ownElements(st *syntax.CallGraphStage) []Elements {
+	out := []Elements{}
+
+	for _, r := range st.ForkRoots() {
+		if e, ok := g.own.nodes[r.Fqid][st.Fqid]; ok {
+			out = append(out, e)
+		}
+	}
+
+	return out
 }
 
 func rootOn(st *syntax.CallGraphStage, call *syntax.CallStm) *syntax.CallGraphStage {
@@ -246,12 +330,17 @@ func rootOn(st *syntax.CallGraphStage, call *syntax.CallStm) *syntax.CallGraphSt
 // output whose element root's fork element carries there, as the resolver
 // serves one (resolver.stagedElement).
 func (g *Graph) readsOwn(root *syntax.CallGraphStage, sp *syntax.SplitExp) bool {
+	src, ok := splitSourceOf(sp.Value)
+	if ok && g.ownSource(root, src) {
+		return true
+	}
+
 	own := g.literalRefs(root)
 	found := false
 
 	literalLeaves(sp.Value, 0, func(v syntax.Exp, _ int) syntax.Exp {
 		ref, _, ok := partnerSource(&syntax.SplitExp{Value: v})
-		found = found || ok && (g.ownSource(root, ref) || slices.ContainsFunc(own, func(x *syntax.RefExp) bool { return x.Id == ref.Id && x.OutputId == ref.OutputId }))
+		found = found || ok && slices.ContainsFunc(own, func(x *syntax.RefExp) bool { return x.Id == ref.Id && x.OutputId == ref.OutputId })
 
 		return v
 	})
@@ -290,39 +379,50 @@ func typeNames(ts []syntax.Type) []string {
 	return out
 }
 
-// elementType is the type of the elements of ref's output, whose readers
-// take them as reads.
-func (g *Graph) elementType(ref *syntax.RefExp, reads []syntax.Type) (elementType, error) {
+// elementOfRef is the type of the elements of ref's output, or, below 0
+// depth, of the rows depth calls choose of it.
+func (g *Graph) elementOfRef(ref *syntax.RefExp, depth int) (syntax.Type, error) {
 	up, err := g.Stage(ref.Id)
 	if err != nil {
-		return elementType{}, err
+		return nil, err
 	}
 
 	outs := syntax.ResolvedBinding{Exp: &syntax.NullExp{}, Type: g.types.Get(syntax.TypeId{Tname: up.Call().DecId})}
 
 	b, err := outs.BindingPath(ref.OutputId, nil, g.types)
 	if err != nil {
-		return elementType{}, fmt.Errorf("type of %s.%s: %w", ref.Id, ref.OutputId, err)
+		return nil, fmt.Errorf("type of %s.%s: %w", ref.Id, ref.OutputId, err)
 	}
 
 	t := g.elementOf(b.Type)
+	for range depth {
+		t = g.elementOf(t)
+	}
+
 	if t == nil {
-		return elementType{}, fmt.Errorf("%w: %s.%s is no collection", errShape, ref.Id, ref.OutputId)
+		return nil, fmt.Errorf("%w: %s.%s is no collection %d deep", errShape, ref.Id, ref.OutputId, depth+1)
 	}
 
-	params := []*syntax.StructMember{{Id: elementField, Tname: t.TypeId()}}
-	for _, r := range reads {
-		params = append(params, &syntax.StructMember{Id: elementField, Tname: r.TypeId()})
+	return t, nil
+}
+
+// elementTypeOf is the elementType of a t whose readers take r of it.
+func elementTypeOf(t syntax.Type, r elementRead) elementType {
+	params := make([]*syntax.StructMember, 1, 1+len(r.types))
+	params[0] = &syntax.StructMember{Id: elementField, Tname: t.TypeId()}
+
+	for _, as := range r.types {
+		params = append(params, &syntax.StructMember{Id: elementField, Tname: as.TypeId()})
 	}
 
-	return elementType{params: params, reads: reads}, nil
+	return elementType{params: params, reads: r.types, declared: t, paths: r.paths}
 }
 
 // bundle writes v, an element of type typ, as the element bundle dir, its
 // leaves that reads holds as the writer's opts say or named by reference.
 func (w forkWriter) bundle(dir string, v any, typ elementType, reads func(string) bool) error {
 	opts := w.opts
-	opts.Reads, opts.ReadAs = reads, typ.params[1:]
+	opts.Reads, opts.ReadAs = reads, typ.views()
 
 	refs, err := shim.WriteItem(dir, map[string]any{elementField: v}, typ.params[:1], w.tbl, opts, w.staged)
 	if err != nil {

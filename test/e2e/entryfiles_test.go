@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -59,14 +61,14 @@ func TestEntryFileGlobCharName(t *testing.T) {
 		params               func(t *testing.T, dir string) any
 		want                 string
 	}{
-		{"glob_beside_match", "entry_file", "N0_COUNT", func(t *testing.T, dir string) any {
+		{"glob_beside_match", "entry_file", "COUNT_MAIN", func(t *testing.T, dir string) any {
 			t.Helper()
 			writeTestFile(t, filepath.Join(dir, "s[1].txt"), "10\n")
 			writeTestFile(t, filepath.Join(dir, "s1.txt"), "999\n")
 
 			return map[string]string{"reads": "file://" + filepath.Join(dir, "s[1].txt")}
 		}, "entry input 'reads': the path contains '['"},
-		{"brace_in_array", "entry_filearr", "N0_COUNTARR", func(_ *testing.T, dir string) any {
+		{"brace_in_array", "entry_filearr", "COUNTARR_MAIN", func(_ *testing.T, dir string) any {
 			return map[string][]string{"reads": {"file://" + filepath.Join(dir, "a.txt"), "file://" + filepath.Join(dir, "t{a,b}.txt")}}
 		}, "entry input 'reads': the path contains '{'"},
 	}
@@ -156,6 +158,69 @@ func TestEntryFileRemoteURL(t *testing.T) {
 			t.Error("the opted-in URL was never fetched")
 		}
 	})
+}
+
+// stagedEntry matches, in a .command.run, a line copying one entry file in.
+var stagedEntry = regexp.MustCompile(`(?m)\bcp .* entry/\d+/(\S+)$`)
+
+// TestEntryFilesOfPartlyFedForks: of a map call within one over a literal of
+// a stage's collection and an entry input (entry_mixed), a fork the input
+// fixes stages its own file of it and the one every fork reads, and a fork
+// the stage fixes that one alone, each in a scratch dir its inputs are copied
+// into, on a run whose tasks read no head-node path in place.
+func TestEntryFilesOfPartlyFedForks(t *testing.T) {
+	t.Parallel()
+
+	requireTools(t, "nextflow", "java")
+
+	proj, dir := transpile(t, "entry_mixed"), t.TempDir()
+	writeCloudConfig(t, proj)
+
+	path := func(name string) string {
+		p := filepath.Join(dir, name+".txt")
+		writeTestFile(t, p, name)
+
+		return p
+	}
+
+	writeParams(t, proj, map[string]any{"xs": []string{path("x0"), path("x1"), path("x2")}, "ref": path("ref")})
+
+	if err := runNextflow(t, proj, "-c", "cloud.config", "-params-file", "params.json", "--mro2nf_host_in_place", "false", "-with-trace", "trace.txt"); err != nil {
+		t.Fatal(err)
+	}
+
+	var outs map[string][][]string
+
+	readJSON(t, filepath.Join(proj, "results", "pipeline_outs.json"), &outs)
+
+	if d := cmp.Diff(map[string][][]string{"ss": {{"l2_0+ref", "l2_1+ref"}, {"x0+ref", "x1+ref", "x2+ref"}}}, outs); d != "" {
+		t.Errorf("pipeline outs (-want +got):\n%s", d)
+	}
+
+	var staged []string
+
+	for proc, dirs := range taskDirs(t, proj) {
+		if !strings.HasSuffix(proc, "TWO_MAIN") {
+			continue
+		}
+
+		for _, d := range dirs {
+			var names []string
+			for _, m := range stagedEntry.FindAllStringSubmatch(commandRun(t, d), -1) {
+				names = append(names, m[1])
+			}
+
+			slices.Sort(names)
+
+			staged = append(staged, strings.Join(names, " "))
+		}
+	}
+
+	slices.Sort(staged)
+
+	if d := cmp.Diff([]string{"ref.txt", "ref.txt", "ref.txt x0.txt", "ref.txt x1.txt", "ref.txt x2.txt"}, staged); d != "" {
+		t.Errorf("entry files staged per TWO task (-want +got):\n%s", d)
+	}
 }
 
 // remoteReadsProject transpiles entry_file with a params.json overriding reads

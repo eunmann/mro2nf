@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/eunmann/mro2nf/internal/types"
 	"github.com/martian-lang/martian/martian/core"
@@ -43,8 +44,13 @@ type Graph struct {
 	// instances of one sub-pipeline, sharing their calls, do not share.
 	splitRoots map[*syntax.SplitExp]*syntax.CallGraphStage
 	counts     map[*syntax.SplitExp]rootCount
-	partnered  map[string]nodePartners
-	ownReads   map[string][]syntax.Type
+	// rowFed are the row-fed roots, each with the output whose rows its
+	// forks come from (rowFeeder).
+	rowFed    map[string]splitSource
+	partnered map[string]nodePartners
+	own       ownReads
+	// counted are the roots whose counts a stage node reads (countedBy).
+	counted func() map[string]bool
 }
 
 // Load compiles the entry .mro at entry as mrp compiles the invocation it
@@ -142,9 +148,14 @@ func graphOf(ast *syntax.Ast, name string, mroPaths []string) (*Graph, error) {
 		}
 	}
 
+	g.addCountedRoots()
+
+	g.rowFed = g.indexRowFed()
 	g.partnered = g.indexPartners()
 
-	if g.ownReads, err = g.indexOwnReads(); err != nil {
+	g.counted = sync.OnceValue(g.indexCounted)
+
+	if g.own, err = g.indexOwnReads(); err != nil {
 		return nil, fmt.Errorf("compile %s: %w", name, err)
 	}
 
@@ -266,10 +277,12 @@ type rootCount struct {
 }
 
 // countRead is a reference counting a root's forks reads, at the elements
-// within of the literals the calls around the root split.
+// within of the literals the calls around the root split: of the collection
+// the forks come from, or, where gate, of a disable gate around it.
 type countRead struct {
 	ref    *syntax.RefExp
 	within []literalAt
+	gate   bool
 }
 
 // literalAt is the element at idx, the ordinal ord of n, of a literal call
@@ -401,7 +414,10 @@ func (w *countWalk) gated(x *syntax.DisabledExp, inner func() fixing) fixing {
 	gate := refIDs(x.Disabled)
 	if len(gate) > 0 {
 		w.gates = append(w.gates, x.Disabled)
-		w.read(x.Disabled.FindRefs()...)
+
+		for _, r := range x.Disabled.FindRefs() {
+			w.reads = append(w.reads, countRead{ref: r, within: w.within, gate: true})
+		}
 	}
 
 	f := inner()
@@ -464,12 +480,6 @@ func (w *countWalk) element(e syntax.Exp, calls []*syntax.CallStm, at literalAt)
 	return w.elements(e, calls)
 }
 
-func (w *countWalk) read(refs ...*syntax.RefExp) {
-	for _, r := range refs {
-		w.reads = append(w.reads, countRead{ref: r, within: w.within})
-	}
-}
-
 // index is the index at fixes call's fork at, if it does.
 func (w *countWalk) index(call *syntax.CallStm) (syntax.CollectionIndex, bool) {
 	ix := w.at[call]
@@ -484,9 +494,81 @@ func (w *countWalk) ref(ref *syntax.RefExp) fixing {
 		return fixing{static: true}
 	}
 
-	w.read(ref)
+	if root := w.g.gathered(w.sp, ref); root != nil {
+		if sp := root.Split(); sp == nil || sp.Source.KnownLength() {
+			return fixing{static: true}
+		}
+
+		return w.source(root.Split().Source)
+	}
+
+	w.reads = append(w.reads, countRead{ref: ref, within: w.within})
 
 	return fixing{stages: []string{ref.Id}}
+}
+
+// gathered is the root whose forks split sp's are, where sp's source is a
+// reference to a stage at every fork of one map call sp does not vary with:
+// a call zipped with another's outs forks as that one does, whose stage
+// feeds neither (core/fork.go:1564 expandForkFromRef,
+// getUnmatchedForkParts). It is nil for any other reference, and where sp
+// splits those outs itself, whose elements their stage's instances post.
+func (g *Graph) gathered(sp *syntax.SplitExp, ref *syntax.RefExp) *syntax.CallGraphStage {
+	if slices.Contains(refIDs(ungated(sp.Value)), ref.Id) {
+		return nil
+	}
+
+	return g.forksAs(sp, ref)
+}
+
+// forksAs is gathered, sp's split of those outs itself included: mrp
+// counts its forks as the call's too.
+func (g *Graph) forksAs(sp *syntax.SplitExp, ref *syntax.RefExp) *syntax.CallGraphStage {
+	st, ok := g.stages[ref.Id]
+	if !ok {
+		return nil
+	}
+
+	varies := map[*syntax.CallStm]bool{}
+	splitCalls(sp.Value, varies)
+
+	var out []*syntax.CallGraphStage
+
+	for _, r := range st.ForkRoots() {
+		if ix := ref.Forks[r.Call()]; !varies[r.Call()] && ix != nil && ix.IndexSource() != nil {
+			out = append(out, r)
+		}
+	}
+
+	if len(out) != 1 {
+		return nil
+	}
+
+	return out[0]
+}
+
+// forkSource is the stage output, or the row of one, sp forks over, which a
+// split zipped with others may not split itself, and false for a source that
+// is neither.
+func (g *Graph) forkSource(sp *syntax.SplitExp) (splitSource, bool) {
+	src := sp.Source
+	if set, ok := src.(*syntax.MapCallSet); ok {
+		src = set.Master
+	}
+
+	if bound, ok := src.(*syntax.BoundReference); ok {
+		if root := g.gathered(sp, bound.Exp); root != nil && root.Split() != nil {
+			return g.forkSource(root.Split())
+		}
+
+		src = bound.Exp
+	}
+
+	if e, ok := src.(syntax.Exp); ok {
+		return splitSourceOf(e)
+	}
+
+	return splitSource{}, false
 }
 
 // countAt is rootCount at the forks at names, every fork of the others.
@@ -605,8 +687,7 @@ func (g *Graph) addOuter(root *syntax.CallGraphStage, before syntax.ForkRootList
 		return
 	}
 
-	deps := map[*syntax.CallStm]bool{}
-	splitCalls(sp.Value, deps)
+	deps := forkCalls(sp)
 
 	for _, o := range before {
 		if deps[o.Call()] && !slices.ContainsFunc(g.outer[root.Fqid], func(c *syntax.CallGraphStage) bool { return c.Fqid == o.Fqid }) {
@@ -616,11 +697,25 @@ func (g *Graph) addOuter(root *syntax.CallGraphStage, before syntax.ForkRootList
 }
 
 // outerRoots are the map calls root's fork set varies with, outermost
-// first: those its split source is forked on, none when the source's length
-// is known. A root's fork elements are keyed by these and root alone,
+// first: those its split is forked on (forkCalls), none when the source's
+// length is known. A root's fork elements are keyed by these and root alone,
 // whatever else a stage forked on root is forked on.
 func (g *Graph) outerRoots(root *syntax.CallGraphStage) syntax.ForkRootList {
 	return g.outer[root.Fqid]
+}
+
+// forkCalls are the map calls the fork set of sp's call varies with: those
+// its value is forked on and those its source is, which is the collection of
+// another argument where sp's own may be disabled.
+func forkCalls(sp *syntax.SplitExp) map[*syntax.CallStm]bool {
+	calls := map[*syntax.CallStm]bool{}
+	splitCalls(sp.Value, calls)
+
+	if src, ok := sp.Source.(syntax.Exp); ok {
+		splitCalls(src, calls)
+	}
+
+	return calls
 }
 
 // splitCalls adds the map calls e is forked on to out, as Martian's
@@ -660,17 +755,67 @@ func splitCalls(e syntax.Exp, out map[*syntax.CallStm]bool) {
 	}
 }
 
-func refIDs(e syntax.Exp) []string {
-	seen := map[string]bool{}
-
-	var out []string
-
-	for _, r := range e.FindRefs() {
-		if !seen[r.Id] {
-			seen[r.Id] = true
-			out = append(out, r.Id)
-		}
+// ungated is e less the gates about it.
+func ungated(e syntax.Exp) syntax.Exp {
+	for d, ok := e.(*syntax.DisabledExp); ok; d, ok = e.(*syntax.DisabledExp) {
+		e = d.Value
 	}
 
+	return e
+}
+
+// refIDs are the stages whose outs e takes values from, or a split in it its
+// forks, less those that only fix the forks it reads another at.
+func refIDs(e syntax.Exp) []string {
+	var out []string
+
+	eachRef(e, func(id string) {
+		if !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	})
+
 	return out
+}
+
+// eachRef calls fn with the stage of each reference FindRefs finds in e but
+// for those of the sources a reference's fork indices name, and a merge's fork
+// node, whose forks it gathers its value over.
+func eachRef(e syntax.Exp, fn func(id string)) {
+	switch x := e.(type) {
+	case *syntax.RefExp:
+		fn(x.Id)
+	case *syntax.ArrayExp:
+		for _, v := range x.Value {
+			eachRef(v, fn)
+		}
+	case *syntax.MapExp:
+		for _, k := range slices.Sorted(maps.Keys(x.Value)) {
+			eachRef(x.Value[k], fn)
+		}
+	case *syntax.DisabledExp:
+		eachRef(x.Disabled, fn)
+		eachRef(x.Value, fn)
+	case *syntax.MergeExp:
+		eachRef(x.Value, fn)
+	case *syntax.SplitExp:
+		eachRef(x.Value, fn)
+		sourceRef(x.Source, fn)
+	}
+}
+
+// sourceRef is eachRef of the source of a split's forks.
+func sourceRef(src syntax.MapCallSource, fn func(id string)) {
+	switch x := src.(type) {
+	case *syntax.MapCallSet:
+		switch m := x.Master.(type) {
+		case *syntax.RefExp:
+			fn(m.Id)
+		case *syntax.BoundReference:
+			fn(m.Exp.Id)
+		}
+	case *syntax.ArrayExp, *syntax.MapExp:
+	case syntax.Exp:
+		eachRef(x, fn)
+	}
 }

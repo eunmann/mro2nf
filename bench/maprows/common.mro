@@ -1,0 +1,63 @@
+filetype txt;
+
+
+# Benchmark: a map call within a map call over the rows of one stage's nested
+# output, W rows of W files. Each USE reads one file of its row, so its task
+# stages that file and not the row; TOT gathers its row's USE sizes, whose
+# count the rows fix, so its task stages none of the files. Run at two widths
+# (pipeline_w4.mro, pipeline_w8.mro): plumbing tasks must be identical at
+# both, and no task may stage more at the wider one.
+
+stage MKROWS(
+    in  int     n,
+    out txt[][] fss,
+    src py      "stages/mkrows",
+)
+
+stage USE(
+    in  txt f,
+    out int size,
+    src py  "stages/use",
+)
+
+stage TOT(
+    in  int[] sizes,
+    out int   total,
+    src py    "stages/tot",
+)
+
+pipeline ROW(
+    in  txt[] fs,
+    out int   total,
+)
+{
+    map call USE(
+        f = split self.fs,
+    )
+
+    call TOT(
+        sizes = USE.size,
+    )
+
+    return (
+        total = TOT.total,
+    )
+}
+
+pipeline GRID(
+    in  int   n,
+    out int[] totals,
+)
+{
+    call MKROWS(
+        n = self.n,
+    )
+
+    map call ROW(
+        fs = split MKROWS.fss,
+    )
+
+    return (
+        totals = ROW.total,
+    )
+}

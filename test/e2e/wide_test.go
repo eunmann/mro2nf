@@ -40,40 +40,55 @@ func TestWidePipelineCompiles(t *testing.T) {
 	assertLaunchRefuses(t, transpileDir(t, dir), []string{"--undeclared", "1"}, "Parameter `undeclared` was specified")
 }
 
-// crossing matches each kind of channel one sub-workflow hands another: a
-// node's outs, its gates, and the node records held for a preflight.
+// crossing matches each kind of channel the workflows of a pipeline too
+// large for one hand each other: a node's outs, its gates, and the node
+// records held for a preflight.
 var crossing = []*regexp.Regexp{
 	regexp.MustCompile(`\bo\d+_outs\b`), regexp.MustCompile(`\bo\d+_gates\b`), regexp.MustCompile(`\bnodes_after_\d+\b`),
 }
 
-// TestSubworkflowsRun runs a pipeline of every shape the emitter wires, just
-// too large for one workflow, to the outputs its stages compute: the
-// workflows hand each other every kind of channel they do in a wider one.
+// TestSubworkflowsRun runs a pipeline of every shape the emitter wires, in
+// sub-pipelines whose calls and wiring are too large for one workflow, to
+// the outputs its stages compute: the workflows hand each other every kind
+// of channel they do in a wider one.
 func TestSubworkflowsRun(t *testing.T) {
 	t.Parallel()
 
-	main := runWide(t, wide.New(6, 3, 0))
+	const blocks = 2
 
-	_, last, _ := strings.Cut(main, "\n    W1(")
-	takes, _, _ := strings.Cut(last, ")")
+	proj := runWide(t, wide.New(blocks, 3, 0).Pad(blocks, 100))
+
+	module, err := os.ReadFile(filepath.Join(proj, "subworkflows", "B0", "main.nf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	calls := regexp.MustCompile(`(?m)^    wiring\d+\(.*\)$`).FindAllString(string(module), -1)
 
 	for _, c := range crossing {
-		if !c.MatchString(takes) {
-			t.Errorf("sub-workflow W1 takes (%s), no channel matching %s: grow the pipeline until one crosses", takes, c)
+		if !c.MatchString(strings.Join(calls, "\n")) {
+			t.Errorf("B0's %d wiring workflows take no channel matching %s: grow the pipeline until one crosses", len(calls), c)
 		}
 	}
 }
 
-// TestLaunchEdges (#559): Nextflow adds each edge of its DAG in time
-// linear in the edges before it (DAG.findEdge), so its launch is quadratic
-// in them, and a few edges per data dependency of a pipeline (a read, a
-// gate, a fork root, a split's phases, an output) cost CellRanger's
-// -preview seconds per hundred. The bounds are the edges -preview builds,
-// operators included (dag.verbose), of the wide pipeline and of
-// cellranger_shaped, which were 1,221 and 346 before #559: an edge more per dependency fails them. Publishing OUTS's
-// tree through the workflow outputs adds one, its flatMap (#580), and
-// pairing the pipelines' version PLAN finds with the meta every task
-// shares adds three, its combine and first, at any width (#625).
+// TestLaunchEdges (#559): Nextflow adds each edge of its DAG in time linear
+// in the edges before it (DAG.findEdge), so its launch is quadratic in them,
+// and a few edges per data dependency of a pipeline (a read, a gate, a fork
+// root, a split's phases, an output) cost CellRanger's -preview seconds per
+// hundred. The bounds are the edges -preview builds, operators included
+// (dag.verbose), of the wide pipeline and of cellranger_shaped, which were
+// 1,221 and 346 before #559: an edge more per dependency fails them.
+// Publishing OUTS's tree through the workflow outputs adds one, its flatMap
+// (#580), and pairing the pipelines' version PLAN finds with the meta every
+// task shares adds three, its combine and first, at any width (#625).
+// Holding OUTS until every node is done adds two a node, what it took and
+// what it posted, as no other channel tells a node whose outs nobody reads,
+// or one whose failure was ignored, and one a workflow that mixes them. A
+// gather that reads the count of the forks it merges, not their whole
+// collection, adds two, the count's channel and its gather. A fork root or a
+// zip that picks the elements PLAN's record of its node names, as the launch
+// values can change them, adds one, that record.
 func TestLaunchEdges(t *testing.T) {
 	t.Parallel()
 
@@ -88,8 +103,8 @@ func TestLaunchEdges(t *testing.T) {
 		name, dir string
 		bound     int
 	}{
-		{"wide", dir, 955},
-		{"cellranger_shaped", filepath.Join(root, "testdata", "cellranger_shaped"), 272},
+		{"wide", dir, 1069},
+		{"cellranger_shaped", filepath.Join(root, "testdata", "cellranger_shaped"), 302},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -163,7 +178,7 @@ func TestEntryRootsMatchMrp(t *testing.T) {
 }
 
 // runWide writes p, transpiles and runs it under Nextflow, checks the
-// pipeline outs its stages compute, and returns the project's main.nf.
+// pipeline outs its stages compute, and returns the project.
 func runWide(t *testing.T, p wide.Pipeline) string {
 	t.Helper()
 
@@ -197,10 +212,5 @@ func runWide(t *testing.T, p wide.Pipeline) string {
 		t.Errorf("pipeline outs (-want +got):\n%s", d)
 	}
 
-	main, err := os.ReadFile(filepath.Join(proj, "main.nf"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	return string(main)
+	return proj
 }

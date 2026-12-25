@@ -580,6 +580,31 @@ call P(d = "`+given+`",)
 	}
 }
 
+// TestWriteOutsNamesALinkOutOfItsRoot: a published file that is a link to a
+// path the task does not see, as a link under an input root to a dir beside
+// the root is to a container, fails the pipeline outs, naming the link, where
+// it leads and the param that mounts it.
+func TestWriteOutsNamesALinkOutOfItsRoot(t *testing.T) {
+	link := filepath.Join(t.TempDir(), "in.txt")
+	if err := os.Symlink("/unmounted/in.txt", link); err != nil {
+		t.Fatal(err)
+	}
+
+	r := newRun(t, `pipeline P(in file f, out file f,)
+{
+    return (f = self.f,)
+}
+call P(f = "`+link+`",)
+`)
+
+	t.Chdir(t.TempDir())
+
+	err := r.g.WriteOuts(OutsSpec{Work: "work", Manifest: "publish.json", OutsJSON: "pipeline_outs.json"})
+	if want := link + " is a link to /unmounted/in.txt"; !errors.Is(err, errUnpublished) || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "--mro2nf_input_roots") {
+		t.Errorf("pipeline outs publishing a link out of its root: %v, want %v saying %q", err, errUnpublished, want)
+	}
+}
+
 // stagedLocations are the locations of r's staged outs bundles, each below
 // an s3:// prefix.
 func stagedLocations(r *publishRun) map[string]string {

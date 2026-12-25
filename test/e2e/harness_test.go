@@ -4,7 +4,7 @@
 // It is the Go replacement for the test/e2e/*.sh harnesses (ported script by
 // script; the live AWS runbooks stay shell). Run via:
 //
-//	make test-e2e-go   # go test -tags e2e -count=1 ./test/e2e/
+//	make test-e2e   # go test -tags e2e -count=1 ./test/e2e/
 //
 // -count=1 is load-bearing: Go's test cache would otherwise return a cached
 // "ok" without running Nextflow — the Go-native version of a silent skip.
@@ -14,11 +14,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -101,11 +103,16 @@ func claimedAncestor(name string) bool {
 	}
 }
 
-// shardWeights are the recorded weights, the same in every shard's binary.
+// shardWeights are the recorded weights of the tests go test's -skip leaves
+// in the run, the same in every shard: a job's shards run one make target.
 var shardWeights = sync.OnceValue(func() map[string]int {
 	weights, err := shard.Recorded()
 	if err != nil {
 		panic(err)
+	}
+
+	if skip := flag.Lookup("test.skip").Value.String(); skip != "" {
+		return shard.Without(weights, regexp.MustCompile(skip))
 	}
 
 	return weights

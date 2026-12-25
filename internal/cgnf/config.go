@@ -67,6 +67,10 @@ process {
     accelerator = { def s = meta.special ?: ''; def n = s == 'gpu' ? 1 : (s.startsWith('gpu:') && s.substring(4).isInteger() ? s.substring(4) as int : 0); n > 0 ? [request: n] : null }
 }
 
+// A run told to ignore failures (errorStrategy 'ignore') publishes nothing
+// once one task fails, PLAN or OUTS included, so it does not exit 0.
+workflow.failOnIgnore = true
+
 trace {
     enabled = true
     fields  = 'task_id,hash,native_id,name,status,exit,attempt,submit,duration,realtime,%%cpu,peak_rss,peak_vmem,rchar,wchar,workdir'
@@ -74,23 +78,36 @@ trace {
 `, job.TransientExitCode, job.TransientExitCode, job.DefaultRetries)
 }
 
+// localPool sets the pool of a profile that runs every task on one host:
+// what one task is clamped to, and what the tasks running at once share. The
+// executor scope is unnamed, so a -c config's own executor.cpus overrides it.
+const localPool = `        process.executor = 'local'
+        process.resourceLimits = [ cpus: ` + localCores + `, memory: ` + localMemory + ` ]
+        executor.cpus = ` + localCores + `
+        executor.memory = ` + localMemory + `
+        params.mro2nf_local_jobs = true
+`
+
+const (
+	localCores  = `(params.mro2nf_localcores ?: nextflow.util.SysHelper.getAvailCpus()) as int`
+	localMemory = `params.mro2nf_localmem ? "${params.mro2nf_localmem} GB" : nextflow.util.SysHelper.getAvailMemory() * 0.9`
+)
+
 // profilesConfig are the targets one project runs on, chosen at launch
 // with -profile. It comes after conf/base.config: a profile's settings
 // override the ones there.
 const profilesConfig = `
-// The local profiles grant each job from a pool of the cpus and 90% of the
-// memory the JVM sees, and clamp each task to it; a -c config setting
-// process.resourceLimits sets another pool. Without a cgroup cpu quota or
-// memory limit that is mrp's default --localcores and --localmem
-// (core/jobmanager_local.go setMaxCores, setMaxMem); under one the JVM
-// counts the quota's cpus, where mrp counts every cpu in its affinity mask,
-// and mrp may take 96% of the limit.
+// The local profiles share a pool of cpus and memory between the running
+// tasks (executor.cpus, executor.memory), grant each job from it, and clamp
+// each task to it (process.resourceLimits): --mro2nf_localcores and
+// --mro2nf_localmem, or else the cpus and 90% of the memory the JVM sees.
+// Without a cgroup cpu quota or memory limit that is mrp's default
+// --localcores and --localmem (core/jobmanager_local.go setMaxCores,
+// setMaxMem); under one the JVM counts the quota's cpus, where mrp counts
+// every cpu in its affinity mask, and mrp may take 96% of the limit.
 profiles {
     standard {
-        process.executor = 'local'
-        process.resourceLimits = [ cpus: nextflow.util.SysHelper.getAvailCpus(), memory: nextflow.util.SysHelper.getAvailMemory() * 0.9 ]
-        params.mro2nf_local_jobs = true
-    }
+` + localPool + `    }
     slurm    { process.executor = 'slurm' }
     sge      { process.executor = 'sge' }
     lsf      { process.executor = 'lsf' }
@@ -101,12 +118,11 @@ profiles {
     // what the task stages. The container runs as the invoking user so work/
     // is not root-owned; the task's shell expands $(id), and the image has no
     // home for that uid, so HOME is /tmp. containerOptions, not
-    // docker.runOptions, so a -c docker.runOptions adds to the mapping.
+    // docker.runOptions, so a docker.runOptions of yours adds to the mapping.
+    // Each process adds to either a read-only mount of every
+    // --mro2nf_input_roots dir at its own path (stage.nf's containerFlags).
     docker {
-        process.executor = 'local'
-        process.resourceLimits = [ cpus: nextflow.util.SysHelper.getAvailCpus(), memory: nextflow.util.SysHelper.getAvailMemory() * 0.9 ]
-        params.mro2nf_local_jobs = true
-        docker.enabled = true
+` + localPool + `        docker.enabled = true
         process.containerOptions = '-u $(id -u):$(id -g) -e HOME=/tmp'
         includeConfig 'conf/container.config'
     }
@@ -117,15 +133,17 @@ profiles {
     // publishes to S3. The submission and transfer limits keep a wide fan-out
     // from throttling the Batch and S3 APIs and re-run a Spot reclaim. The
     // deploy/awsbatch-cdk instances mount the input buckets at /mnt/s3; a
-    // --mro2nf_s3_mount naming another root binds that root instead. The poll
-    // interval names $awsbatch because the local executor, which polls every
-    // 100 ms, reads an unscoped executor.pollInterval too.
+    // --mro2nf_s3_mount naming another root binds that root instead, and each
+    // --mro2nf_input_roots dir is bound too. Its volumes replace those in
+    // ~/.nextflow/config, so name any of yours in a -c config, beside these.
+    // The poll interval names $awsbatch because the local executor, which
+    // polls every 100 ms, reads an unscoped executor.pollInterval too.
     awsbatch {
         process.executor = 'awsbatch'
         includeConfig 'conf/container.config'
         params.mro2nf_host_inputs = false
         params.mro2nf_s3_mount = '/mnt/s3'
-        aws.batch.volumes = "${params.mro2nf_s3_mount}:${params.mro2nf_s3_mount}:ro"
+        aws.batch.volumes = "${params.mro2nf_s3_mount}:${params.mro2nf_s3_mount}:ro" + (params.mro2nf_input_roots ?: '').tokenize(':').collect { d -> ",${d}:${d}:ro" }.join('')
         executor.submitRateLimit = '50/1sec'
         executor.queueSize = 1000
         executor.$awsbatch.pollInterval = '2 sec'
@@ -169,14 +187,4 @@ includeConfig 'container.config'
 
 params.mro2nf_host_inputs = false
 outputDir = '/mnt/workflow/pubdir'
-
-// HealthOmics gives a task whole GiB, rounding a fractional request down, and
-// refuses one under 1 GiB; rounding up keeps every task at or above mrp's
-// request. The stage still sees mrp's value in _jobinfo. Only a selector
-// outranks the stage modules' own memory directive.
-process {
-    withName: '.*' {
-        memory = { meta.mem_gb == null ? null : "${Math.max(1L, Math.ceil(meta.mem_gb as double) as long)} GB" }
-    }
-}
 `

@@ -190,7 +190,7 @@ func normLeaf(t *testing.T, s string, mode leafMode) string {
 	}
 
 	if _, err := os.Stat(s); err != nil {
-		return s
+		return jobTempRel(s)
 	}
 
 	sum, err := hashDirTree(s)

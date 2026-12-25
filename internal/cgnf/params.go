@@ -88,6 +88,7 @@ type paramBlock struct {
 const (
 	nfString  = "String"
 	nfBoolean = "Boolean"
+	nfInteger = "Integer"
 	nfMap     = "Map"
 )
 
@@ -97,6 +98,11 @@ func stringParam(id string, value any, format, desc string) launchParam {
 
 func boolParam(id string, value bool, desc string) launchParam {
 	return launchParam{id: id, value: value, nfType: nfBoolean, schema: &types.Schema{Type: types.JSONBoolean}, group: mro2nfGroup, desc: desc}
+}
+
+// intParam is a param of an integer, unset by default.
+func intParam(id, desc string) launchParam {
+	return launchParam{id: id, nfType: nfInteger, schema: &types.Schema{Type: types.JSONInteger}, group: mro2nfGroup, desc: desc}
 }
 
 // projectParams are the params the generated project defines itself, in
@@ -145,8 +151,9 @@ func toolParams(psid string) []paramBlock {
 		},
 		{
 			comment: `// Fail a stage task whose output resolves outside its work dir instead of
-// copying it in, for a run under an isolating executor such as docker.`,
-			params: []launchParam{profileSet(boolParam("mro2nf_confine", false, "fail a stage task whose output resolves outside its work directory, instead of copying the file in"))},
+// passing on a host file's path, or copying one the stage wrote, for a run
+// under an isolating executor such as docker.`,
+			params: []launchParam{profileSet(boolParam("mro2nf_confine", false, "fail a stage task whose output resolves outside its work directory, instead of passing on the path of a host file or copying one the stage wrote"))},
 		},
 		{params: []launchParam{stringParam("mro2nf_psid", psid, "", "the pipestance ID mrp takes as its second argument; it names each job in _jobinfo")}},
 	}
@@ -171,10 +178,16 @@ func inputParams() []paramBlock {
 		},
 		{
 			comment: `// Each job's resources are granted as mrp's local job manager grants them,
-// from the pool process.resourceLimits sets, its --localcores and
-// --localmem, on the profiles that run every task on one host; elsewhere as
-// mrp's cluster job managers grant them.`,
-			params: []launchParam{profileSet(boolParam("mro2nf_local_jobs", false, "grant each job's resources as mrp's local job manager does"))},
+// from the pool process.resourceLimits sets, on the profiles that run every
+// task on one host; elsewhere as mrp's cluster job managers grant them.
+// mro2nf_localcores and mro2nf_localmem are mrp's --localcores and
+// --localmem, which those profiles read: a -c config is read after them, so
+// set them on the command line or in a -params-file.`,
+			params: []launchParam{
+				profileSet(boolParam("mro2nf_local_jobs", false, "grant each job's resources as mrp's local job manager does")),
+				intParam("mro2nf_localcores", "mrp's --localcores: the cpus the tasks of the standard and docker profiles share; unset, the host's"),
+				intParam("mro2nf_localmem", "mrp's --localmem: the GB of memory the tasks of the standard and docker profiles share; unset, 90% of the host's"),
+			},
 		},
 		{
 			comment: `// The root under which every task's host mounts the input buckets read-only,
@@ -183,6 +196,14 @@ func inputParams() []paramBlock {
 // so a path one stage writes out names the same file in every task, and no
 // task downloads it.`,
 			params: []launchParam{profileSet(stringParam("mro2nf_s3_mount", nil, "directory-path", "the directory every task's host mounts input buckets under, read-only, one directory per bucket"))},
+		},
+		{
+			comment: `// The read-only directories, separated by ':', every task sees at the same
+// path: a file below one that an input or a stage output names is passed as
+// its path, never staged or copied. The docker profile mounts each from the
+// launch host, and awsbatch from each instance. Unset, a container task that
+// returns a path outside itself fails.`,
+			params: []launchParam{stringParam("mro2nf_input_roots", nil, "", "read-only directories, separated by ':', every task sees at the same path; files below them are passed by path, never staged or copied")},
 		},
 		{
 			comment: `// The image every task of a container profile runs in, which those

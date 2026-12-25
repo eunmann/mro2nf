@@ -12,7 +12,7 @@ Install mro2nf, transpile a Martian pipeline, and run it with Nextflow.
 | Need | For |
 |---|---|
 | Linux, amd64 or arm64 | everything: mro2nf ships and is tested on Linux only |
-| Nextflow 26.04.0 or later, on Java 17 to 26 | running a project (`curl -s https://get.nextflow.io \| bash`) |
+| Nextflow 26.04.0 or later, on Java 17 to 26; for local runs 26.10 or later, as an older one [can hang](#a-local-run-that-hangs) | running a project (`curl -s https://get.nextflow.io \| bash`) |
 | Python 3 | `py` stages on the `standard` and grid profiles |
 | Docker | the `docker` profile, and building images |
 | `zip` | `package.sh`, which packages a HealthOmics workflow |
@@ -105,7 +105,7 @@ It also refuses:
 | File | Holds |
 |---|---|
 | `main.nf` | the parameters, PLAN, the stage calls, OUTS and the published outputs |
-| `subworkflows/` | in a pipeline too large for one workflow, one workflow per run of stage calls |
+| `subworkflows/` | a workflow per sub-pipeline call, nested as the `.mro` nests them |
 | `stage.nf` | the stage processes and the wiring every stage call uses |
 | `nextflow.config`, `conf/` | the Nextflow floor, the settings every profile shares, the profiles |
 | `nextflow_schema.json` | every parameter's type, default and description, in the nf-schema format |
@@ -117,11 +117,44 @@ and removes the earlier project's modules in `subworkflows/` and
 `_assets/mro/`. It leaves every other file, such as your `-c` configs, `work/`
 and `results/`. mro2nf refuses any other directory that is not empty.
 
-Each stage call is a process named `N<i>_<CALL>`. A split stage has three:
-`N<i>_<CALL>_SP`, `_MN` and `_JN`, for its split, chunk (main) and join
-phases. Use these names in `withName:` selectors. The trace shows a process
-inside a sub-workflow as `W<j>:N<i>_<CALL>`; a selector of `N<i>_<CALL>`
-matches it.
+### Process names
+
+A process is named by its stage call's path below the entry pipeline, with
+`:` between the calls, and by the phase it runs:
+
+| Martian job | Task in the log, trace and reports |
+|---|---|
+| `REPORT`, a stage that does not split | `REPORT_MAIN (fork0)` |
+| `ALIGN`'s split, second chunk and join, in the pipeline call `COUNT` | `COUNT:ALIGN_SPLIT (fork0)`, `COUNT:ALIGN_MAIN (fork0 chnk1)`, `COUNT:ALIGN_JOIN (fork0)` |
+| fork 2 of a map call; fork 1 of a map call in fork 0 of another | `(fork2)`, `(fork0.1)` |
+
+- `CALL` is the name the call has in the `.mro`, its `as` name included.
+- Forks count from 0 in `mrp`'s order, a map call over a map too.
+- A pipeline call that would share a name with something else in the generated
+  code, such as `READ`, `Count` or `ALIGN_MAIN`, has an underscore added:
+  `READ_:ALIGN_MAIN`.
+- AWS Batch cuts a job's name at 128 characters, which a deep call's path can
+  pass. The trace's `native_id` is the job's id.
+
+Only the path decides a name, so no edit elsewhere in the `.mro` changes it.
+The exception is a pipeline of more than about 150 stage calls of its own (not
+those of the pipelines it calls), which one Nextflow workflow cannot hold. Its
+calls run in parts, `W0`, `W1`, …, that show in the names
+(`COUNT:W1:ALIGN_MAIN`) and move when calls are added.
+
+Select processes with `withName:`:
+
+| Selector | Selects |
+|---|---|
+| `'ALIGN_MAIN'` | the chunks (or the one job) of every call named `ALIGN`, in any pipeline |
+| `'COUNT:ALIGN_MAIN'` | those of the one call |
+| `'ALIGN_(SPLIT\|MAIN\|JOIN)'` | every phase of `ALIGN` |
+| `'COUNT:.*'` | every stage in the pipeline call `COUNT` |
+| `'STAGE_MAIN'` | the chunks of every split stage; `'STAGE_SPLIT'` and `'STAGE_JOIN'` are the other phases, `'STAGE'` every stage that does not split |
+| `'STAGE.*'` | every stage task, not PLAN or OUTS |
+
+Where several match a process, one of a whole path overrides one of a call's
+name, which overrides a `STAGE` one.
 
 ## Run
 
@@ -162,7 +195,8 @@ build [its image](#your-pipelines-image).
 | `work/` | one directory per task, with the job's metadata and logs |
 | `.nextflow/`, `.nextflow.log`, `trace-<timestamp>.txt` | Nextflow's state, log and task trace |
 
-A failed run publishes nothing, and no run clears `results/`: after a failed
+A run publishes only once every stage has finished, so a failed run publishes
+nothing, whichever stage failed. No run clears `results/`: after a failed
 run it still holds the last successful run's outputs, and after a successful
 one also any file only an earlier run published. Trust it only when
 `nextflow run` exits 0, or give each run its own `-output-dir <dir>`.
@@ -179,16 +213,30 @@ whose inputs did not change.
 - A changed `--mro2nf_psid` or `--mro2nf_profile` re-runs every task;
   `--mro2nf_monitor`, every stage task and OUTS; an overrides file, the
   stages whose resources or profiles it changes and the tasks after them.
-- A changed `--mro2nf_mre` re-runs every task; `--mro2nf_mrjob`,
-  `--mro2nf_adapters` or `--mro2nf_confine`, every stage task and OUTS.
+- A changed `--mro2nf_mre` or `--mro2nf_input_roots` re-runs every task;
+  `--mro2nf_mrjob`, `--mro2nf_adapters` or `--mro2nf_confine`, every stage task
+  and OUTS.
 - A `-c` change to `cpus` or `memory` re-runs nothing.
+- An edit of the `.mro`, transpiled again into the same directory, re-runs the
+  stages it changes, those that read them, PLAN and OUTS, and a stage of whose
+  outputs it changes what other calls use: an output or struct member no call
+  read before, or one a new or changed call splits over or is disabled by.
+  Calls that are added, removed or reordered leave every other stage cached.
+- A changed pipelines version, which stage code can read
+  (`martian.get_pipelines_version()`), re-runs every stage task. As in `mrp`, it
+  is the content of the `.version` file beside the `MROPATH` directory or, with
+  none, `git describe --tags --dirty`. So in a git checkout the first
+  uncommitted edit and each commit re-run everything. To keep the cache while
+  you edit, write a fixed version to `.version`.
 - An input read in place is keyed on its path; a staged input on its path,
   size and modification time (a directory's own, not its files'). Give
   changed data a new path, or run without `-resume`.
 
 > [!WARNING]
-> Nextflow does not see edits to stage code. After changing stage code, run
-> without `-resume`.
+> Nextflow does not see edits to stage code, so `-resume` reuses the outputs the
+> old code wrote. After changing the code of a stage that has succeeded, run
+> without `-resume`. A stage that failed has no outputs to reuse: fix its code
+> and run with `-resume`.
 
 ### Clean up work/
 
@@ -248,13 +296,12 @@ A `-c` config takes the place of `jobmanagers/<jobmode>.template`:
 | `#$ -pe <name>` in `sge.template` | `process.penv = '<name>'`. Without it, a job of more than one thread asks for `-l slots=N`, which a site may reject or ignore |
 | other lines of a template | `process.queue`, `process.time`, `process.beforeScript`, or a flag in `process.clusterOptions` |
 | `--mempercore=N` | the `cpus` below |
-| the `sge`, `pbspro` and `torque` modes, which request `vmem_gb` as the memory | the `memory` below; mro2nf requests `mem_gb` |
+| the `sge`, `pbspro` and `torque` modes, which request `vmem_gb` as the memory | none: `sge`, `pbs` and `pbspro` do too |
 
 ```groovy
 process {
-    withName: 'N[0-9]+_.*' {
+    withName: 'STAGE.*' {
         cpus = { Math.max(meta.cpus, Math.ceil(meta.mem_gb / 8) as int) }  // --mempercore=8
-        memory = { "${meta.mem_gb + 3} GB" }                               // vmem_gb, where the stage sets none
     }
 }
 ```
@@ -359,8 +406,6 @@ aws omics start-run --workflow-id "$WF" --role-arn <role ARN> \
 - A directory input is an `s3://` prefix ending in `/`.
 - Outputs land at `<output-uri>/<run-id>/`: `pipeline_outs.json` and `mrp`'s
   `outs/` tree.
-- HealthOmics grants whole GiB, so a task's memory is its request rounded up;
-  the stage still sees its request in `_jobinfo`.
 
 ## Parameters
 
@@ -400,9 +445,11 @@ loads it at launch; PLAN does the type checks.
 | Parameter | Default | Effect |
 |---|---|---|
 | `--mro2nf_overrides <file>` | none | `mrp`'s `--overrides` file ([below](#mrp---overrides)) |
+| `--mro2nf_localcores <n>`, `--mro2nf_localmem <GB>` | the host's cpus, 90% of its memory | `mrp`'s `--localcores` and `--localmem`, on `standard` and `docker` ([below](#how-a-job-is-sized)) |
 | `--mro2nf_monitor true` | `false` | `mrp`'s `--monitor`: `mrjob` kills a job over its memory request |
 | `--mro2nf_profile <mode>` | `disable` | `mrp`'s `--profile`: `cpu`, `line`, `mem`, `perf`, `pyflame` or `pyspy` profiles each job an overrides key does not ([below](#mrp---overrides)) |
-| `--mro2nf_confine true` | `false` | fail a task whose output resolves outside its work directory, instead of copying it in; the container profiles set it |
+| `--mro2nf_confine true` | `false` | fail a task whose output names a file outside its work directory; the container profiles set it |
+| `--mro2nf_input_roots <dir>[:<dir>...]` | none | read-only directories every task sees at the same path ([below](#files-a-stage-names-but-did-not-write)) |
 | `--mro2nf_image <image>` | none | the image every task runs in; the container profiles require it |
 | `--mro2nf_mre <path>` | `mre` on `PATH` | the `mre` the tasks run |
 | `--mro2nf_mrjob <path>` | the `mrjob` beside `mre` | the `mrjob` for `py` and `comp` stages |
@@ -416,9 +463,10 @@ another Martian runtime, such as a vendor bundle's. A boolean option alone
 (`--mro2nf_monitor`) means `true`.
 
 Under confinement, an output path that every task sees stays a path, as under
-`mrp`: one under the include path, a stage's code dir, an input read in place
-or the S3 mount. Any other path into the image, such as a library's data dir,
-fails the task where `mrp` keeps it. Unconfined, such a file is copied in.
+`mrp`: one under the include path, a stage's code dir, an input read in place,
+the S3 mount or an input root. Any other path into the image, such as a
+library's data dir, fails the task where `mrp` keeps it. Unconfined, such a
+path stays a path too.
 
 ### job_resources
 
@@ -435,9 +483,12 @@ params.job_resources = [highmem: '--partition=highmem']
 ### How a job is sized
 
 Each job is granted its request as `mrp` grants it in the jobmode the profile
-runs as. The task requests the grant (`cpus` rounded up, `memory`), and the
-stage sees it in `_jobinfo`, `__threads`, `__mem_gb`, `__vmem_gb` and `mrp`'s
-thread variables such as `OMP_NUM_THREADS`.
+runs as. The stage sees the grant in `_jobinfo`, `__threads`, `__mem_gb`,
+`__vmem_gb` and `mrp`'s thread variables such as `OMP_NUM_THREADS`. The task
+requests its threads rounded up, and its memory exactly on `standard` and
+`docker`. Elsewhere it requests memory as `mrp`'s job templates do: rounded up
+to whole GB, or on `lsf` to whole MB, and on `sge`, `pbs` and `pbspro` the
+larger of `mem_gb` and `vmem_gb`.
 
 | Profiles | Granted as `mrp`'s | Rule |
 |---|---|---|
@@ -445,11 +496,17 @@ thread variables such as `OMP_NUM_THREADS`.
 | grid, `awsbatch`, `healthomics` | cluster jobmode | a negative request gets its magnitude, threads round up, nothing is capped |
 
 Unset, a job gets 1 thread, 1 GB, and `vmem_gb` 3 GB above its memory. A
-split's chunks and join get the resources the split returned for them. To
-grant from another pool, as `mrp --localcores=8 --localmem=32` does:
+split's chunks and join get the resources the split returned for them.
+
+On `standard` and `docker`, `--mro2nf_localcores 8 --mro2nf_localmem 32` sets the
+pool, as `mrp --localcores=8 --localmem=32` does: the most one job gets, and the
+most the jobs running at once use. Pass them on the command line or in a
+`-params-file`; a `-c` config is read too late. A config sets the two parts
+itself, and the run warns if they differ:
 
 ```groovy
-process.resourceLimits = [cpus: 8, memory: 32.GB]
+process.resourceLimits = [cpus: 8, memory: 32.GB]   // the most one job gets
+executor { cpus = 8; memory = 32.GB }               // the most running at once
 ```
 
 Under a cgroup quota, Nextflow counts the quota's cpus where `mrp` counts every
@@ -481,9 +538,13 @@ sees:
 
 ```groovy
 process {
-    withName: 'N3_ALIGN_MN' { memory = '8 GB'; cpus = 4 }
+    withName: 'ALIGN_MAIN' { memory = '8 GB'; cpus = 4 }        // each chunk of every ALIGN
+    withName: 'COUNT:ALIGN_JOIN' { memory = '32 GB' }           // the join of COUNT's ALIGN
 }
 ```
+
+[Process names](#process-names) lists what a selector can match. Nextflow only
+warns when a selector matches no process.
 
 ### Retries
 
@@ -498,6 +559,16 @@ twice (`mrp`'s `default_retries`), at the same cpus and memory:
 | none (`-` in the trace) | the job began and left no exit code, as on a grid node that died | yes |
 | 1 | a stage exception, or a failed `mre` step | no |
 
+Any other failure ends the run at once. A `-c` config may set another
+`process.errorStrategy`, and whichever it is, a run with a failed stage
+publishes nothing and exits non-zero:
+
+- `'finish'` lets the tasks already running end first, so `-resume` reuses them.
+- `'ignore'` runs every stage that does not need the failed one's outs, then
+  fails.
+
+Either replaces the retries above.
+
 A retry of a stage that deleted its file input may fail before the stage
 runs, where `mrp` runs it (divergence `stage-deletes-input`): Martian
 requires stages not to alter their inputs.
@@ -507,7 +578,7 @@ no `--auto-adjust-memory`; this config raises memory on each retry instead:
 
 ```groovy
 process {
-    withName: 'N[0-9]+_.*' { memory = { "${meta.mem_gb * task.attempt} GB" } }
+    withName: 'STAGE.*' { memory = { "${Math.ceil(meta.mem_gb * task.attempt) as int} GB" } }
 }
 ```
 
@@ -646,7 +717,7 @@ path a stage returns is always published as null.
 
 | Input | `standard`, grid | `docker` | `awsbatch` | `healthomics` |
 |---|---|---|---|---|
-| absolute path | read in place | staged | refused, unless under `/mnt/s3` | refused |
+| absolute path | read in place | staged, or read in place under an input root | refused, unless under `/mnt/s3` or an input root | refused |
 | `s3://` URI | staged | staged | read in place if its bucket is mounted, else staged | staged |
 
 A stage given a path read in place sees that path, as under `mrp`. An output
@@ -656,6 +727,57 @@ of every input read in place, once. A stage
 given a staged file sees a path in its own task directory with the same name
 and content (divergence `staged-input-paths`). On the local and grid profiles,
 an input that is or holds the run's work directory is refused.
+
+### Files a stage names but did not write
+
+A stage may return a path it read from a text file, such as the FASTQ and
+reference directories of a config CSV. No task wrote those files and no input
+names them.
+
+| Profile | What happens to such a path |
+|---|---|
+| `standard`, grid | it stays the path, as under `mrp`; nothing is copied |
+| `docker` | the task fails, unless `--mro2nf_input_roots` holds the path |
+| `awsbatch` | as `docker`; a path under `/mnt/s3/<bucket>` also stays |
+| `healthomics` | the task fails: pass the files as inputs |
+
+```bash
+nextflow run main.nf -profile docker --mro2nf_image <image> \
+    --mro2nf_input_roots /data/fastqs:/refs/GRCh38
+```
+
+- Each root is an absolute path, separated by `:`, without a comma, quote,
+  backslash or any of ``* ? [ ] { } $ ` ``. Name the narrowest directories that
+  hold the files: a stage may then return any path below them.
+- The `docker` profile mounts each root read-only at its own path, beside your
+  own `docker.runOptions` and `process.containerOptions`. A `withName:` or
+  `withLabel:` selector that sets `containerOptions` replaces the mounts for its
+  processes, so repeat them there.
+- `awsbatch` mounts them from the instance, where every instance must hold
+  them, through `aws.batch.volumes`. A `-c` config that sets the parameter must
+  set `aws.batch.volumes` too, or the run fails at its start. The profile's
+  volumes replace any in `~/.nextflow/config`: name yours in a `-c` config,
+  beside `/mnt/s3` and the roots.
+- An input under a root is read in place, not staged.
+- The run refuses a root PLAN sees no file under, and one that is, holds or
+  links to a directory holding the work directory.
+- A link under a root that leads out of it reaches nothing in a container: name
+  the directory it leads into as a root too.
+- A returned path that names nothing is null, as under `mrp`, where the task
+  sees that no file is there: in its own work directory, under a root or in an
+  input. Any other fails the task on the container profiles, a file the stage
+  deleted from `/tmp` included, as the file may exist where the container does
+  not see it (divergence `unseen-output-path`).
+- An `s3://` URI in a text file stays a string. A stage that opens files needs
+  a path: on `awsbatch` write `/mnt/s3/<bucket>/<key>`.
+- `-resume` keys such a file on its path. Give changed data a new path, or run
+  without `-resume`.
+- On `standard` and the grid, a file the stage itself wrote outside its work
+  directory, such as in the host's `/tmp`, is copied in, whichever of its
+  split, chunks and join wrote it. So is an output that is the stage's own
+  symlink to a file outside, and a directory in which anything changed since
+  the stage began, whoever changed it: do not return one that something else is
+  writing to.
 
 ### Companion files
 
@@ -672,6 +794,13 @@ array or map whose type declares it) reach every task that reads them, on
 every profile. A path a stage writes into text, such as JSON, a CSV, an untyped
 `map` or a `string`, is not staged: it opens only where the later task sees
 the same path. Give the file a file type instead.
+
+A `string` output that another stage's input or a pipeline output reads as a
+file is staged by the stage that returns it, while it sees the file. A stage
+that passes on such a path from another stage as a `string` sees it only
+without a scratch directory; where the path lies in another task's scratch
+directory, the stage fails with `another task's scratch dir` (divergence
+`path-carried-as-text`). Declare it a file at each stage it passes through.
 
 | Profile | input path in text | stage output path in text |
 |---|---|---|
@@ -715,7 +844,7 @@ Settings marked `-c` go in a config passed with `nextflow run -c <file>`.
 |---|---|
 | pipestance name | `--mro2nf_psid <id>` |
 | `--jobmode` | `-profile` |
-| `--localcores`, `--localmem` | `-c`: `process.resourceLimits = [cpus: N, memory: <GB>.GB]` |
+| `--localcores=N`, `--localmem=GB` | `--mro2nf_localcores N`, `--mro2nf_localmem GB` |
 | `--maxjobs=N` | `-c`: `executor.queueSize = N` |
 | `--mempercore`, `MRO_ACCOUNT`, a jobmode's template | `-c`: [Coming from an mrp jobmode](#coming-from-an-mrp-jobmode) |
 | `--jobinterval` | `-c`: `executor.submitRateLimit = '<n>/1s'` (one second at least) |
@@ -723,7 +852,7 @@ Settings marked `-c` go in a config passed with `nextflow run -c <file>`.
 | `--monitor` | `--mro2nf_monitor true` |
 | `--autoretry=N` | `-c`: `process.maxRetries = N` |
 | `--psdir` | the launch directory, `-work-dir`, `-output-dir` |
-| `--onfinish` | `-c`: a `workflow.onComplete` handler |
+| `--onfinish=<exec>` | `-c`: `workflow { onComplete = { ['<exec>', workflow.success.toString()].execute().waitFor() } }`, which also runs when the run fails |
 | `--profile=MODE` | `--mro2nf_profile <mode>` |
 | `--inspect`, the UI, `mrstat` | the trace file, `-with-report`, `-with-timeline`, `nextflow log` |
 | `mro graph` | `nextflow run main.nf -with-dag dag.html` |
@@ -734,6 +863,17 @@ Settings marked `-c` go in a config passed with `nextflow run -c <file>`.
 
 Nextflow prints the failed process, its exit status ([Retries](#retries)),
 the error the stage or `mre` wrote, and the task's work directory, and exits 1.
+
+### A local run that hangs
+
+On `standard` and `docker`, a Nextflow before 26.10 can stop with a task queued
+and none running, and wait forever. Its local executor can miscount the
+cpus and memory its tasks hold
+([nextflow-io/nextflow#7816](https://github.com/nextflow-io/nextflow/issues/7816)),
+so a job that needs most of the pool never starts. The run warns of it at launch.
+`.nextflow.log` then repeats `tasks in the submission queue` with no task running.
+Stop the run and launch it again with `-resume`; use Nextflow 26.10 or later to
+avoid it. The same fault can instead run more tasks at once than the pool allows.
 
 ### A task's work directory
 
@@ -747,6 +887,8 @@ work/ab/cdef…/
 
 The metadata directory holds what `mrp` writes for the job: `_args`,
 `_jobinfo`, `_outs`, `_stdout`, `_stderr`, `_log`, and `_errors` or `_assert`.
+Its `tmp/`, the job's `$TMPDIR`, is removed when a main or join job succeeds, as
+`mrp` does before the next stage starts, and kept when the job fails.
 
 On `awsbatch` the work directory is on S3, and Nextflow uploads a task's
 outputs only when it succeeds. A failed task keeps `.command.sh`,
@@ -769,7 +911,9 @@ mv chnk0 chnk0.failed        # or split/, chnk<N>/, join/
 bash .command.run
 ```
 
-Then run the pipeline with `-resume`, which runs the failed task again itself.
+Then run the pipeline with `-resume`, which runs the failed task again itself,
+with the fixed code. If tasks that succeeded run that code too, leave out
+`-resume`: it would keep their old outputs.
 
 ### Error messages
 
@@ -782,12 +926,16 @@ Then run the pipeline with `-resume`, which runs the failed task again itself.
 | `entry override of a split input must be {"split": [...]} or {"split": {...}}` | pass the split input in Martian's split form |
 | `a head-node path is not staged on this profile; pass an s3:// URI` | `awsbatch` and `healthomics` need inputs on S3 |
 | `is or holds the run's work dir` | pass a directory outside the work directory, or move `-work-dir` |
+| `name its directory in --mro2nf_input_roots` | a stage returned a path no task wrote, or one that names nothing the task sees ([Files a stage names but did not write](#files-a-stage-names-but-did-not-write)) |
+| `names a file in another task's scratch dir` | declare the path a file type at every stage it passes through ([Paths written into text](#paths-written-into-text)) |
+| `is a link to <path>, which reaches nothing this task sees` | name the directory the link leads into in `--mro2nf_input_roots` too |
+| `input root refused: <dir> holds no file a task sees` | mount the directory at that path in every task, or correct it |
 | `scheme '<scheme>' is not allowed` | pass a path or `s3://` URI, or `--mro2nf_allow_remote_inputs true` |
 | `bucket <bucket> is not mounted at /mnt/s3/<bucket>` | add the bucket to the stack's `mountBuckets`, or pass its `s3://` URI |
 | `a container profile runs every task in params.mro2nf_image` | pass `--mro2nf_image` |
 | `which Nextflow's task stage-in script leaves unquoted` | rename the directory or file ([File names Nextflow cannot stage](#file-names-nextflow-cannot-stage)) |
-| `aws.batch.volumes does not mount <dir>, the value of mro2nf_s3_mount` | pass `--mro2nf_s3_mount` on the command line, or set both in the `-c` config |
-| `Process requirement exceeds available memory` (or `CPUs`) | set `process.resourceLimits` no larger than the executor's `cpus` and `memory` |
+| `aws.batch.volumes does not mount <dir>, a value of <parameter>` | pass `--mro2nf_s3_mount` or `--mro2nf_input_roots` on the command line, or set both in the `-c` config |
+| `Process requirement exceeds available memory` (or `CPUs`) | set the pool with `--mro2nf_localcores` and `--mro2nf_localmem`, or `process.resourceLimits` no larger than the executor's `cpus` and `memory` |
 
 ## Upgrading
 
@@ -802,8 +950,48 @@ Then run the pipeline with `-resume`, which runs the failed task again itself.
    key holds the mro2nf build. Later resumes cache as before.
 
 The [release notes](https://github.com/eunmann/mro2nf/releases) list each
-release's changes. From v0.5.0 or earlier, HealthOmics outputs moved from
-`<output-uri>/<run-id>/pubdir/` to `<output-uri>/<run-id>/`.
+release's changes.
+
+### To v0.7.0
+
+**Process names changed**, once, so rewrite the `withName:` selectors in your
+`-c` configs. Nextflow only warns about one that matches nothing, and the stage
+then runs with its default resources.
+
+| Before | Now |
+|---|---|
+| `N12_REPORT` | `REPORT_MAIN` |
+| `N12_ALIGN_SP`, `N12_ALIGN_MN`, `N12_ALIGN_JN` | `ALIGN_SPLIT`, `ALIGN_MAIN`, `ALIGN_JOIN` |
+| `W3:N12_ALIGN_MN` | `COUNT:ALIGN_MAIN`, by the pipeline calls that hold it |
+| `'N[0-9]+_.*'` | `'STAGE.*'` |
+| task tag `(P.COUNT.ALIGN 0 chnk3)` | `(fork0 chnk3)` |
+
+`ALIGN_MAIN` selects every call named `ALIGN`; name the path to select one.
+
+Other changes a config or a script may need:
+
+- **Memory on `sge`, `pbs` and `pbspro`** is now the larger of `mem_gb` and
+  `vmem_gb`, as `mrp` requests it: 3 GB more for a stage that sets no `vmem_gb`.
+  Remove a `memory` selector that added it. Off `standard` and `docker`, every
+  request is [rounded up](#how-a-job-is-sized).
+- **The local pool** is set by `--mro2nf_localcores` and `--mro2nf_localmem`.
+  A `process.resourceLimits` in a `-c` config still caps one task, but not what
+  the tasks running at once use, and the run now warns of that.
+- **A failed run publishes nothing.** Before, a run whose failed stage the
+  pipeline's outputs do not read could publish them.
+- **`errorStrategy = 'ignore'`** still runs every stage it can, but
+  [the run then fails](#retries) and publishes nothing.
+- **A host file a stage names but did not write** keeps its path on `standard`
+  and the grid, as under `mrp`; before, the task copied it in. A container task
+  that returns one still fails, unless
+  [`--mro2nf_input_roots`](#files-a-stage-names-but-did-not-write) holds it.
+- **A path a container does not see**, returned as a file, now fails its task;
+  before, the output was null and the run succeeded.
+
+### From v0.5.0 or earlier
+
+HealthOmics outputs moved from `<output-uri>/<run-id>/pubdir/` to
+`<output-uri>/<run-id>/`.
 
 ## Compatibility
 

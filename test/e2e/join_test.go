@@ -55,7 +55,7 @@ func TestJoinFailsOnAChunkCountMismatch(t *testing.T) {
 
 			for name, content := range map[string]string{
 				"probe.nf":            strings.Replace(joinProbe, "%s", strings.Join(outs, ", "), 1),
-				"probe_resources.tsv": "join\t1\t1\t\n",
+				"probe_resources.tsv": "join\t1\t1\t4\t\n",
 				"probe_refs":          "",
 			} {
 				if err := os.WriteFile(filepath.Join(proj, name), []byte(content), 0o644); err != nil {

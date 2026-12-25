@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/eunmann/mro2nf/internal/cg"
 	"github.com/eunmann/mro2nf/internal/fileio"
@@ -57,6 +58,11 @@ type runFlags struct {
 	rt                                                             job.Runtime
 	staged                                                         shim.Staged
 	refs                                                           shim.Refs
+	// sharedHost is whether every task sees the host's paths, and started
+	// when the instance's first job began (shim.Confinement.LeaveHostFiles):
+	// this task's own, or its split's, as the chunks dir records it.
+	sharedHost bool
+	started    time.Time
 }
 
 func (f *runFlags) register(fs *flag.FlagSet) {
@@ -119,6 +125,8 @@ func (f *runFlags) run(ctx context.Context, g *cg.Graph, inst cg.Instance, args 
 	if err := f.tools(in.Stage.Code); err != nil {
 		return finished{}, err
 	}
+
+	f.started = time.Now()
 
 	switch f.phase {
 	case job.PhaseSplit:
@@ -195,6 +203,24 @@ func (f *runFlags) split(ctx context.Context, g *cg.Graph, in job.Instance, args
 	return writeRefs(f.outRefs, refs)
 }
 
+// since makes started the start of the instance's split, where the record at
+// path, one of its chunks dir, holds it.
+func (f *runFlags) since(path string) error {
+	var rec struct {
+		Split *time.Time `json:"split"`
+	}
+
+	if err := fileio.ReadJSON(path, &rec); err != nil {
+		return fmt.Errorf("split's start: %w", err)
+	}
+
+	if rec.Split != nil {
+		f.started = *rec.Split
+	}
+
+	return nil
+}
+
 // readOverrides reads the mrp --overrides file at path, if any, with
 // Martian's own reader, which refuses a key it does not know
 // (core/override.go:96); none, nil, without one.
@@ -211,9 +237,12 @@ func readOverrides(path string) (*core.PipestanceOverrides, error) {
 	return over, nil
 }
 
+// gigabytes is gb as the driver's records hold it, in full and in decimal.
+func gigabytes(gb float64) string { return strconv.FormatFloat(gb, 'f', -1, 64) }
+
 // writeResources writes the table a split's chunks and join are scheduled
-// by: per chunk, then the join, its name, cpus, memory in GB and special,
-// tab-separated, as each job's _jobinfo records them (Runtime.Resources),
+// by: per chunk, then the join, its name, cpus, memory and vmem in GB and
+// special, tab-separated, as each job's _jobinfo records them (Runtime.Resources),
 // so the driver reads them without parsing the chunk records.
 func writeResources(path string, rt job.Runtime, st job.Stage, defs *core.StageDefs) error {
 	var b strings.Builder
@@ -224,7 +253,7 @@ func writeResources(path string, rt job.Runtime, st job.Stage, defs *core.StageD
 			return fmt.Errorf("resources of %s: %w: %q", name, errSpecialLine, res.Special)
 		}
 
-		fmt.Fprintf(&b, "%s\t%d\t%s\t%s\n", name, job.CPUs(res), strconv.FormatFloat(res.MemGB, 'f', -1, 64), res.Special)
+		fmt.Fprintf(&b, "%s\t%d\t%s\t%s\t%s\n", name, job.CPUs(res), gigabytes(res.MemGB), gigabytes(res.VMemGB), res.Special)
 
 		return nil
 	}
@@ -263,7 +292,8 @@ func (f *runFlags) stamp(in job.Instance, sub string) error {
 
 // bundleOpts are how the bundle of what a job, whose metadata dir under the
 // work dir is sub, returns treats the files it names: confined, strictly
-// under -confine, but for those under the run's read-only roots. The job has
+// under -confine, but for those under the run's read-only roots and, where
+// every task sees the host, the host's own files. The job has
 // run, so what it changed of the files its task staged is settled first.
 func (f *runFlags) bundleOpts(sub string) (shim.Opts, error) {
 	if err := f.staged.Settle(); err != nil {
@@ -275,20 +305,35 @@ func (f *runFlags) bundleOpts(sub string) (shim.Opts, error) {
 		return shim.Opts{}, fmt.Errorf("confine %s outputs: %w", sub, err)
 	}
 
-	return shim.Opts{Confine: conf, Roots: f.roots}, nil
+	if f.sharedHost {
+		conf = conf.LeaveHostFiles(f.started)
+	}
+
+	return shim.Opts{Confine: conf.Given(f.staged), Roots: f.roots}, nil
 }
 
 // writer writes the bundles a split stage's job, whose metadata dir under
 // the work dir is sub, returns for a later task of the split to stage: the
 // files they name treated as bundleOpts says, but each whole leaf of a
-// bundle the task staged named by reference.
+// bundle the task staged named by reference, and each entry file it staged
+// by its origin, as every task of the split stages it.
 func (f *runFlags) writer(g *cg.Graph, sub string) (itemWriter, error) {
 	opts, err := f.bundleOpts(sub)
 	if err != nil {
 		return itemWriter{}, err
 	}
 
-	return itemWriter{tbl: g.Table(), opts: opts, staged: f.staged}, nil
+	staged, err := f.staged.OwnArgs(f.args)
+	if err != nil {
+		return itemWriter{}, fmt.Errorf("%s: %w", sub, err)
+	}
+
+	w := itemWriter{tbl: g.Table(), opts: opts, staged: staged}
+	if f.sharedHost {
+		w.start = &f.started
+	}
+
+	return w, nil
 }
 
 // itemWriter writes payloads as bundles another task stages, walking their
@@ -298,6 +343,9 @@ type itemWriter struct {
 	tbl    *types.Table
 	opts   shim.Opts
 	staged shim.Staged
+	// start is when the instance's first job began, for a split's records,
+	// and nil in a run whose tasks have no use for it (runFlags.sharedHost).
+	start *time.Time
 }
 
 // write writes payload of params as the bundle dir and returns the records
@@ -332,6 +380,10 @@ func (f *runFlags) main(ctx context.Context, g *cg.Graph, in job.Instance, args 
 	if in.Stage.Split {
 		c, err := readChunk(f.chunk, f.refs)
 		if err != nil {
+			return finished{}, err
+		}
+
+		if err := f.since(filepath.Join(f.chunk, chunkRecord)); err != nil {
 			return finished{}, err
 		}
 
@@ -387,6 +439,10 @@ func (f *runFlags) join(ctx context.Context, in job.Instance, args core.LazyArgu
 
 	defs, names, err := readChunksDir(f.chunks, f.refs)
 	if err != nil {
+		return finished{}, err
+	}
+
+	if err := f.since(filepath.Join(f.chunks, joinRecord)); err != nil {
 		return finished{}, err
 	}
 
@@ -459,19 +515,30 @@ func readArgsMap(dir string, refs shim.Refs) (core.LazyArgumentMap, error) {
 	return m, nil
 }
 
-// chunkJSON is a chunk's record: its position among the split's chunks and
-// the resources its def requests.
+// chunkJSON is a chunk's record: its position among the split's chunks, the
+// resources its def requests and the split's start (itemWriter.start).
 type chunkJSON struct {
 	Index     int                `json:"index"`
 	Count     int                `json:"count"`
 	Resources *core.JobResources `json:"resources"`
+	Split     *time.Time         `json:"split,omitempty"`
+}
+
+// joinJSON is the join's record: the resources the split requests for it
+// and the split's start (itemWriter.start).
+type joinJSON struct {
+	Resources *core.JobResources `json:"resources"`
+	Split     *time.Time         `json:"split,omitempty"`
 }
 
 // writeChunksDir writes each chunk def the split returned as a bundle of
 // its args, the files the chunk params name staged or named by reference as
 // w says, named by mrp's chunk name, and the join's resources beside them,
-// and returns the records of the references. The split chose the files, so
-// w's opts confine them.
+// and returns the records of the references. A file several defs name is one
+// file to mrp, and to a join that tells files by path: the first def's
+// bundle holds it, and the others name it there by reference. The split
+// chose the files, so w's opts confine them. Each record holds the
+// split's start (itemWriter.start).
 func writeChunksDir(dir string, defs *core.StageDefs, params []*syntax.StructMember, w itemWriter) ([]string, error) {
 	var refs []string
 
@@ -483,14 +550,18 @@ func writeChunksDir(dir string, defs *core.StageDefs, params []*syntax.StructMem
 			return nil, err
 		}
 
-		if err := fileio.WriteJSON(filepath.Join(cd, chunkRecord), chunkJSON{Index: i, Count: len(defs.ChunkDefs), Resources: d.Resources}); err != nil {
+		if w.staged, err = w.staged.Own(cd); err != nil {
+			return nil, fmt.Errorf("chunks dir: %w", err)
+		}
+
+		if err := fileio.WriteJSON(filepath.Join(cd, chunkRecord), chunkJSON{Index: i, Count: len(defs.ChunkDefs), Resources: d.Resources, Split: w.start}); err != nil {
 			return nil, fmt.Errorf("chunk record: %w", err)
 		}
 
 		refs = append(refs, named...)
 	}
 
-	if err := fileio.WriteJSON(filepath.Join(dir, joinRecord), defs.JoinDef); err != nil {
+	if err := fileio.WriteJSON(filepath.Join(dir, joinRecord), joinJSON{Resources: defs.JoinDef, Split: w.start}); err != nil {
 		return nil, fmt.Errorf("join record: %w", err)
 	}
 
@@ -518,8 +589,8 @@ func readChunk(dir string, refs shim.Refs) (job.Chunk, error) {
 // among refs. It fails unless it reads every chunk the split returned, as
 // each chunk's record counts them.
 func readChunksDir(dir string, refs shim.Refs) (*core.StageDefs, []string, error) {
-	defs := &core.StageDefs{}
-	if err := fileio.ReadJSON(filepath.Join(dir, joinRecord), &defs.JoinDef); err != nil {
+	var join joinJSON
+	if err := fileio.ReadJSON(filepath.Join(dir, joinRecord), &join); err != nil {
 		return nil, nil, fmt.Errorf("join record: %w", err)
 	}
 
@@ -528,7 +599,7 @@ func readChunksDir(dir string, refs shim.Refs) (*core.StageDefs, []string, error
 		return nil, nil, err
 	}
 
-	defs.ChunkDefs = make([]*core.ChunkDef, len(names))
+	defs := &core.StageDefs{JoinDef: join.Resources, ChunkDefs: make([]*core.ChunkDef, len(names))}
 
 	for i, name := range names {
 		c, err := readChunk(filepath.Join(dir, name), refs)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"strconv"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/eunmann/mro2nf/internal/fileio"
 	"github.com/eunmann/mro2nf/internal/job"
@@ -68,6 +70,44 @@ func TestOutsMustBeAnObject(t *testing.T) {
 	}
 }
 
+// TestSplitStartReachesItsInstance: a chunk and the join of a run whose tasks
+// share the host judge the host's files by when their split began, as its
+// chunks dir records, and in any other run a split records nothing.
+func TestSplitStartReachesItsInstance(t *testing.T) {
+	defs := &core.StageDefs{ChunkDefs: []*core.ChunkDef{{}}, JoinDef: &core.JobResources{Threads: 2}}
+	split, own := time.Date(2026, 1, 2, 3, 4, 5, 678, time.UTC), time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+
+	for _, tc := range []struct {
+		name        string
+		start, want *time.Time
+	}{{"shared host", &split, &split}, {"isolated", nil, &own}} {
+		dir := filepath.Join(t.TempDir(), "chunks")
+
+		w := untypedWriter()
+		w.start = tc.start
+
+		if _, err := writeChunksDir(dir, defs, nil, w); err != nil {
+			t.Fatal(err)
+		}
+
+		for _, rec := range []string{joinRecord, filepath.Join("chnk0", chunkRecord)} {
+			f := runFlags{started: own}
+			if err := f.since(filepath.Join(dir, rec)); err != nil || !f.started.Equal(*tc.want) {
+				t.Errorf("%s: by %s the instance began %v (%v), want %v", tc.name, rec, f.started, err, *tc.want)
+			}
+
+			raw, err := os.ReadFile(filepath.Join(dir, rec))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if got := bytes.Contains(raw, []byte(`"split"`)); got != (tc.start != nil) {
+				t.Errorf("%s: %s records a start: %t in %s", tc.name, rec, got, raw)
+			}
+		}
+	}
+}
+
 // TestChunksDirRoundTrip: the chunks dir a split's job writes reads back as
 // the split's stage defs, in chunk order under mrp's chunk names, each
 // def's args and resources and the join's resources intact.
@@ -117,7 +157,7 @@ func TestChunksDirRoundTrip(t *testing.T) {
 }
 
 // TestWriteResources: the resources table holds, per chunk and for the join,
-// the cpus, memory and special its job's _jobinfo records: a def's request
+// the cpus, memory, vmem and special its job's _jobinfo records: a def's request
 // over the stage's, a fractional or negative count at its rounded-up
 // magnitude (#405, #315), from a local pool at most the pool (#545), and
 // under the run's overrides, theirs over both. A special holding a line
@@ -146,9 +186,9 @@ func TestWriteResources(t *testing.T) {
 		rt   job.Runtime
 		want string
 	}{
-		{"requests", job.Runtime{PSID: "ps"}, "chnk0\t2\t4\tgpu:2\nchnk1\t4\t4\tgpu\nchnk2\t6\t0.5\tgpu:2\njoin\t2\t3\tgpu:2\n"},
-		{"pooled", job.Runtime{PSID: "ps", Local: job.Pool{Cores: 2, MemGB: 3}}, "chnk0\t2\t3\tgpu:2\nchnk1\t2\t3\tgpu\nchnk2\t2\t0.5\tgpu:2\njoin\t2\t3\tgpu:2\n"},
-		{"overridden", job.Runtime{PSID: "ps", Overrides: overrides}, "chnk0\t2\t4\tgpu:2\nchnk1\t2\t4\tgpu\nchnk2\t2\t0.5\tgpu:2\njoin\t2\t2\tgpu:2\n"},
+		{"requests", job.Runtime{PSID: "ps"}, "chnk0\t2\t4\t7\tgpu:2\nchnk1\t4\t4\t7\tgpu\nchnk2\t6\t0.5\t3.5\tgpu:2\njoin\t2\t3\t6\tgpu:2\n"},
+		{"pooled", job.Runtime{PSID: "ps", Local: job.Pool{Cores: 2, MemGB: 3}}, "chnk0\t2\t3\t7\tgpu:2\nchnk1\t2\t3\t7\tgpu\nchnk2\t2\t0.5\t3.5\tgpu:2\njoin\t2\t3\t6\tgpu:2\n"},
+		{"overridden", job.Runtime{PSID: "ps", Overrides: overrides}, "chnk0\t2\t4\t7\tgpu:2\nchnk1\t2\t4\t7\tgpu\nchnk2\t2\t0.5\t3.5\tgpu:2\njoin\t2\t2\t5\tgpu:2\n"},
 	} {
 		path := filepath.Join(t.TempDir(), resourcesTable)
 		if err := writeResources(path, tc.rt, st, defs); err != nil {

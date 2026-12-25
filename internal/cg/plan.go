@@ -39,8 +39,11 @@ type Plan struct {
 // OffRoots, those the binding varies with. Collapse are the positions of
 // the witness node's roots the invocation's node is not forked on: its job
 // is the same at every fork of them, which runs at their ordinal 0 only and
-// serves the rest. Files are the entry files its instances read. Stage is
-// the stage it runs, which the pipeline outs' node has none of.
+// serves the rest. Takes are the dirs of the elements it reads, each by the
+// root or partner they are of (Elements.Of): the launch values can change
+// which members it takes of them, and so the dir the run's posts write them
+// in. Files are the entry files its instances read. Stage is the stage it
+// runs, which the pipeline outs' node has none of.
 type PlanNode struct {
 	Fqid     string
 	Digest   string
@@ -48,6 +51,7 @@ type PlanNode struct {
 	OffAt    []string
 	OffRoots []int
 	Collapse []int
+	Takes    map[string]string
 	Files    []PlanFiles
 	Stage    *syntax.Stage
 }
@@ -113,11 +117,18 @@ func MakePlan(src Source, inv *core.InvocationData, mroPaths []string, scratch s
 		}
 	}
 
+	takes := make(map[string]map[string]string, len(rt.Nodes))
+	for _, n := range rt.Nodes {
+		takes[n.Fqid] = n.takes()
+	}
+
 	for _, n := range wt.Nodes {
 		pn, err := g.planNode(n, wt, planned, leaves)
 		if err != nil {
 			return Plan{}, err
 		}
+
+		pn.Takes = takes[n.Fqid]
 
 		if pn.Stage, err = w.decl(n.Fqid); err != nil {
 			return Plan{}, err
@@ -218,7 +229,10 @@ func (g *Graph) entryForks(wt Topology, scratch string) (map[string][]PlanFork, 
 		}
 	}
 
-	// PLAN fixes some of their forks only, so nothing else enumerates them.
+	planned.every = &plannedForks{by: maps.Clone(planned.by), idx: map[string]*agreeIndex{}}
+
+	// PLAN fixes some of their forks only, so but for the entry files of
+	// those (entryFiles) nothing else enumerates them.
 	for _, r := range partial {
 		delete(planned.by, r.Fqid)
 	}
@@ -254,10 +268,12 @@ func planEntry(wtRoots []TopoRoot, own map[string][]Element) (map[string][]PlanF
 
 // plannedForks are the planned forks of each entry-fed root, an entry each
 // however few, and an index of each root's, built when a root its outer
-// roots include is planned, once its own forks are all planned.
+// roots include is planned, once its own forks are all planned. Every are
+// those of each root PLAN writes any fork of, a stage writing the others.
 type plannedForks struct {
-	by  map[string][]entryFork
-	idx map[string]*agreeIndex
+	by    map[string][]entryFork
+	idx   map[string]*agreeIndex
+	every *plannedForks
 }
 
 // has reports whether root is entry-fed, so planned.

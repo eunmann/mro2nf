@@ -277,7 +277,7 @@ func resolveLeaf(s, bundleAbs string, refs Refs) (string, error) {
 	}
 
 	if rel, _, ok := CutMarker(s); ok {
-		return filepath.Join(bundleAbs, rel), nil
+		return refs.held(filepath.Join(bundleAbs, rel)), nil
 	}
 
 	if o, ok := cutRef(s); ok {
@@ -313,9 +313,12 @@ type Opts struct {
 	// Reads, if set, is whether the bundle's readers read the file leaf at a
 	// path: WriteItem leaves any other as the path it is.
 	Reads func(path string) bool
-	// ReadAs are the params the bundle's readers take its values as, where
-	// they differ from the writer's: a leaf of any is one of the bundle.
-	ReadAs []*syntax.StructMember
+	// ReadAs are how the bundle's readers take its values, where not as the
+	// writer's types: a leaf of any is one of the bundle.
+	ReadAs []types.View
+	// Origins maps the path of a leaf that is the task's own copy of a file
+	// other tasks copy too to the path that identifies the file in each.
+	Origins map[string]string
 }
 
 // LinkLeaves links each file leaf of payload below dir, the files dir of
@@ -323,11 +326,12 @@ type Opts struct {
 // returns payload naming each leaf at its link, as ReadBundle would return
 // it from a bundle at dir. A link points at the file payload names, which
 // the task staged, not a copy of it: a leaf of a staged bundle by its
-// ordinal dir, so its recorded origin comes with it. A leaf under roots
-// stays the path it is. A bundle another task stages must carry its files:
+// ordinal dir, so its recorded origin comes with it. A leaf under opts'
+// Roots stays the path it is, and one its Origins name records the origin
+// they give it. A bundle another task stages must carry its files:
 // WriteItem.
-func LinkLeaves(dir string, payload map[string]any, params []*syntax.StructMember, tbl *types.Table, roots Roots) (json.RawMessage, error) {
-	marked, err := markFiles(leafMarker{dir: dir, roots: roots, link: true, marks: map[string]string{}}, payload, params, tbl)
+func LinkLeaves(dir string, payload map[string]any, params []*syntax.StructMember, tbl *types.Table, opts Opts) (json.RawMessage, error) {
+	marked, err := markFiles(leafMarker{dir: dir, roots: opts.Roots, origins: opts.Origins, link: true, marks: map[string]string{}}, payload, params, tbl)
 	if err != nil {
 		return nil, err
 	}
@@ -383,8 +387,8 @@ func markFiles(m leafMarker, payload map[string]any, params []*syntax.StructMemb
 	}
 
 	// A leaf marked already is no path to mark again.
-	for _, p := range m.readAs {
-		if marked, err = tbl.Apply([]*syntax.StructMember{p}, marked, m.mark); err != nil {
+	for _, v := range m.readAs {
+		if marked, err = tbl.ApplyView(v, marked, m.mark); err != nil {
 			return nil, fmt.Errorf("collect bundle files: %w", err)
 		}
 	}
@@ -399,54 +403,42 @@ func markFiles(m leafMarker, payload map[string]any, params []*syntax.StructMemb
 // one file to mrp, which publishes it once and names that one published
 // path at each (post_process.go moveOutFile, copyOutSymlink), so it is
 // copied or referenced once and every position gets the same marker.
+// missing, if set, collects the leaves that name nothing.
 type leafMarker struct {
-	dir    string
-	conf   *Confinement
-	roots  Roots
-	reads  func(string) bool
-	readAs []*syntax.StructMember
-	link   bool
-	staged Staged
-	refs   *[]Ref
-	marks  map[string]string
+	dir     string
+	conf    *Confinement
+	roots   Roots
+	reads   func(string) bool
+	readAs  []types.View
+	origins map[string]string
+	link    bool
+	staged  Staged
+	refs    *[]Ref
+	marks   map[string]string
+	missing *[]string
 }
 
 // mark copies the file leaf to its own ordinal dir and returns its marker, or
 // the marker of its reference (reference), or returns leaf unchanged when it
-// is relative, one no reader reads (Opts.Reads), names no file or lies under
-// a root, where every task reads it,
-// so neither its tree is walked nor its origin recorded. mrp passes a
-// relative path as written, and each job resolves it against its own dir
-// (#665).
+// is relative, one no reader reads (Opts.Reads), names no file, or lies under
+// a root or is a host file its confinement leaves (LeaveHostFiles), where
+// every task reads it, so neither its tree is walked nor its origin recorded.
+// mrp passes a relative path as written, and each job resolves it against its
+// own dir (#665).
 func (m leafMarker) mark(leaf string) (string, error) {
 	src := strings.TrimPrefix(leaf, escapePrefix)
 	if !filepath.IsAbs(src) || m.reads != nil && !m.reads(src) {
 		return leaf, nil
 	}
 
-	// A path that names no file, or a link that reaches none, stays the path
-	// it is: mrp nulls it only when it publishes, and a join may read the
-	// string before.
-	abs, err := kernelPath(src)
+	abs, stays, isDir, err := m.stays(src)
 	if namesNothing(err) {
-		return leaf, nil
+		return leaf, m.unwritten(src)
 	}
 
-	if err != nil {
-		return "", err
-	}
-
-	if held, err := m.roots.Holds(abs); err != nil || held {
+	if err != nil || stays {
 		return leaf, err
 	}
-
-	// Any other error is left to the copy, which reports it.
-	info, err := os.Stat(src)
-	if namesNothing(err) {
-		return leaf, nil
-	}
-
-	isDir := err == nil && info.IsDir()
 
 	marker, origin, err := m.identify(src, abs)
 	if err != nil || marker != "" {
@@ -470,6 +462,45 @@ func (m leafMarker) mark(leaf string) (string, error) {
 	m.marks[origin.Path] = Marker(rel, isDir)
 
 	return m.marks[origin.Path], nil
+}
+
+// unwritten records the leaf src, which names no file, as the path it stays:
+// mrp nulls it only when it publishes, and a join may read the string before.
+// It fails where the file may only be out of the task's sight (vetUnwritten).
+func (m leafMarker) unwritten(src string) error {
+	if m.missing != nil {
+		*m.missing = append(*m.missing, src)
+	}
+
+	if m.conf == nil {
+		return nil
+	}
+
+	return m.conf.vetUnwritten(src)
+}
+
+// stays returns the absolute path of the leaf at src, whether it stays the
+// path it is, under a root or as a host file the confinement leaves, and, of
+// any other, whether it is a dir. Its error is namesNothing's where src is
+// under no root and names no file, or is a link that reaches none.
+func (m leafMarker) stays(src string) (string, bool, bool, error) {
+	abs, err := kernelPath(src)
+	if err != nil {
+		return "", false, false, err
+	}
+
+	if held, err := m.roots.Holds(abs); err != nil || held {
+		return abs, held, false, err
+	}
+
+	info, err := os.Stat(src)
+	if err != nil {
+		return "", false, false, fmt.Errorf("stat %s: %w", src, err)
+	}
+
+	left, err := m.conf.leaves(abs)
+
+	return abs, left, info.IsDir(), err
 }
 
 // identify is the marker of the leaf at src, whose absolute path is abs,
@@ -506,6 +537,10 @@ func (m leafMarker) identify(src, abs string) (string, Origin, error) {
 // a leaf no bundle recorded, or one the task's job changed since, which is
 // another file than its producer's.
 func (m leafMarker) origin(src, abs string, changed bool) (Origin, error) {
+	if o, ok := m.origins[abs]; ok {
+		return Origin{Path: o, Linked: true}, nil
+	}
+
 	if !changed {
 		o, ok, err := enclosingOrigin(abs)
 		if err != nil || ok {
@@ -563,7 +598,8 @@ func besideLeaf(abs string) (bool, error) {
 // confinement, or a stage output that is a symlink or lies outside its task,
 // such as the real path of an entry file its args name. One written beside
 // a staged input is the stage's own file in mrp's pipestance, though the
-// input's real path lies in its producer's task.
+// input's real path lies in its producer's task, and one in another task's
+// work dir, whose path reached this one as text, is that stage's.
 func (m leafMarker) linked(src, abs string) (bool, error) {
 	if m.conf == nil {
 		return true, nil
@@ -583,8 +619,13 @@ func (m leafMarker) linked(src, abs string) (bool, error) {
 	}
 
 	kind, err := m.conf.admit(src)
+	if err != nil || kind != leafOutside {
+		return kind == leafInput, err
+	}
 
-	return kind == leafInput || kind == leafOutside, err
+	inTask, err := m.conf.inTask(abs)
+
+	return !inTask, err
 }
 
 // stage copies, or links, the leaf at src, whose absolute path is abs, to

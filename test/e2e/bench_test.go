@@ -37,6 +37,9 @@ type benchLane struct {
 	// other call stages the same at every width (bench_report.py
 	// check_staging).
 	gathers []string
+	// valueGathers are those whose one input per unit of width is a value:
+	// their tasks carry more value records, and stage no more.
+	valueGathers []string
 }
 
 // benchLanes returns each fixture invocation once. Every fixture but chain
@@ -88,6 +91,19 @@ func benchLanes() []benchLane {
 		// reads them, so its staging grows with the width.
 		{key: "mapgather_w4", dir: "mapgather", mro: "pipeline_w4.mro", probe: "MRE_BENCH_MAPGATHER_PROBE", producers: 2 * 4, mrpJobs: 1 + 4*4, gathers: []string{"B_LIT", "B_RUN"}},
 		{key: "mapgather_w16", dir: "mapgather", mro: "pipeline_w16.mro", probe: "MRE_BENCH_MAPGATHER_PROBE", producers: 2 * 16, mrpJobs: 1 + 4*16, gathers: []string{"B_LIT", "B_RUN"}},
+		// MKROWS, then per row a USE per file and a TOT over their sizes: each
+		// USE task stages its one file, and TOT's none.
+		{key: "maprows_w4", dir: "maprows", mro: "pipeline_w4.mro", probe: "MRE_BENCH_MAPROWS_PROBE", producers: 4 * 4, mrpJobs: 1 + 4*4 + 4, valueGathers: []string{"TOT"}},
+		{key: "maprows_w8", dir: "maprows", mro: "pipeline_w8.mro", probe: "MRE_BENCH_MAPROWS_PROBE", producers: 8 * 8, mrpJobs: 1 + 8*8 + 8, valueGathers: []string{"TOT"}},
+		// MKSET, then a USE of one file of its struct, one per lane, and a
+		// NOTE of its strings, one per lane: each USE task stages its one
+		// file, and NOTE's none.
+		{key: "memberreads_w4", dir: "memberreads", mro: "pipeline_w4.mro", probe: "MRE_BENCH_MEMBERREADS_PROBE", producers: 1 + 3*4, mrpJobs: 3 + 4, valueGathers: []string{"NOTE"}},
+		{key: "memberreads_w8", dir: "memberreads", mro: "pipeline_w8.mro", probe: "MRE_BENCH_MEMBERREADS_PROBE", producers: 1 + 3*8, mrpJobs: 3 + 8, valueGathers: []string{"NOTE"}},
+		// A and B, then per row a USE per file and a WHOLE of the row: each
+		// USE task stages its one file.
+		{key: "rowmembers_w4", dir: "rowmembers", mro: "pipeline_w4.mro", probe: "MRE_BENCH_ROWMEMBERS_PROBE", producers: 2 * 2 * 4, mrpJobs: 2 + 2*4 + 2 + 2, gathers: []string{"WHOLE"}},
+		{key: "rowmembers_w8", dir: "rowmembers", mro: "pipeline_w8.mro", probe: "MRE_BENCH_ROWMEMBERS_PROBE", producers: 2 * 2 * 8, mrpJobs: 2 + 2*8 + 2 + 2, gathers: []string{"WHOLE"}},
 		// MKREF, then per sample ALIGN's split, 2 chunks and join, whose
 		// chunks and join read MKREF's ref.
 		{key: "splitbroadcast_w4", dir: "splitbroadcast", mro: "pipeline_w4.mro", probe: "MRE_BENCH_SPLITBROADCAST_PROBE", producers: 1, mrpJobs: 1 + 4*4},
@@ -221,6 +237,7 @@ func runLane(t *testing.T, l benchLane, r laneRun) ([]byte, string) {
 		"--probe", l.probe, "--producers", strconv.Itoa(l.producers),
 		"--stages", stages, "--dag", filepath.Join(proj, "dag.mmd"),
 		"--mrp-jobs", strconv.Itoa(l.mrpJobs), "--gathers", strings.Join(l.gathers, ","),
+		"--value-gathers", strings.Join(l.valueGathers, ","),
 		"--gc-logs", r.gcLogs, "--wall-seconds", strconv.FormatFloat(wall.Seconds(), 'f', 1, 64),
 	}
 
@@ -282,16 +299,17 @@ func writeStageProcesses(proj, tmp string) (string, error) {
 }
 
 // stageInclude matches one alias of the stage module a call-graph project's
-// main.nf or sub-workflow module includes: `STAGE as N0_X`, `STAGE_SPLIT as
-// N1_Y_SP`, ...
+// main.nf or sub-workflow module includes: `STAGE as X_MAIN`, `STAGE_SPLIT
+// as Y_SPLIT`, ...
 var stageInclude = regexp.MustCompile(`\bSTAGE(?:_SPLIT|_MAIN|_JOIN)? as (\w+)`)
 
 // stageAliases are the process aliases of the stage module in proj's
-// main.nf and sub-workflow modules, sorted.
+// main.nf and sub-workflow modules, sorted, each once: two sub-pipelines
+// that call one stage each hold a process of its name.
 func stageAliases(proj string) ([]string, error) {
-	modules, err := filepath.Glob(filepath.Join(proj, "subworkflows", "*.nf"))
+	modules, err := subworkflowModules(proj)
 	if err != nil {
-		return nil, fmt.Errorf("list sub-workflow modules: %w", err)
+		return nil, err
 	}
 
 	var names []string
@@ -309,7 +327,26 @@ func stageAliases(proj string) ([]string, error) {
 
 	slices.Sort(names)
 
-	return names, nil
+	return slices.Compact(names), nil
+}
+
+// subworkflowModules are the paths of proj's modules below subworkflows/,
+// if it has any.
+func subworkflowModules(proj string) ([]string, error) {
+	var modules []string
+
+	err := filepath.WalkDir(filepath.Join(proj, "subworkflows"), func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && filepath.Ext(path) == ".nf" {
+			modules = append(modules, path)
+		}
+
+		return err
+	})
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("list sub-workflow modules: %w", err)
+	}
+
+	return modules, nil
 }
 
 // TestMrpDiffBenchJobs runs every bench invocation under real mrp and

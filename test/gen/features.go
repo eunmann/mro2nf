@@ -49,6 +49,8 @@ func Features(p *Program) map[string]bool {
 	}
 
 	elementReadFeatures(p, f)
+	memberReadFeatures(p, f)
+	rowZipFeatures(p, f)
 
 	for _, b := range p.Entry {
 		valueFeatures(b.Value, f)

@@ -55,7 +55,7 @@ workflow {
 workflow {
     def n = params.n as int
     def res = file('resources.tsv')
-    res.text = (0..<n).collect { i -> "chnk${i}\t1\t1\t\n" }.join('')
+    res.text = (0..<n).collect { i -> "chnk${i}\t1\t1\t4\t\n" }.join('')
     def refs = file('chunk_refs')
     refs.text = ''
     def cs = (0..<n).collect { i -> file("w/chunks/chnk${i}") }
@@ -68,8 +68,9 @@ workflow {
 workflow {
     def n = params.n as int
     def ds = (0..<n).collect { i -> file("w/forks/r/${i}") }
+    def nodes = channel.of([[N: [null] * 9 + [[r: 'r']]], [:]])
     def t0 = System.nanoTime()
-    ELEMENTS(channel.of([[], ds]), 'r', [-1], false).count().view { _c -> "GROUPED_MS ${(System.nanoTime() - t0).intdiv(1000000)}" }
+    ELEMENTS(channel.of([[], ds]), nodes, 'N', 'r', [-1], false).count().view { _c -> "GROUPED_MS ${(System.nanoTime() - t0).intdiv(1000000)}" }
 }
 `,
 	"zip": `include { ZIP } from './stage.nf'
@@ -78,8 +79,9 @@ workflow {
     def n = params.n as int
     def inst = (0..<n).collect { i -> [[i], [], [], [i.toString()]] }
     def ds = (0..<n).collect { i -> file("w/forks/p/${i}") }
+    def nodes = channel.of([[N: [null] * 9 + [[p: 'p']]], [:]])
     def t0 = System.nanoTime()
-    ZIP(channel.fromList(inst), channel.of([[], ds]), [], 'p', 0, 'absent', []).count().view { _c -> "GROUPED_MS ${(System.nanoTime() - t0).intdiv(1000000)}" }
+    ZIP(channel.fromList(inst), channel.of([[], ds]), nodes, [], 'N', 'p', [0], 'absent', []).count().view { _c -> "GROUPED_MS ${(System.nanoTime() - t0).intdiv(1000000)}" }
 }
 `,
 	"outs": `include { refBundles } from './stage.nf'

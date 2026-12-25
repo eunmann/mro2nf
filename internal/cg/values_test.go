@@ -71,7 +71,7 @@ func (f *fixture) postElement(raw json.RawMessage, param *syntax.StructMember) (
 	w := forkWriter{r: &resolver{g: f.g, st: emptyStore{}}, dir: f.next("forks"), tbl: f.g.Table(), values: true, recs: &recs, refs: &refs}
 	fork := elementJSON{Lens: []int{1}}
 
-	if err := w.item("ROOT", "0000", raw, elementType{params: []*syntax.StructMember{param}, reads: []syntax.Type{f.g.types.Get(param.Tname)}}, valueJSON{Fork: &fork}); err != nil {
+	if _, err := w.item("ROOT", "0000", raw, elementType{params: []*syntax.StructMember{param}, reads: []syntax.Type{f.g.types.Get(param.Tname)}}, valueJSON{Fork: &fork}); err != nil {
 		f.t.Fatal(err)
 	}
 
@@ -136,8 +136,8 @@ func (f *fixture) bundled(raw json.RawMessage, param *syntax.StructMember) strin
 }
 
 // TestDecodeValueRejectsMalformed: a value record that is not a name, a
-// colon and base64 of JSON holding one item's record and, but for an
-// absent partner record, a value, fails as errBadValue rather than reading
+// colon and base64 of JSON holding one item's record and, but for a record
+// that has none (valueless), a value, fails as errBadValue rather than reading
 // as a missing item.
 func TestDecodeValueRejectsMalformed(t *testing.T) {
 	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
@@ -153,7 +153,14 @@ func TestDecodeValueRejectsMalformed(t *testing.T) {
 		{"no item", "y:" + b64(`{"value":1}`), true},
 		{"two items", "y:" + b64(`{"instance":{"node":"N"},"fork":{"lens":[1]},"value":1}`), true},
 		{"no value", "y:" + b64(`{"fork":{"lens":[1]}}`), true},
-		{"partner element with no value", "y:" + b64(`{"partner":{"root":"R","node":"N","output":"o","index":0}}`), true},
+		{"partner element with no value", "y:" + b64(`{"partner":{"root":"R","node":"N","output":"o","at":[{"index":0}]}}`), true},
+		{"partner element of a row with no value", "y:" + b64(`{"partner":{"root":"R","node":"N","output":"o","depth":1,"at":[{"index":0},{"key":"a"}]}}`), true},
+		{"absent partner record with a value", "y:" + b64(`{"partner":{"root":"R","node":"N","output":"o"},"value":1}`), true},
+		{"bare fork record with a value", "y:" + b64(`{"fork":{"lens":[1]},"bare":true,"value":1}`), true},
+		{"count with a value", "y:" + b64(`{"count":{"root":"R","n":1},"value":1}`), true},
+		{"bare fork record", "y:" + b64(`{"fork":{"lens":[1]},"bare":true}`), false},
+		{"count", "y:" + b64(`{"count":{"root":"R","n":1}}`), false},
+		{"absent partner record of a row", "y:" + b64(`{"partner":{"root":"R","node":"N","output":"o","depth":1,"at":[{"index":0}]}}`), false},
 		{"fork element", "y:" + b64(`{"fork":{"lens":[1]},"value":1}`), false},
 		{"null output", "y:" + b64(`{"instance":{"node":"N"},"value":null}`), false},
 		{"absent partner record", "y:" + b64(`{"partner":{"root":"R","node":"N","output":"o"}}`), false},
@@ -208,7 +215,7 @@ func TestPostCarriesFileLessElements(t *testing.T) {
 		dirs, names []string
 	}{
 		{mfu, gen, "MFU.DBL", nil, []string{"0000@" + IndexToken(MapKey("alpha")), "0001@" + IndexToken(MapKey("beta")), "0002@" + IndexToken(MapKey("gamma"))}},
-		{zr, two, PartnerDir("ZIP_RUNTIME.SHORT", "ZIP_RUNTIME.TWO", "xs"), nil, []string{"0", "1", AbsentName}},
+		{zr, two, PartnerDir("ZIP_RUNTIME.SHORT", "ZIP_RUNTIME.TWO", "xs", 0), nil, []string{"0", "1", AbsentName}},
 		{fbs, files, "FBS.PROC", []string{"0000", "0001"}, nil},
 	} {
 		forks := c.f.post(c.outs)

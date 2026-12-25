@@ -1,0 +1,38 @@
+# Files a stage leaves in $TMPDIR and returns: mrp removes a job's tmp dir
+# once the job is done, so no join, later stage or published output finds one.
+filetype txt;
+
+stage MK(
+    out txt  f,
+    out bool chunk_seen,
+    src py   "stages/mk",
+) split (
+    in  int  i,
+)
+
+stage TAKE(
+    in  txt  f,
+    out bool seen,
+    src py   "stages/take",
+)
+
+pipeline P(
+    out txt  f,
+    out bool chunk_seen,
+    out bool join_seen,
+)
+{
+    call MK()
+
+    call TAKE(
+        f = MK.f,
+    )
+
+    return (
+        f          = MK.f,
+        chunk_seen = MK.chunk_seen,
+        join_seen  = TAKE.seen,
+    )
+}
+
+call P()

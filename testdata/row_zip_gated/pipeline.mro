@@ -1,0 +1,98 @@
+# Each row of one stage's output, zipped within its map call with a list every
+# row takes, which a gated stage returns. The row alone fixes the inner forks.
+
+stage GATE(
+    in  bool skip,
+    out bool skip,
+    src py   "stages/gate",
+)
+
+stage LISTS(
+    out int[]   all,
+    out int[][] rows,
+    src py      "stages/lists",
+)
+
+stage ADD(
+    in  int x,
+    in  int y,
+    out int sum,
+    src py  "stages/add",
+)
+
+stage TOTAL(
+    in  int[] values,
+    out int   sum,
+    src py    "stages/total",
+)
+
+pipeline SHARED(
+    in  bool  skip,
+    out int[] all,
+)
+{
+    call GATE(
+        skip = self.skip,
+    )
+
+    call LISTS() using (
+        disabled = GATE.skip,
+    )
+
+    return (
+        all = LISTS.all,
+    )
+}
+
+pipeline ROW(
+    in  int[] row,
+    in  int[] all,
+    out int   sum,
+)
+{
+    map call ADD(
+        x = split self.all,
+        y = split self.row,
+    )
+
+    call TOTAL(
+        values = ADD.sum,
+    )
+
+    return (
+        sum = TOTAL.sum,
+    )
+}
+
+pipeline ROW_ZIP_GATED(
+    out int[] run,
+    out int[] skipped,
+)
+{
+    call LISTS()
+
+    call SHARED as RUN(
+        skip = false,
+    )
+
+    call SHARED as SKIPPED(
+        skip = true,
+    )
+
+    map call ROW as ROW_RUN(
+        row = split LISTS.rows,
+        all = RUN.all,
+    )
+
+    map call ROW as ROW_SKIPPED(
+        row = split LISTS.rows,
+        all = SKIPPED.all,
+    )
+
+    return (
+        run     = ROW_RUN.sum,
+        skipped = ROW_SKIPPED.sum,
+    )
+}
+
+call ROW_ZIP_GATED()

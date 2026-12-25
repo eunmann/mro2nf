@@ -10,6 +10,7 @@ package wide
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -104,6 +105,23 @@ func New(blocks, tree, fanin int) Pipeline {
 	}
 
 	p.All = all
+
+	return p
+}
+
+// Pad is p with n more stage calls in each BLOCK, disabled ones that run no
+// task: a BLOCK whose calls and their wiring outgrow one workflow.
+func (p Pipeline) Pad(blocks, n int) Pipeline {
+	const at = "    call FAN(\n"
+
+	var calls strings.Builder
+	for i := range n {
+		fmt.Fprintf(&calls, "    call INC as PAD%d(\n        x = A.y,\n    ) using (\n        disabled = self.off,\n    )\n\n", i)
+	}
+
+	p.Files = maps.Clone(p.Files)
+	p.Files["pipeline.mro"] = strings.Replace(p.Files["pipeline.mro"], at, calls.String()+at, 1)
+	p.Stages += blocks * n
 
 	return p
 }

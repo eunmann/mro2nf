@@ -32,11 +32,13 @@ var (
 	errNoInput = errors.New("entry value for no input of")
 )
 
+const inputRootsUsage = "colon-separated read-only dirs every task sees at the same path, whose files an entry value or a stage output names as they are, with no copy"
+
 // planFlags are `mre plan`'s inputs and outputs.
 type planFlags struct {
 	entry, values, mropath, call, nodes, roots, leaves, files, work string
 	overrides, psid, s3Mount, runWork, codeMropath, pipelines       string
-	build, profile, launch                                          string
+	build, profile, launch, inputRoots                              string
 	hostInputs, hostInPlace, remoteInputs                           bool
 	local                                                           job.Pool
 }
@@ -50,7 +52,7 @@ func (f *planFlags) define(fs *flag.FlagSet) {
 	fs.StringVar(&f.profile, "profile", "", "the run's mrp --profile, which must disable profiling or name a profile")
 	fs.StringVar(&f.psid, "psid", "", "the pipestance id, whose fqnames the overrides walk, as mrp requires it: letters, digits, '-' and '_'")
 	fs.StringVar(&f.call, "call", "call", "file to write the run's call into, base64 of the gzip of the call as mrp's invocation generator builds it")
-	fs.StringVar(&f.nodes, "nodes", "nodes", "file to write one line per witness node into: fqid digest off disabled-keys cpus mem-gb overrides collapsed-roots disabled-key-roots")
+	fs.StringVar(&f.nodes, "nodes", "nodes", "file to write one line per witness node into: fqid digest off disabled-keys cpus mem-gb overrides collapsed-roots disabled-key-roots vmem-gb element-dirs")
 	fs.StringVar(&f.roots, "roots", "roots", "file to write one line per fork of every entry-fed fork root into: root key record index-token")
 	fs.StringVar(&f.leaves, "leaves", "leaves", "file to write one line per entry file value a task stages into: index base64-value")
 	fs.StringVar(&f.files, "files", "files", "file to write one line per instance group that stages entry files into: fqid fork-key indices")
@@ -62,6 +64,7 @@ func (f *planFlags) define(fs *flag.FlagSet) {
 	fs.StringVar(&f.launch, "launch-dir", "", "the dir the run was launched in, where this task can read it: a relative input that is a pipeline output is refused only when it names a file there")
 	fs.BoolVar(&f.remoteInputs, "remote-inputs", false, "an entry file value may name a URI of any scheme, not only s3")
 	fs.StringVar(&f.s3Mount, "s3-mount", "", "the root every task may mount input buckets under, read-only: an s3://<bucket>/<key> entry file value whose bucket is a directory there is <root>/<bucket>/<key>, which no task stages; any other is staged")
+	fs.StringVar(&f.inputRoots, "input-roots", "", inputRootsUsage)
 	fs.StringVar(&f.work, "work", ".", "scratch dir")
 	definePool(fs, &f.local)
 }
@@ -118,12 +121,22 @@ func runPlan(_ context.Context, argv []string) error {
 		return fmt.Errorf("plan: %w", err)
 	}
 
-	p, err := cg.MakePlan(src, inv, paths, f.work, cg.ReadInPlace{Mount: mount, Host: f.hostInPlace, Launch: f.launch})
+	inputs, err := shim.ParseInputRoots(f.inputRoots)
 	if err != nil {
 		return fmt.Errorf("plan: %w", err)
 	}
 
-	if err := f.vetLeaves(p.Leaves, mount); err != nil {
+	in := cg.ReadInPlace{Mount: mount, Inputs: inputs, Host: f.hostInPlace, Launch: f.launch}
+	if err := in.VetInputRoots(f.runWork); err != nil {
+		return fmt.Errorf("plan: %w", err)
+	}
+
+	p, err := cg.MakePlan(src, inv, paths, f.work, in)
+	if err != nil {
+		return fmt.Errorf("plan: %w", err)
+	}
+
+	if err := f.vetLeaves(p.Leaves, in); err != nil {
 		return err
 	}
 
@@ -172,16 +185,18 @@ func (f *planFlags) checkRun() error {
 }
 
 // vetLeaves refuses an entry file value the run may not read: one under
-// the mount the mount does not show, a head-node path where the tasks do
-// not see it or that holds the work dir, and a staged one the run may not
-// stage.
-func (f *planFlags) vetLeaves(leaves []cg.EntryLeaf, mount shim.Mount) error {
+// the mount the mount does not show or under an input root that names
+// nothing, a head-node path where the tasks do not see it or that holds the
+// work dir, and a staged one the run may not stage.
+func (f *planFlags) vetLeaves(leaves []cg.EntryLeaf, in cg.ReadInPlace) error {
 	for _, l := range leaves {
 		var vet error
 
 		switch {
-		case mount.Holds(l.Value):
-			vet = cg.VetMountedLeaf(l, mount)
+		case in.Mount.Holds(l.Value):
+			vet = cg.VetMountedLeaf(l, in.Mount)
+		case in.HoldsInput(l.Value):
+			vet = cg.VetRootLeaf(l)
 		case l.InPlace:
 			vet = cg.VetHostLeaf(l, f.hostInputs, f.runWork)
 		default:
@@ -197,8 +212,9 @@ func (f *planFlags) vetLeaves(leaves []cg.EntryLeaf, mount shim.Mount) error {
 }
 
 // writeEntryFiles writes the run's entry file values a task stages, each by
-// its index, and per node and fork of its entry-fed roots, those its
-// instance there stages, and by the pipeline's fqid, those OUTS stages.
+// its index, and per node and fork of the roots PLAN writes, those its
+// instance there stages, "-" for none, and by the pipeline's fqid, those
+// OUTS stages.
 func (f *planFlags) writeEntryFiles(p cg.Plan) error {
 	var leaves, files strings.Builder
 
@@ -215,7 +231,7 @@ func (f *planFlags) writeEntryFiles(p cg.Plan) error {
 				ids[i] = strconv.Itoa(x)
 			}
 
-			fmt.Fprintf(&files, "%s %s %s\n", n.Fqid, orDash(pf.Key), strings.Join(ids, ","))
+			fmt.Fprintf(&files, "%s %s %s\n", n.Fqid, orDash(pf.Key), orDash(strings.Join(ids, ",")))
 		}
 	}
 
@@ -308,12 +324,12 @@ func (f *planFlags) write(p cg.Plan, rt job.Runtime) error {
 			at = strings.Join(n.OffAt, ",")
 		}
 
-		res, err := nodeResources(rt, n)
+		res, vmem, err := nodeResources(rt, n)
 		if err != nil {
 			return err
 		}
 
-		fmt.Fprintf(&nodes, "%s %s %s %s %s %s %s\n", n.Fqid, orDash(n.Digest), off, at, res, positions(n.Collapse), positions(n.OffRoots))
+		fmt.Fprintf(&nodes, "%s %s %s %s %s %s %s %s %s\n", n.Fqid, orDash(n.Digest), off, at, res, positions(n.Collapse), positions(n.OffRoots), vmem, takes(n.Takes))
 	}
 
 	if err := writeText(f.nodes, nodes.String()); err != nil {
@@ -342,24 +358,38 @@ func (f *planFlags) writeRoots(roots map[string][]cg.PlanFork) error {
 	return writeText(f.roots, forks.String())
 }
 
+// takes is dirs, a node's PlanNode.Takes, as its record holds them: what
+// each dir's elements are of, then the dir.
+func takes(dirs map[string]string) string {
+	ofs := slices.Sorted(maps.Keys(dirs))
+	out := make([]string, len(ofs))
+
+	for i, of := range ofs {
+		out[i] = of + "," + dirs[of]
+	}
+
+	return orDash(strings.Join(out, ","))
+}
+
 // nodeResources is node n's record of its resources under the run's
 // overrides: the cpus and memory in GB its first task, its split or its
 // one main, is scheduled with, and the overrides file that gives its jobs
 // what the run's gives them (Runtime.Override), which every task of the
 // node hands mre stage, and whose split writes its chunks' and join's into
-// the resources table they are scheduled by.
-func nodeResources(rt job.Runtime, n cg.PlanNode) (string, error) {
+// the resources table they are scheduled by; and, apart, the first task's
+// vmem in GB.
+func nodeResources(rt job.Runtime, n cg.PlanNode) (string, string, error) {
 	st := job.Stage{Fqid: n.Fqid, Using: job.Using(n.Stage), Split: n.Stage.Split}
 	res := rt.Resources(st, st.Phases()[0], nil)
 
 	over, err := rt.Override(st)
 	if err != nil {
-		return "", fmt.Errorf("plan: %w", err)
+		return "", "", fmt.Errorf("plan: %w", err)
 	}
 
 	line := strings.ReplaceAll(string(over), " ", jsonSpace)
 
-	return fmt.Sprintf("%d %s %s", job.CPUs(res), strconv.FormatFloat(res.MemGB, 'f', -1, 64), orDash(line)), nil
+	return fmt.Sprintf("%d %s %s", job.CPUs(res), gigabytes(res.MemGB), orDash(line)), gigabytes(res.VMemGB), nil
 }
 
 // jsonSpace is JSON's escape of a space, which a node's overrides holds in

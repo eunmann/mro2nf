@@ -1,0 +1,49 @@
+# A file's path carried through a stage as a string, for a third to read as a
+# file, and for two pipeline outs, which name the one file mrp publishes.
+# mrp's pipestance holds the file wherever its path goes; mro2nf fails
+# CARRY where MAKE ran in a scratch dir (divergences.json,
+# path-carried-as-text). Exercised by TestMrpDiffFailureParity and
+# TestMrpDiffPathCarriedAsText.
+filetype txt;
+
+stage MAKE(
+    out string at,
+    src py     "stages/make",
+)
+
+stage CARRY(
+    in  string at,
+    out string again,
+    src py     "stages/carry",
+)
+
+stage READ(
+    in  txt    f,
+    out string seen,
+    src py     "stages/read",
+)
+
+pipeline TEXT_PATH(
+    out string seen,
+    out txt    first,
+    out txt    second,
+)
+{
+    call MAKE()
+
+    call CARRY(
+        at = MAKE.at,
+    )
+
+    call READ(
+        f = CARRY.again,
+    )
+
+    return (
+        seen   = READ.seen,
+        first  = CARRY.again,
+        second = CARRY.again,
+    )
+}
+
+call TEXT_PATH()
