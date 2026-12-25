@@ -37,6 +37,9 @@ type benchLane struct {
 	// other call stages the same at every width (bench_report.py
 	// check_staging).
 	gathers []string
+	// valueGathers are those whose one input per unit of width is a value:
+	// their tasks carry more value records, and stage no more.
+	valueGathers []string
 }
 
 // benchLanes returns each fixture invocation once. Every fixture but chain
@@ -221,6 +224,7 @@ func runLane(t *testing.T, l benchLane, r laneRun) ([]byte, string) {
 		"--probe", l.probe, "--producers", strconv.Itoa(l.producers),
 		"--stages", stages, "--dag", filepath.Join(proj, "dag.mmd"),
 		"--mrp-jobs", strconv.Itoa(l.mrpJobs), "--gathers", strings.Join(l.gathers, ","),
+		"--value-gathers", strings.Join(l.valueGathers, ","),
 		"--gc-logs", r.gcLogs, "--wall-seconds", strconv.FormatFloat(wall.Seconds(), 'f', 1, 64),
 	}
 
