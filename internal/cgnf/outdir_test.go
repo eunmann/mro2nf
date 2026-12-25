@@ -84,7 +84,7 @@ func TestEmitRefusesAForeignDir(t *testing.T) {
 // pipeline's sub-workflows or .mro files, beside every file mro2nf did not
 // write: the user's own and a run's work and results.
 func TestEmitReplacesAnEarlierProject(t *testing.T) {
-	p := wide.New(2, 3, 1600)
+	p := wide.New(2, 3, 210)
 	src := t.TempDir()
 
 	if err := p.Write(src); err != nil {
@@ -96,16 +96,18 @@ func TestEmitReplacesAnEarlierProject(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := os.Stat(filepath.Join(out, subworkflowDir, "W0.nf")); err != nil {
-		t.Fatalf("the wide pipeline has no sub-workflow: %v", err)
+	if found, err := filepath.Glob(filepath.Join(out, subworkflowDir, "W*", "TREE", "main.nf")); err != nil || len(found) == 0 {
+		t.Fatalf("the wide pipeline has no sub-workflow TREE in a part (%v)", err)
 	}
 
 	mine := map[string]string{
 		"site.config": "// mine\n", "inputs.json": "{}\n", "conf/site.config": "// mine\n",
 		"subworkflows/mine.nf": "// mine\n", "subworkflows/WIDE.nf": "// mine\n",
+		"subworkflows/W1/mine.nf": "// mine\n", "subworkflows/MINE/main.nf": "// mine\n",
 		"work/ab/cdef/.command.sh": "true\n", "results/pipeline_outs.json": "{}\n", ".nextflow/history": "run\n",
 	}
 	writeTree(t, out, mine)
+	writeTree(t, out, map[string]string{"subworkflows/W0.nf": "// mro2nf v0.6's\n"})
 
 	if err := emitInto(t, "file_min", out); err != nil {
 		t.Fatal(err)

@@ -27,8 +27,8 @@ const (
 	schemaURN  = "urn:mro2nf:"
 )
 
-// generatedModule matches the modules scopes names below subworkflowDir.
-var generatedModule = regexp.MustCompile(`^W[0-9]+\.nf$`)
+// numberedModule matches the modules mro2nf v0.6 wrote in subworkflowDir.
+var numberedModule = regexp.MustCompile(`^W[0-9]+\.nf$`)
 
 // checkOutDir refuses an out dir whose files are not mro2nf's to replace.
 func checkOutDir(dir string) error {
@@ -90,28 +90,71 @@ func removeStale(dir string) error {
 		return fmt.Errorf("emit: %w", err)
 	}
 
-	subs := filepath.Join(dir, subworkflowDir)
-
-	entries, err := os.ReadDir(subs)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-
-	if err != nil {
+	if _, err := removeModules(filepath.Join(dir, subworkflowDir), true); err != nil {
 		return fmt.Errorf("emit: %w", err)
 	}
 
+	return nil
+}
+
+// removeModules removes from dir, subworkflowDir or a dir below it, the
+// modules mro2nf wrote, and each dir that leaves empty, and reports whether
+// it left none.
+func removeModules(dir string, top bool) (bool, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+
+	if err != nil {
+		return false, fmt.Errorf("list modules: %w", err)
+	}
+
+	left := len(entries)
+
 	for _, e := range entries {
-		if !generatedModule.MatchString(e.Name()) {
+		path := filepath.Join(dir, e.Name())
+
+		remove, err := generated(path, e, top)
+		if err != nil {
+			return false, err
+		}
+
+		if !remove {
 			continue
 		}
 
-		if err := os.Remove(filepath.Join(subs, e.Name())); err != nil {
-			return fmt.Errorf("emit: %w", err)
+		if err := os.Remove(path); err != nil {
+			return false, fmt.Errorf("remove module: %w", err)
 		}
+
+		left--
 	}
 
-	return nil
+	return left == 0, nil
+}
+
+// generated reports whether e, the entry at path of a dir of modules, holds
+// nothing but what mro2nf wrote: a module, or a dir that removeModules
+// leaves empty.
+func generated(path string, e fs.DirEntry, top bool) (bool, error) {
+	switch {
+	case e.IsDir():
+		empty, err := removeModules(path, false)
+
+		return empty, err
+	case top:
+		return numberedModule.MatchString(e.Name()), nil
+	case e.Name() != "main.nf" || !e.Type().IsRegular():
+		return false, nil
+	}
+
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false, fmt.Errorf("read module: %w", err)
+	}
+
+	return strings.HasPrefix(string(raw), moduleHeader), nil
 }
 
 func writeFile(path, body string, mode os.FileMode) error {

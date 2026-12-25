@@ -1,11 +1,11 @@
 package cgnf
 
 import (
+	"errors"
 	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -77,26 +77,27 @@ func emitWide(t *testing.T, p wide.Pipeline) (string, map[string]string) {
 
 // TestEmitBoundsEveryWorkflow (#503, #541): a pipeline of over 500 stage
 // calls of every shape compiles into workflows none of which outgrows the
-// JVM's limits, whatever the pipeline's size or the shape of its .mro
-// pipelines: the entry workflow calls runs of the nodes in dependency
-// order, each a workflow of its own, filled until the next node would
-// outgrow it, however the .mro nests them, so WIDE.TREE's 150 calls,
-// WIDE.FANIN's 210 inputs and WIDE's 32 small BLOCK calls cost no workflow
-// each. Each workflow mixes the outs bundles its own units publish for
-// OUTS, so neither the 210 nor the 1600 nodes WIDE's rs reads outgrow the
-// entry workflow. No workflow weighs more than maxWeight or takes more than
-// maxTakes channels, and each defines every channel before it reads it. A
-// node's own wiring is a few lines and one per edge of it, the same in any
-// pipeline.
+// JVM's limits, whatever the size or the shape of its .mro pipelines: each
+// sub-pipeline call is a workflow, TREE's 150 calls too, which are more than
+// one holds with their wiring, and FANIN's 210 inputs reach its workflow in
+// lists. Each workflow mixes the outs bundles its own units publish for
+// OUTS, so the 1600 nodes OUTS_WIDE's rs reads do not outgrow the entry
+// workflow. No workflow weighs more than maxWeight or takes more than
+// maxTakes channels, and each defines every channel before it reads it.
+// The calls of 210 and 1600 stages outgrow a workflow without their wiring
+// too, so they alone are cut into parts, whose names no other project holds.
 func TestEmitBoundsEveryWorkflow(t *testing.T) {
 	t.Parallel()
 
 	for _, c := range []struct {
-		name string
-		p    wide.Pipeline
+		name  string
+		p     wide.Pipeline
+		reads int // the nodes the pipeline outs read
+		parts bool
 	}{
-		{"calls", wide.New(32, 150, 210)},
-		{"outs", wide.New(2, 3, 1600)},
+		{"calls", wide.New(32, 150, 0), 1, false},
+		{"takes", wide.New(2, 150, 210), 211, true},
+		{"outs", wide.Outs(1600), 1600, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -105,75 +106,135 @@ func TestEmitBoundsEveryWorkflow(t *testing.T) {
 				t.Fatalf("the wide pipeline has %d stage calls, want at least 500", c.p.Stages)
 			}
 
-			checkBounds(t, c.p)
+			dir, tree := emitWide(t, c.p)
+			bodies := workflowBodies(tree)
+
+			if total := checkLimits(t, bodies); total < 4*maxWeight {
+				t.Errorf("the wide pipeline weighs %d, too little to need more than a few workflows", total)
+			}
+
+			checkWiring(t, bodies)
+			checkPublished(t, bodies, c.reads)
+
+			d := cmp.Diff(martianNames(t, dir), processNames(t, bodies))
+			if c.parts != strings.Contains(d, `"W0:`) || !c.parts && d != "" {
+				t.Errorf("process names (-the .mro's calls +the project's), want parts %t:\n%.2000s", c.parts, d)
+			}
 		})
 	}
 }
 
-// checkBounds checks every workflow of p's project against the JVM's
-// limits, and that the entry workflow calls every other, no two in turn of
-// which would fit one.
-func checkBounds(t *testing.T, p wide.Pipeline) {
-	t.Helper()
+// TestEmitRefusesTooManyPorts: a sub-pipeline call that reads more stages
+// than any workflow can take is refused by name, not emitted as a project
+// the JVM cannot compile.
+func TestEmitRefusesTooManyPorts(t *testing.T) {
+	t.Parallel()
 
-	_, tree := emitWide(t, p)
-	bodies := workflowBodies(tree)
-
-	if total := checkLimits(t, bodies); total < 4*maxWeight {
-		t.Errorf("the wide pipeline weighs %d, too little to need more than a few workflows", total)
+	src := t.TempDir()
+	if err := wide.New(2, 3, 1600).Write(src); err != nil {
+		t.Fatal(err)
 	}
 
-	checkFlat(t, bodies)
-	checkWiring(t, bodies)
-	checkPublished(t, bodies, len(p.Rs)+1)
+	err := Emit(filepath.Join(src, "pipeline.mro"), Options{OutDir: filepath.Join(t.TempDir(), "proj"), MroPaths: []string{src}})
+	if !errors.Is(err, errPipelinePorts) || !strings.Contains(err.Error(), "FANIN") {
+		t.Errorf("emit = %v, want %v of FANIN", err, errPipelinePorts)
+	}
 }
 
-// checkFlat checks that only the entry workflow calls sub-workflows, in
-// the order they are numbered, and that no two it calls in turn weigh as
-// little as half of maxWeight and take as few as half of maxTakes channels:
-// each run of nodes ends only where the next node would outgrow it.
-func checkFlat(t *testing.T, bodies []workflowBody) {
+// martianNames are the fully qualified names of the processes of the
+// pipeline.mro in dir, sorted, by the paths of its stage calls alone.
+func martianNames(t *testing.T, dir string) []string {
 	t.Helper()
 
-	var called []string
+	src, err := cg.ReadSource(filepath.Join(dir, "pipeline.mro"), []string{dir})
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	for _, b := range bodies {
+	_, topo, err := src.Witness([]string{dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	names := make([]string, 0, len(topo.Nodes))
+
+	for _, n := range topo.Nodes {
+		calls := strings.Split(n.Fqid, ".")[1:]
+		for i, call := range calls[:len(calls)-1] {
+			calls[i] = scopeName(call)
+		}
+
+		phases := []string{"_MAIN"}
+		if n.Split {
+			phases = []string{"_SPLIT", "_MAIN", "_JOIN"}
+		}
+
+		for _, phase := range phases {
+			names = append(names, strings.Join(calls, ":")+phase)
+		}
+	}
+
+	slices.Sort(names)
+
+	return names
+}
+
+// processNames are the fully qualified names Nextflow gives the stage
+// processes of a project: the workflows that call each, from the entry
+// workflow's calls on, and its own.
+func processNames(t *testing.T, bodies []workflowBody) []string {
+	t.Helper()
+
+	var names []string
+
+	var visit func(b workflowBody, prefix string)
+
+	visit = func(b workflowBody, prefix string) {
 		for _, l := range b.main {
-			m := subCall.FindStringSubmatch(l)
-			if m == nil {
+			m := call.FindStringSubmatch(l)
+			if m == nil || m[1] == "PLAN" || m[1] == "OUTS" {
 				continue
 			}
 
-			if b.name != "{" {
-				t.Errorf("%s: workflow %s calls %s", b.file, b.name, m[1])
+			if sub, ok := called(bodies, b, m[1]); ok {
+				visit(sub, prefix+m[1]+":")
+			} else if phase.MatchString(m[1]) {
+				names = append(names, prefix+m[1])
 			}
-
-			called = append(called, m[1])
 		}
 	}
 
-	if len(called) < 2 {
-		t.Fatalf("the entry workflow calls %d sub-workflows, want several", len(called))
+	visit(bodies[slices.IndexFunc(bodies, func(b workflowBody) bool { return b.name == entryName })], "")
+	slices.Sort(names)
+
+	return names
+}
+
+// entryName is the name parseWorkflows gives the entry workflow, which has
+// none.
+const entryName = "{"
+
+var (
+	// call matches a statement that calls a process or a workflow, which
+	// assigns nothing, as a wiring workflow of stage.nf's does.
+	call  = regexp.MustCompile(`^(\w+)\((.*)\)$`)
+	phase = regexp.MustCompile(`_(SPLIT|MAIN|JOIN)$`)
+)
+
+// called is the workflow of the project that b calls name: one of its own
+// module, or the one in the module below its own.
+func called(bodies []workflowBody, b workflowBody, name string) (workflowBody, bool) {
+	below := filepath.Join(filepath.Dir(b.file), name, "main.nf")
+	if b.file == "main.nf" {
+		below = filepath.Join(subworkflowDir, name, "main.nf")
 	}
 
-	body := func(name string) workflowBody {
-		return bodies[slices.IndexFunc(bodies, func(b workflowBody) bool { return b.name == name })]
+	i := slices.IndexFunc(bodies, func(x workflowBody) bool { return x.name == name && (x.file == b.file || x.file == below) })
+	if i < 0 {
+		return workflowBody{}, false
 	}
 
-	for j, name := range called {
-		if want := "W" + strconv.Itoa(j); name != want {
-			t.Errorf("sub-workflow call %d is %s, want %s", j, name, want)
-		}
-
-		if j == 0 {
-			continue
-		}
-
-		a, b := body(called[j-1]), body(name)
-		if a.weight()+b.weight() <= maxWeight/2 && len(a.takes)+len(b.takes) <= maxTakes/2 {
-			t.Errorf("workflows %s and %s weigh %d and %d and take %d and %d channels, so they would fit one", a.name, b.name, a.weight(), b.weight(), len(a.takes), len(b.takes))
-		}
-	}
+	return bodies[i], true
 }
 
 // workflowBodies lists the workflows of a project's main.nf and its
@@ -287,11 +348,9 @@ func planOf(main, dir string) []string {
 func checkWiring(t *testing.T, bodies []workflowBody) {
 	t.Helper()
 
-	takes, channels := map[string][]string{}, map[string]bool{}
+	channels := map[string]bool{}
 
 	for _, b := range bodies {
-		takes[b.name] = b.takes
-
 		for _, c := range b.takes {
 			channels[c] = true
 		}
@@ -304,13 +363,13 @@ func checkWiring(t *testing.T, bodies []workflowBody) {
 	}
 
 	for _, b := range bodies {
-		checkBody(t, b, takes, channels)
+		checkBody(t, b, bodies, channels)
 	}
 }
 
-// checkBody checks b's wiring against the takes of each workflow and the
-// project's channels.
-func checkBody(t *testing.T, b workflowBody, takes map[string][]string, channels map[string]bool) {
+// checkBody checks b's wiring against the takes of each workflow it calls
+// and the project's channels.
+func checkBody(t *testing.T, b workflowBody, bodies []workflowBody, channels map[string]bool) {
 	t.Helper()
 
 	defined := map[string]bool{}
@@ -327,8 +386,10 @@ func checkBody(t *testing.T, b workflowBody, takes map[string][]string, channels
 			}
 		}
 
-		if m := subCall.FindStringSubmatch(rhs); m != nil && m[2] != strings.Join(takes[m[1]], ", ") {
-			t.Errorf("%s: workflow %s calls %s(%s), which takes %v", b.file, b.name, m[1], m[2], takes[m[1]])
+		if m := call.FindStringSubmatch(l); m != nil {
+			if sub, ok := called(bodies, b, m[1]); ok && !slices.Equal(passed(m[2]), sub.channels()) {
+				t.Errorf("%s: workflow %s calls %s(%s), which takes %v", b.file, b.name, m[1], m[2], sub.channels())
+			}
 		}
 
 		defined[lhs] = true
@@ -341,9 +402,39 @@ func checkBody(t *testing.T, b workflowBody, takes map[string][]string, channels
 	}
 }
 
+// channels are the channels w takes: those it names of the lists it takes,
+// or its takes.
+func (w workflowBody) channels() []string {
+	var out []string
+
+	for _, l := range w.main {
+		if lhs, rhs := assignment(l); strings.HasPrefix(rhs, "takes") {
+			out = append(out, lhs)
+		}
+	}
+
+	if out == nil {
+		return w.takes
+	}
+
+	return out
+}
+
+// passed are the channels a call's arguments pass, lists of them too, by
+// their names in the workflow called.
+func passed(args string) []string {
+	names := strings.FieldsFunc(args, func(c rune) bool { return strings.ContainsRune("[], ", c) })
+
+	out := make([]string, len(names))
+	for i, name := range names {
+		out[i] = refOf(name).name
+	}
+
+	return out
+}
+
 var (
 	identifier = regexp.MustCompile(`^\w+$`)
-	subCall    = regexp.MustCompile(`^(W\d+)\((.*)\)$`)
 	quoted     = regexp.MustCompile(`'[^']*'|"[^"]*"`)
 	nameRead   = regexp.MustCompile(`(?:^|[^.\w])(\w+)`)
 )
@@ -374,7 +465,7 @@ func readNames(expr string) []string {
 
 var (
 	publishedNode = regexp.MustCompile(`PUBLISHED\(\w+, (\d+), `)
-	publishedSub  = regexp.MustCompile(`\b(W\d+)\.out\.` + publishedChannel)
+	publishedSub  = regexp.MustCompile(`\b(\w+)\.out\.` + publishedChannel)
 )
 
 // checkPublished checks that the n nodes the pipeline outs read each
@@ -384,16 +475,27 @@ var (
 func checkPublished(t *testing.T, bodies []workflowBody, n int) {
 	t.Helper()
 
-	nodes, mixed, emitted := map[string]int{}, map[string]int{}, map[string]bool{}
+	nodes := map[string]int{}
 
 	for _, b := range bodies {
-		emitted[b.name] = slices.Contains(b.emits, publishedChannel)
+		mixed := map[string]int{}
 
 		for _, l := range b.main {
-			if strings.HasPrefix(l, publishedChannel+" = channel.empty().mix(") {
-				checkMix(t, b, l, emitted[b.name])
+			if lhs, rhs := assignment(l); lhs == publishedChannel {
+				checkMix(t, b, rhs)
 				countMatches(nodes, publishedNode, l)
 				countMatches(mixed, publishedSub, l)
+			}
+		}
+
+		for _, l := range b.main {
+			m := call.FindStringSubmatch(l)
+			if m == nil {
+				continue
+			}
+
+			if sub, ok := called(bodies, b, m[1]); ok && slices.Contains(sub.emits, publishedChannel) != (mixed[m[1]] == 1) {
+				t.Errorf("%s: %s emits %v, and workflow %s mixes what it publishes %d times", b.file, m[1], sub.emits, b.name, mixed[m[1]])
 			}
 		}
 	}
@@ -402,28 +504,22 @@ func checkPublished(t *testing.T, bodies []workflowBody, n int) {
 		t.Errorf("%d nodes publish, some more than once (%v), want %d once each", len(nodes), nodes, n)
 	}
 
-	for name, e := range emitted {
-		if e != (mixed[name] == 1) {
-			t.Errorf("workflow %s emits published %t, and its caller mixes it %d times", name, e, mixed[name])
-		}
-	}
-
-	entry := slices.IndexFunc(bodies, func(b workflowBody) bool { return b.name == "{" })
+	entry := slices.IndexFunc(bodies, func(b workflowBody) bool { return b.name == entryName })
 	if entry < 0 || !slices.Contains(bodies[entry].main, "outs_in = "+publishedChannel+".toList().map { xs -> ordered(xs) }") {
 		t.Errorf("OUTS does not read the entry workflow's published mix")
 	}
 }
 
-// checkMix checks b's published statement l: a sub-workflow emits it, and
-// it mixes at most maxTakes sources at a time.
-func checkMix(t *testing.T, b workflowBody, l string, emitted bool) {
+// checkMix checks the sources b publishes, srcs: a sub-workflow emits
+// them, and it mixes at most maxTakes at a time.
+func checkMix(t *testing.T, b workflowBody, srcs string) {
 	t.Helper()
 
-	if b.name != "{" && !emitted {
+	if b.name != entryName && !slices.Contains(b.emits, publishedChannel) {
 		t.Errorf("%s: workflow %s mixes what it publishes but does not emit it", b.file, b.name)
 	}
 
-	for _, m := range strings.Split(l, ".mix(")[1:] {
+	for m := range strings.SplitSeq(srcs, ".mix(") {
 		if k := len(publishedNode.FindAllString(m, -1)) + len(publishedSub.FindAllString(m, -1)); k > maxTakes {
 			t.Errorf("%s: workflow %s mixes %d sources at once (max %d)", b.file, b.name, k, maxTakes)
 		}
@@ -468,8 +564,8 @@ func TestEmitBoundsEachNode(t *testing.T) {
 			edges += 3
 		}
 
-		if len(w.lines) > 7+edges {
-			t.Errorf("%s: %d lines for %d edges:\n%s", n.Fqid, len(w.lines), edges, strings.Join(w.lines, "\n"))
+		if lines := w.lines(); len(lines) > 7+edges {
+			t.Errorf("%s: %d lines for %d edges:\n%s", n.Fqid, len(lines), edges, strings.Join(lines, "\n"))
 		}
 	}
 }

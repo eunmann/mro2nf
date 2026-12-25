@@ -143,7 +143,7 @@ func TestGridSubmitsWhatTheConfigAsks(t *testing.T) {
 		"pbspro": {
 			// The -c equivalent docs/usage.md gives of mrp's --mempercore.
 			"pbspro", `process {
-    withName: 'N[0-9]+_.*' {
+    withName: 'STAGE.*' {
         cpus = { Math.max(meta.cpus, Math.ceil(meta.mem_gb / 0.5) as int) }
     }
 }
@@ -174,7 +174,7 @@ func TestGridSubmitsWhatTheConfigAsks(t *testing.T) {
 				kind := tc.stage
 				if process == "PLAN" || process == "OUTS" {
 					kind = tc.plain
-				} else if strings.HasSuffix(process, "_MN") {
+				} else if strings.HasSuffix(process, "_MAIN") {
 					kind = tc.chunk
 				}
 
@@ -223,7 +223,7 @@ func TestGridRoundsMemoryAsMrp(t *testing.T) {
 				}
 
 				want, info := tc.stage, `"memGB":2.3,`
-				if strings.HasSuffix(process, "_MN") {
+				if strings.HasSuffix(process, "_MAIN") {
 					want, info = tc.chunk, `"memGB":1.2,`
 				}
 
@@ -259,14 +259,14 @@ func TestGridRetriesALostJob(t *testing.T) {
 
 	proj := transpile(t, "diamond_min")
 
-	rows := runGrid(t, proj, "slurm", "", "N0_GEN")
+	rows := runGrid(t, proj, "slurm", "", "GEN_MAIN")
 	got := make([]string, len(rows))
 
 	for i, row := range rows {
 		got[i] = row[0] + " " + row[1]
 	}
 
-	want := []string{"PLAN COMPLETED", "N0_GEN (D.GEN) FAILED", "N0_GEN (D.GEN) COMPLETED", "N1_ADD (D.ADD) COMPLETED", "OUTS COMPLETED"}
+	want := []string{"PLAN COMPLETED", "GEN_MAIN (fork0) FAILED", "GEN_MAIN (fork0) COMPLETED", "ADD_MAIN (fork0) COMPLETED", "OUTS COMPLETED"}
 	if d := cmp.Diff(want, got); d != "" {
 		t.Errorf("attempts (-want +got):\n%s", d)
 	}

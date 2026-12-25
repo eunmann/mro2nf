@@ -133,3 +133,30 @@ const fromEntry = `pipeline FROM_ENTRY(
 }
 
 `
+
+// Outs is the pipeline OUTS_WIDE of n calls of INC, R<i>, each of whose
+// outputs it returns, as rs: a pipeline outs that reads n stages (#541).
+func Outs(n int) Pipeline {
+	var b strings.Builder
+
+	b.WriteString(declarations)
+	b.WriteString("pipeline OUTS_WIDE(\n    out int[] rs,\n)\n{\n")
+
+	p := Pipeline{Stages: n, Files: map[string]string{}}
+	rs := make([]string, n)
+
+	for i := range rs {
+		fmt.Fprintf(&b, "    call INC as R%d(\n        x = %d,\n    )\n\n", i, i)
+		rs[i] = fmt.Sprintf("R%d.y", i)
+		p.Rs = append(p.Rs, i+1)
+	}
+
+	fmt.Fprintf(&b, "    return (\n        rs = [%s],\n    )\n}\n\ncall OUTS_WIDE(\n)\n", strings.Join(rs, ", "))
+	p.Files["pipeline.mro"] = b.String()
+
+	for name, code := range stageCode() {
+		p.Files[filepath.Join("stages", name, "__init__.py")] = code
+	}
+
+	return p
+}

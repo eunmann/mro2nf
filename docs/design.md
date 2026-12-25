@@ -83,12 +83,24 @@ exchange, such as a fork whose count reads two stages, fail the transpile.
 - `stage.nf`, a fixed module ([`assets/stage.nf`](../internal/cgnf/assets/stage.nf)):
   the processes `STAGE`, `STAGE_SPLIT`, `STAGE_MAIN`, `STAGE_JOIN`, `OUTS`, and
   sub-workflows that wire one node (`GATE`, `READ`, `GATHER`, `CHUNKS`,
-  `JOIN`, …). Each node includes the processes under its own alias, so a
-  `withName:` selector names one stage.
-- `main.nf`: PLAN, a few lines per node, OUTS and the workflow outputs.
-  When a pipeline is too large for one JVM method (64 KiB) or call (255
-  arguments), [`scope.go`](../internal/cgnf/scope.go) cuts the nodes into
-  `subworkflows/W<j>.nf`.
+  `JOIN`, …). Each node includes the processes under its call's name and its
+  phase's.
+- `main.nf`: PLAN, a few lines per node of the entry pipeline, a call per
+  sub-pipeline, OUTS and the workflow outputs. `subworkflows/` holds a workflow
+  per sub-pipeline call, nested as the calls are.
+
+A process's fully qualified name, its workflows' and its own, is part of
+Nextflow's cache key, so it is a function of the Martian path alone
+([`names.go`](../internal/cgnf/names.go)): no node's position, no size and no
+other call may enter it, or an unrelated edit re-runs the stage. The JVM caps a
+workflow at 64 KiB of code and a call at 255 arguments, so a pipeline can
+outgrow one workflow ([`scope.go`](../internal/cgnf/scope.go)). Then its
+processes stay in it and only the wiring between them moves to workflows that
+hold no process ([`unwire.go`](../internal/cgnf/unwire.go)). A pipeline of
+hundreds of direct stage calls outgrows even that and is cut into parts, whose
+names do enter. More than 200 channels pass into a workflow as lists.
+The rest of the project:
+
 - `nextflow.config` and `conf/`: the profiles, the retry policy and the GPU
   rule ([`config.go`](../internal/cgnf/config.go)); `package.sh` for
   HealthOmics ([`healthomics.go`](../internal/cgnf/healthomics.go)).
@@ -150,7 +162,10 @@ and resources, the mro2nf build, its staged inputs and value records, and the
 launch parameters its script reads, carried in its `meta` input
 ([`gen.go`](../internal/cgnf/gen.go)). A changed entry value re-runs every
 task, as `mrp` refuses to resume a changed invocation. Every staged list is
-sorted by instance key or chunk name, never completion order.
+sorted by instance key or chunk name, never completion order. A stage process
+emits its small values as `env` outputs, not `eval` ones: Nextflow 26.04 keys a
+task on a number it gives each `eval` output by the modules loaded before it
+([nextflow#7572](https://github.com/nextflow-io/nextflow/issues/7572)).
 
 **Code drift.** A stage task compiles the call over the code at its
 transpile-time path. If its node's spec digest differs from PLAN's, the task

@@ -10,16 +10,43 @@ import (
 	"github.com/eunmann/mro2nf/internal/cg"
 )
 
-// wiring is a run of workflow statements: its lines, the stage module
+// wiring is a run of workflow statements: its steps, the stage module
 // aliases they call, and the channels they define and read, which tie it
 // to the runs before and after it.
 type wiring struct {
-	lines, incs []string
-	uses, defs  []string
+	steps      []step
+	incs       []string
+	uses, defs []string
+}
+
+// step is statements that call no process, or the statements that call one
+// process or sub-workflow, calls.
+type step struct {
+	lines []string
+	calls string
 }
 
 func (w *wiring) linef(format string, args ...any) {
-	w.lines = append(w.lines, fmt.Sprintf(format, args...))
+	if n := len(w.steps); n == 0 || w.steps[n-1].calls != "" {
+		w.steps = append(w.steps, step{})
+	}
+
+	last := &w.steps[len(w.steps)-1]
+	last.lines = append(last.lines, fmt.Sprintf(format, args...))
+}
+
+// run calls process with the channel in.
+func (w *wiring) run(process, in string) {
+	w.steps = append(w.steps, step{lines: []string{process + "(" + in + ")"}, calls: process})
+}
+
+func (w *wiring) lines() []string {
+	var out []string
+	for _, st := range w.steps {
+		out = append(out, st.lines...)
+	}
+
+	return out
 }
 
 // use is channel name, which w reads.
@@ -93,18 +120,19 @@ func (p *project) node(i int, n cg.TopoNode) (*wiring, error) {
 	p.gate(w, i, n, inst, meta, first)
 
 	run, fields := readAll(w, i, reads)
-	proc := alias(i, n.Fqid)
+	proc := stageProcess(n.Fqid)
 	in := p.input(w, n, run, fields)
 
 	sources := fmt.Sprintf("SOURCES(n%d)", i)
 	if n.Split {
 		splitTriad(w, i, proc, in)
-		proc += "_JN"
+		proc += joinPhase
 		sources = fmt.Sprintf("JOIN_SOURCES(j%d)", i)
 	} else {
+		proc += mainPhase
 		w.incs = append(w.incs, "STAGE as "+proc)
 		w.linef("n%d = %s", i, in)
-		w.linef("%s(n%d)", proc, i)
+		w.run(proc, fmt.Sprintf("n%d", i))
 	}
 
 	if holds := p.holdsAt(i); len(holds) > 0 {
@@ -520,11 +548,12 @@ func fieldsArg(fields []string) string {
 // each task staging the instance's inputs, which the chunks and the join
 // read joined to the split's outputs once, x<i>.
 func splitTriad(w *wiring, i int, proc, in string) {
-	w.incs = append(w.incs, fmt.Sprintf("STAGE_SPLIT as %[1]s_SP ; STAGE_MAIN as %[1]s_MN ; STAGE_JOIN as %[1]s_JN", proc))
+	split, chunk, join := proc+splitPhase, proc+mainPhase, proc+joinPhase
+	w.incs = append(w.incs, fmt.Sprintf("STAGE_SPLIT as %s ; STAGE_MAIN as %s ; STAGE_JOIN as %s", split, chunk, join))
 	w.linef("s%d = %s", i, in)
-	w.linef("%s_SP(s%d)", proc, i)
-	w.linef("x%[2]d = SPLITS(%[1]s_SP.out.split, s%[2]d)", proc, i)
-	w.linef("%[1]s_MN(CHUNKS(x%[2]d))", proc, i)
-	w.linef("j%[2]d = JOIN(x%[2]d, %[1]s_MN.out.chunk)", proc, i)
-	w.linef("%[1]s_JN(j%[2]d)", proc, i)
+	w.run(split, fmt.Sprintf("s%d", i))
+	w.linef("x%d = SPLITS(%s.out.split, s%d)", i, split, i)
+	w.run(chunk, fmt.Sprintf("CHUNKS(x%d)", i))
+	w.linef("j%d = JOIN(x%d, %s.out.chunk)", i, i, chunk)
+	w.run(join, fmt.Sprintf("j%d", i))
 }

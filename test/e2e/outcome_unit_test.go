@@ -264,9 +264,9 @@ func TestMrpOutcomeCaseValidate(t *testing.T) {
 // twice fails the case, whatever the allowlist, unless the run has a
 // transient failure of it to retry, and then a third attempt fails it.
 func TestOutcomeRulesNeedTheirEntries(t *testing.T) {
-	once := []string{"PLAN", "N0_RAISE (SR.RAISE)"}
-	retried := []string{"PLAN", "N0_RAISE (SR.RAISE)", "N0_RAISE (SR.RAISE)"}
-	thrice := []string{"PLAN", "N0_RAISE (SR.RAISE)", "N0_RAISE (SR.RAISE)", "N0_RAISE (SR.RAISE)"}
+	once := []string{"PLAN", "RAISE_MAIN (fork0)"}
+	retried := []string{"PLAN", "RAISE_MAIN (fork0)", "RAISE_MAIN (fork0)"}
+	thrice := []string{"PLAN", "RAISE_MAIN (fork0)", "RAISE_MAIN (fork0)", "RAISE_MAIN (fork0)"}
 	allow := mustAllowlist(t)
 
 	for retries, attempts := range [][]string{once, retried} {
@@ -283,8 +283,8 @@ func TestOutcomeRulesNeedTheirEntries(t *testing.T) {
 		want     string
 	}{
 		{"stage_entry_removed", allow.Without("failure-report-details"), once, 0, "reads only each failure's stage and kind"},
-		{"retried", allow, retried, 0, "retried N0_RAISE (SR.RAISE) more than 0 times"},
-		{"retried_twice", allow, thrice, 1, "retried N0_RAISE (SR.RAISE) more than 1 times"},
+		{"retried", allow, retried, 0, "retried RAISE_MAIN (fork0) more than 0 times"},
+		{"retried_twice", allow, thrice, 1, "retried RAISE_MAIN (fork0) more than 1 times"},
 	}
 
 	for _, c := range cases {

@@ -127,11 +127,11 @@ func TestCloudSimJoinPostsNoStagedFile(t *testing.T) {
 
 	dirs := taskDirs(t, proj)
 
-	if d := cmp.Diff([]string{shim.SkeletonFile, "data.json", "instance.json", "task.json"}, filesBelow(t, filepath.Join(dirs["N1_MAKE_SHARDS_JN"][0], "outs"))); d != "" {
+	if d := cmp.Diff([]string{shim.SkeletonFile, "data.json", "instance.json", "task.json"}, filesBelow(t, filepath.Join(dirs["MAKE_SHARDS_JOIN"][0], "outs"))); d != "" {
 		t.Errorf("the join's posted outs hold (-want +got):\n%s", d)
 	}
 
-	run := commandRun(t, dirs["N2_ASSEMBLE"][0])
+	run := commandRun(t, dirs["ASSEMBLE_MAIN"][0])
 	if n := strings.Count(run, "/chunkout/chnk"); n != 3 || !strings.Contains(run, " refs/3/f/L0000") {
 		t.Errorf("ASSEMBLE stages %d files from the chunks' work dirs, want each shard by reference:\n%s", n, run)
 	}
@@ -162,13 +162,13 @@ func TestCloudSimSplitEmitsNoStagedFile(t *testing.T) {
 
 	chunk := []string{shim.SkeletonFile, "chunk.json", "data.json"}
 	want := append(slices.Concat(chunk, chunk, chunk), "join.json", "resources.tsv")
-	if d := cmp.Diff(want, filesBelow(t, filepath.Join(dirs["N1_SUM_FWD_SP"][0], "chunks"))); d != "" {
+	if d := cmp.Diff(want, filesBelow(t, filepath.Join(dirs["SUM_FWD_SPLIT"][0], "chunks"))); d != "" {
 		t.Errorf("the split's chunks hold (-want +got):\n%s", d)
 	}
 
-	gen := filepath.Join(dirs["N0_GEN"][0], "outs", "data")
+	gen := filepath.Join(dirs["GEN_MAIN"][0], "outs", "data")
 
-	for _, task := range append(slices.Clone(dirs["N1_SUM_FWD_MN"]), dirs["N1_SUM_FWD_JN"]...) {
+	for _, task := range append(slices.Clone(dirs["SUM_FWD_MAIN"]), dirs["SUM_FWD_JOIN"]...) {
 		if run := commandRun(t, task); strings.Count(run, gen) != 1 || !strings.Contains(run, gen+" in/u1") || strings.Contains(run, " refs/") {
 			t.Errorf("%s stages GEN's file other than once, with GEN's output %s:\n%s", task, gen, run)
 		}
