@@ -863,8 +863,8 @@ func (p *pipestance) emptyDirAt(rel, dir string) (published, error) {
 
 // publishedAt is the entry at rel in the tree published from src: a file
 // a stage task wrote from where its task keeps it, and any other from its
-// copy below dir, external/<n>/, as Nextflow publishes only a file a task
-// wrote.
+// copy below dir, external/<n>/ (standIn), as Nextflow publishes only a file
+// a task wrote.
 func (p *pipestance) publishedAt(rel string, src placedSource, dir string) (published, error) {
 	if src.external == "" {
 		return published{Path: rel, Source: src.task}, nil
@@ -878,11 +878,41 @@ func (p *pipestance) publishedAt(rel string, src placedSource, dir string) (publ
 		return published{}, fmt.Errorf("publish outs/%s: %w", rel, err)
 	}
 
-	if err := shim.CopyTree(src.external, at); err != nil {
+	if err := p.standIn(src.external, at); err != nil {
 		return published{}, fmt.Errorf("publish outs/%s: %w", rel, err)
 	}
 
 	return published{Path: rel, Source: local, Local: true}, nil
+}
+
+// standIn copies the file or dir external, which no task wrote, to at, from
+// which the run publishes it. The run may publish over the paths external
+// lies at, reaches or lies above, such as an earlier run's output it was
+// given, and in any order, so at holds the bytes, not a link. Nor is a file
+// hard-linked, but one the task staged in its own dir: that changes the
+// file's change time, by which a stage of another run tells whether it wrote
+// the file (shim.Confinement.LeaveHostFiles).
+func (p *pipestance) standIn(external, at string) error {
+	task, err := filepath.EvalSymlinks(p.task)
+	if err != nil {
+		return fmt.Errorf("resolve %s: %w", p.task, err)
+	}
+
+	target, err := filepath.EvalSymlinks(external)
+	if err != nil {
+		return fmt.Errorf("resolve %s: %w", external, err)
+	}
+
+	place := shim.CopyBytes
+	if within(target, task) {
+		place = shim.CopyTree
+	}
+
+	if err := place(external, at); err != nil {
+		return fmt.Errorf("copy %s: %w", external, err)
+	}
+
+	return nil
 }
 
 // source is the source of the entry d at at, rel in outs/, and whether it

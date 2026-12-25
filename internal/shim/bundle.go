@@ -815,6 +815,11 @@ func CopyTree(src, dst string) error {
 	return walkTree(src, copyNode{dst: dst})
 }
 
+// CopyBytes copies src to dst as CopyTree does, but hard-links no file.
+func CopyBytes(src, dst string) error {
+	return walkTree(src, copyNode{dst: dst, pol: copyPolicy{copyOnly: true}})
+}
+
 // copyNode copies the path it visits to dst. While shape is non-nil, it
 // records the shape of the leaf it copies: each empty dir below it and each
 // link that reaches nothing, where a copy without one leaves it out.

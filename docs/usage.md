@@ -199,7 +199,9 @@ A run publishes only once every stage has finished, so a failed run publishes
 nothing, whichever stage failed. No run clears `results/`: after a failed
 run it still holds the last successful run's outputs, and after a successful
 one also any file only an earlier run published. Trust it only when
-`nextflow run` exits 0, or give each run its own `-output-dir <dir>`.
+`nextflow run` exits 0, or give each run its own `-output-dir <dir>`. A run may
+take a file there as an input: the run replaces the file only by an output of its
+name, or of a directory's it is in, once every stage has finished.
 
 `-output-dir <dir>`, or `outputDir = '<dir>'` in a `-c` config, publishes
 elsewhere, an `s3://` prefix included.

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/eunmann/mro2nf/internal/fileio"
@@ -577,6 +578,56 @@ call P(d = "`+given+`",)
 	err := r.g.WriteOuts(OutsSpec{Work: "work", Manifest: "publish.json", OutsJSON: "pipeline_outs.json"})
 	if want := "outs/d/gone is a link that reaches nothing"; !errors.Is(err, errUnpublished) || !strings.Contains(err.Error(), want) {
 		t.Errorf("pipeline outs publishing a given dangling link: %v, want %v saying %q", err, errUnpublished, want)
+	}
+}
+
+// TestWriteOutsHoldsHostFilesBytes: OUTS copies a file no task wrote by its
+// bytes, so what the run publishes stays right whatever it publishes over the
+// file, one a given dir's link leads to included; and it leaves the file
+// without a new link, which would change its change time, by which another
+// run's stage tells what it wrote (shim.Confinement.LeaveHostFiles).
+func TestWriteOutsHoldsHostFilesBytes(t *testing.T) {
+	given := t.TempDir()
+	file, inner, linked := filepath.Join(given, "in.txt"), filepath.Join(given, "ref", "genome.fa"), filepath.Join(t.TempDir(), "linked.txt")
+
+	for _, p := range []string{file, inner, linked} {
+		writeFileOf(t, p, "given")
+	}
+
+	if err := os.Symlink(linked, filepath.Join(given, "ref", "link.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	r := newRun(t, `pipeline P(in file f, in path d, out file f, out path d,)
+{
+    return (f = self.f, d = self.d,)
+}
+call P(f = "`+file+`", d = "`+filepath.Dir(inner)+`",)
+`)
+
+	t.Chdir(t.TempDir())
+
+	if err := r.g.WriteOuts(OutsSpec{Work: "work", Manifest: "publish.json", OutsJSON: "pipeline_outs.json"}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, p := range []string{file, inner, linked} {
+		info, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if st, ok := info.Sys().(*syscall.Stat_t); !ok || st.Nlink != 1 {
+			t.Errorf("%s has %d links after OUTS, want the one it had", p, st.Nlink)
+		}
+
+		writeFileOf(t, p, "replaced")
+	}
+
+	publishManifest(t, "publish.json", "results", func(src string) string { return src })
+
+	if d := cmp.Diff(map[string]string{"f": "given", "d/genome.fa": "given", "d/link.txt": "given"}, publishedFiles(t, "results")); d != "" {
+		t.Errorf("published tree (-want +got):\n%s", d)
 	}
 }
 
