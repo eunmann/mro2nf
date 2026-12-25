@@ -1,0 +1,140 @@
+# Map calls over a sub-pipeline of which the invocation leaves no stage forked
+# on the call: ROW's inner map call over a sub-pipeline has no fork in any
+# outer fork (EMPTY, a map) or is disabled (OFF), so the compiler prunes ONE's
+# stage, and what TOTAL and JOIN read is the same at every outer fork. mrp runs
+# each once, for all of them. DEEP's rows of rows are empty.
+filetype txt;
+
+stage SQ(
+    in  int x,
+    out int y,
+    out txt f,
+    src py  "stages/sq",
+)
+
+stage TOTAL(
+    in  int[] ys,
+    out int   s,
+    src py    "stages/total",
+)
+
+stage JOIN(
+    in  txt[] fs,
+    out txt   f,
+    src py    "stages/join",
+)
+
+pipeline ONE(
+    in  int x,
+    out int y,
+    out txt f,
+)
+{
+    call SQ(
+        x = self.x,
+    )
+
+    return (
+        y = SQ.y,
+        f = SQ.f,
+    )
+}
+
+pipeline ROW(
+    in  int[] xs,
+    in  bool  skip,
+    out int[] ys,
+    out int   s,
+    out txt   f,
+)
+{
+    map call ONE(
+        x = split self.xs,
+    ) using (
+        disabled = self.skip,
+    )
+
+    call TOTAL(
+        ys = ONE.y,
+    )
+
+    call JOIN(
+        fs = ONE.f,
+    )
+
+    return (
+        ys = ONE.y,
+        s  = TOTAL.s,
+        f  = JOIN.f,
+    )
+}
+
+pipeline GROUP(
+    in  int[][] xss,
+    out int[]   ss,
+    out int     s,
+)
+{
+    map call ROW(
+        xs   = split self.xss,
+        skip = false,
+    )
+
+    call TOTAL(
+        ys = ROW.s,
+    )
+
+    return (
+        ss = ROW.s,
+        s  = TOTAL.s,
+    )
+}
+
+pipeline TOP(
+    in  map<int[]> empty,
+    in  int[][]    rows,
+    in  bool       skip,
+    in  int[][][]  deep,
+    out map<int[]> empty_ys,
+    out map<int>   empty_s,
+    out map<txt>   empty_f,
+    out int[][]    off_ys,
+    out int[]      off_s,
+    out int[][]    deep_ss,
+    out int[]      deep_s,
+)
+{
+    map call ROW as EMPTY(
+        xs   = split self.empty,
+        skip = false,
+    )
+
+    map call ROW as OFF(
+        xs   = split self.rows,
+        skip = self.skip,
+    )
+
+    map call GROUP as DEEP(
+        xss = split self.deep,
+    )
+
+    return (
+        empty_ys = EMPTY.ys,
+        empty_s  = EMPTY.s,
+        empty_f  = EMPTY.f,
+        off_ys   = OFF.ys,
+        off_s    = OFF.s,
+        deep_ss  = DEEP.ss,
+        deep_s   = DEEP.s,
+    )
+}
+
+call TOP(
+    empty = {
+        "a": [],
+        "b": [],
+    },
+    rows  = [[1], [2, 3]],
+    skip  = true,
+    deep  = [[], []],
+)

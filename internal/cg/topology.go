@@ -159,6 +159,10 @@ func (g *Graph) Topology() (Topology, error) {
 	t := Topology{}
 
 	for _, fqid := range slices.Sorted(maps.Keys(g.roots)) {
+		if g.idle[fqid] {
+			continue
+		}
+
 		r, err := g.topoRoot(g.roots[fqid])
 		if err != nil {
 			return Topology{}, err

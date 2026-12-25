@@ -849,6 +849,9 @@ var mrpDiffCases = []mrpDiffCase{
 	// #676 (gen-diff seed 135169235121245): a mapped sub-pipeline no stage
 	// is rooted on, over a source a stage's out gates.
 	{name: "gated_unforked_pipeline"},
+	// Mapped sub-pipelines of which the invocation leaves no stage forked on
+	// the call, each stage's one job serving every fork.
+	{name: "pruned_map_pipe"},
 	// #565: a top-level map call's outs are its pipeline's per fork, each
 	// fork's files published under outs/<fork key>/.
 	// TestMrpDiffSplitEntryOverride launches it with other split values.

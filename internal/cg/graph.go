@@ -40,6 +40,8 @@ type Graph struct {
 	stages   map[string]*syntax.CallGraphStage
 	roots    map[string]*syntax.CallGraphStage
 	outer    map[string]syntax.ForkRootList
+	// idle are the roots no stage node is forked on (addIdleRoots).
+	idle map[string]bool
 	// splitRoots are the fork roots by their own split, which two
 	// instances of one sub-pipeline, sharing their calls, do not share.
 	splitRoots map[*syntax.SplitExp]*syntax.CallGraphStage
@@ -120,6 +122,7 @@ func graphOf(ast *syntax.Ast, name string, mroPaths []string) (*Graph, error) {
 		stages:   map[string]*syntax.CallGraphStage{},
 		roots:    map[string]*syntax.CallGraphStage{},
 		outer:    map[string]syntax.ForkRootList{},
+		idle:     map[string]bool{},
 
 		splitRoots: map[*syntax.SplitExp]*syntax.CallGraphStage{},
 		counts:     map[*syntax.SplitExp]rootCount{},
@@ -149,6 +152,7 @@ func graphOf(ast *syntax.Ast, name string, mroPaths []string) (*Graph, error) {
 	}
 
 	g.addCountedRoots()
+	g.addIdleRoots()
 
 	g.rowFed = g.indexRowFed()
 	g.partnered = g.indexPartners()
