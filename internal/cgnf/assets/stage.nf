@@ -312,17 +312,16 @@ def resources(Path table) {
 }
 
 // requested is the memory a stage task asks its executor for. A job granted
-// from a local pool takes its grant. Elsewhere it is what mrp's cluster job
-// managers put in a job's template (core/jobmanager_remote.go:197, :237):
-// whole GB, rounded up, of vmem_gb where the jobmode sets mem_is_vmem and it
-// is the larger (jobmanagers/config.json), and on LSF whole MB. HealthOmics
-// gives a task whole GiB too, but rounds a fraction down, and refuses 0. The
-// job sees what it was granted, whatever its task asks for.
+// from a local pool takes its grant, whole MB, as Groovy prints a small
+// number of GB with an exponent, which Nextflow refuses. Elsewhere it is what
+// mrp's cluster job managers put in a job's template
+// (core/jobmanager_remote.go:197, :237): whole GB, rounded up, of vmem_gb
+// where the jobmode sets mem_is_vmem and it is the larger
+// (jobmanagers/config.json), and on LSF whole MB. HealthOmics gives a task
+// whole GiB too, but rounds a fraction down, and refuses 0. The job sees what
+// it was granted, whatever its task asks for.
 def requested(task, Map meta) {
-    if (meta.run.local_jobs) {
-        return "${meta.mem_gb} GB"
-    }
-    if (task.executor == 'lsf') {
+    if (meta.run.local_jobs || task.executor == 'lsf') {
         return "${Math.ceil(meta.mem_gb * 1024) as long} MB"
     }
     def gb = (task.executor in ['sge', 'pbs', 'pbspro']) ? Math.max(meta.mem_gb, meta.vmem_gb) : meta.mem_gb

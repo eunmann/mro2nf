@@ -1,7 +1,8 @@
 # Fractional memory requests (#243): each stage reports the memory it was given
 # through both martian.get_memory_allocation() (_jobinfo) and args.__mem_gb /
 # __vmem_gb (_args). mrp passes 1.5 GB as 1.5 and rounds 0.3 GB up to whole MiB
-# only; a split's per-chunk and join __mem_gb of 0.5 reach main and join as 0.5.
+# only, 1 MiB being the least; a split's per-chunk and join __mem_gb of 0.5
+# reach main and join as 0.5.
 stage MEM(
     in  int   x,
     out float m,
@@ -20,6 +21,16 @@ stage SMALL(
     src py    "stages/mem",
 ) using (
     mem_gb = 0.3,
+)
+
+stage LEAST(
+    in  int   x,
+    out float m,
+    out float am,
+    out float avm,
+    src py    "stages/mem",
+) using (
+    mem_gb = 0.0005,
 )
 
 stage CHUNKED(
@@ -45,6 +56,7 @@ pipeline FRAC_MEM(
     out float   small_m,
     out float   small_am,
     out float   small_avm,
+    out float   least_m,
     out float[] chunk_m,
     out float[] chunk_am,
     out float   join_m,
@@ -59,6 +71,10 @@ pipeline FRAC_MEM(
         x = self.x,
     )
 
+    call LEAST(
+        x = self.x,
+    )
+
     call CHUNKED(
         x = self.x,
     )
@@ -70,6 +86,7 @@ pipeline FRAC_MEM(
         small_m   = SMALL.m,
         small_am  = SMALL.am,
         small_avm = SMALL.avm,
+        least_m   = LEAST.m,
         chunk_m   = CHUNKED.cm,
         chunk_am  = CHUNKED.cam,
         join_m    = CHUNKED.jm,
