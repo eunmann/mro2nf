@@ -885,13 +885,24 @@ func (t Topology) withVariant(v Topology) Topology {
 		}
 
 		n := &t.Nodes[x]
-		n.Reads = mergeReads(n.Reads, vn.Reads, sh)
+		n.Reads = mergeReads(n.Reads, t.posted(vn.Reads), sh)
 		n.Collapsible = n.Collapsible || (len(vn.Roots) < len(n.Roots) && subset(n.Roots, vn.Roots))
 	}
 
-	t.Outs = mergeReads(t.Outs, v.Outs, sh)
+	t.Outs = mergeReads(t.Outs, t.posted(v.Outs), sh)
 
 	return t
+}
+
+// posted is reads, of another invocation, less those of the counts of a root
+// whose forks no stage posts in t: t does not cover an invocation in which
+// one does.
+func (t Topology) posted(reads []Read) []Read {
+	return slices.DeleteFunc(slices.Clone(reads), func(r Read) bool {
+		root, ok := CountRoot(r.Node)
+
+		return ok && !slices.ContainsFunc(t.Roots, func(x TopoRoot) bool { return x.Fqid == root && len(x.Producers) > 0 })
+	})
 }
 
 // mergeReads is have with each item want reads that it does not cover
