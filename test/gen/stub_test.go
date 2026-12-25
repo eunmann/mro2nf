@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -239,6 +240,53 @@ func setSpecSeed(t *testing.T, stageDir string, seed uint64) {
 
 	if err := writeStub(stageDir, spec); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestStubSharesLengths checks the collections of two stages of one Lengths,
+// and their rows, agree in length and keys whatever the stages receive.
+func TestStubSharesLengths(t *testing.T) {
+	draw := func(name string, arg float64) (map[string]int, string) {
+		p := stubProgram()
+		st := p.Stages[0]
+		st.Name, st.Split, st.Lengths = name, false, "L0"
+		st.Out = []Param{{Name: "a", Type: Type{Base: "S0", Arr: 2}}, {Name: "m", Type: Type{Base: "S0", Map: 2}}}
+		p.Pipelines[0].Calls[0].Callee = name
+
+		out, _ := newStubRunner(t, p).run("main", map[string]any{"i0": nil, "i1": []any{arg}})
+
+		var o struct {
+			A [][]any          `json:"a"`
+			M map[string][]any `json:"m"`
+		}
+
+		decodeInto(t, out, &o)
+
+		if len(o.A) == 0 || len(o.M) == 0 {
+			t.Errorf("%s drew an empty outer collection: %s", name, out)
+		}
+
+		lens := map[string]int{}
+		for i, row := range o.A {
+			lens[strconv.Itoa(i)] = len(row)
+		}
+
+		for k, row := range o.M {
+			lens["key "+k] = len(row)
+		}
+
+		return lens, out
+	}
+
+	a, aOut := draw("ST0", 0)
+	b, bOut := draw("ST1", 1)
+
+	if d := cmp.Diff(a, b); d != "" {
+		t.Errorf("the rows' lengths differ (-ST0 +ST1):\n%s", d)
+	}
+
+	if aOut == bOut {
+		t.Errorf("two stages of other inputs drew the same values: %s", aOut)
 	}
 }
 

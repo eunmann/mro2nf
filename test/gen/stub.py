@@ -237,6 +237,18 @@ class Maker(object):
             return {k: self.value((base, dim - 1, 0)) for k in keys_for(base, keys)}
         return self.scalar(base, preset)
 
+    def rows(self, t, at=""):
+        """A collection whose lengths and keys the spec's lengths alone give."""
+        base, arr, dim = t
+        if not (arr or dim):
+            return self.scalar(base, None)
+        r = Rng("%s/%s" % (SPEC["lengths"], at))
+        n = r.below(3) if at else 1 + r.below(3)
+        if arr:
+            return [self.rows((base, arr - 1, dim), "%s/%d" % (at, i)) for i in range(n)]
+        keys = sorted(keys_for(base, KEYS), key=lambda k: r.below(1 << 30))[:n]
+        return {k: self.rows((base, dim - 1, 0), "%s/%d" % (at, i)) for i, k in enumerate(keys)}
+
     def scalar(self, base, preset):
         if base == "int":
             return self.r.pick(INTS)
@@ -273,6 +285,8 @@ def fill(outs, params, seen, h):
     for name, t in params:
         if name == "seen":
             setattr(outs, name, seen)
+        elif SPEC.get("lengths") and any(ptype(t)[1:]):
+            setattr(outs, name, maker.rows(ptype(t)))
         else:
             setattr(outs, name, maker.value(ptype(t), current.get(name), top=True))
 
