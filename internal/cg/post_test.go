@@ -561,6 +561,23 @@ func TestSplitOfABareReference(t *testing.T) {
 	}
 }
 
+// TestReadOfAGatedChain: a stage that gathers SUM's forks, which come from
+// what KEEP's return, reads the count of KEEP's too, by which mrp numbers
+// SUM's where a gate disables both.
+func TestReadOfAGatedChain(t *testing.T) {
+	g := loadFixture(t, "gated_row_chain").g
+
+	st, err := g.Stage("GATED_ROW_CHAIN.READ")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	keep := CountNode("GATED_ROW_CHAIN.ROW.KEEP")
+	if reads := g.nodeReads(st); !slices.ContainsFunc(reads, func(r Read) bool { return r.Node == keep }) {
+		t.Errorf("READ reads no %s: %+v", keep, reads)
+	}
+}
+
 // TestPostOfAGatedSiblingRow: of a call a gate can disable, each instance of
 // the mapped stage whose outs are its rows writes the forks of its own row
 // alone, each row's by one instance; and a fork the gate leaves on fails

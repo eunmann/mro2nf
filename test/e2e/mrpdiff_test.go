@@ -736,6 +736,7 @@ var mrpDiffCases = []mrpDiffCase{
 	{name: "gated_sibling_rows", cloud: true, unresolved: []string{
 		"GATED_SIBLING_ROWS.ROW.USE", "GATED_SIBLING_ROWS.KEYED_ROW.USE", "GATED_SIBLING_ROWS.WHOLE.USE",
 	}},
+	{name: "gated_row_chain", cloud: true, unresolved: []string{"GATED_ROW_CHAIN.ROW.SUM"}},
 	// Readers of a struct output's members beside readers of the whole, each
 	// staging the files its members hold; and forks that read one output at
 	// their own index and others at every one.

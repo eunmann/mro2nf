@@ -21,6 +21,7 @@ func standInSkipped() map[string]string {
 			"(map filtering an array); its literal is TestMrpDiff's",
 		"gated_split_source": "mrp runs it only with GATE on, which a stand-in holds off (TestSplitOfABareReference)",
 		"gated_sibling_rows": "mrp runs it only with GATE on, which a stand-in holds off (TestPostOfAGatedSiblingRow)",
+		"gated_row_chain":    "mrp runs it only with GATE on, which a stand-in holds off (TestReadOfAGatedChain)",
 	}
 }
 

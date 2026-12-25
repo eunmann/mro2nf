@@ -175,13 +175,16 @@ func (w *bindingWalk) merge(x *syntax.MergeExp, t syntax.Type, ctx []splitCtx) {
 // roots split. Of the collection the forks come from it reads the forks'
 // count alone, where a post writes it (countedBy).
 func (w *bindingWalk) countReads(x *syntax.MergeExp, ctx []splitCtx) {
-	root, ok := w.g.mergeCounted(x, w.reader.forkRoots())
-	if !ok {
-		return
+	if root, ok := w.g.mergeCounted(x, w.reader.forkRoots()); ok {
+		w.rootReads(root, mergeConstraint(x), ctx)
 	}
+}
 
-	constraint := mergeConstraint(x)
-
+// rootReads is countReads of root's forks at the indices constraint fixes.
+// Where another map call gathers the collection they come from, it visits
+// what counting that call's forks reads too, which number them where a gate
+// disables both and neither posts any.
+func (w *bindingWalk) rootReads(root *syntax.CallGraphStage, constraint *syntax.RefExp, ctx []splitCtx) {
 	fixed := map[*syntax.CallStm]syntax.CollectionIndex{}
 	if constraint != nil {
 		maps.Copy(fixed, constraint.Forks)
@@ -193,29 +196,41 @@ func (w *bindingWalk) countReads(x *syntax.MergeExp, ctx []splitCtx) {
 			continue
 		}
 
-		at := *r.ref
-		at.Forks = maps.Clone(r.ref.Forks)
-
-		if at.Forks == nil {
-			at.Forks = map[*syntax.CallStm]syntax.CollectionIndex{}
-		}
-
-		if constraint != nil {
-			for c, ix := range constraint.Forks {
-				if ix != nil && ix.IndexSource() == nil {
-					if was, ok := at.Forks[c]; !ok || was == nil || was.IndexSource() != nil {
-						at.Forks[c] = ix
-					}
-				}
-			}
-		}
+		at := constrained(r.ref, fixed)
 
 		if own, ok := w.g.countedBy(root, r); ok && w.count != nil {
-			w.count(own, &at, in)
+			w.count(own, at, in)
 		} else {
-			w.visit(readRef{exp: &at}, in)
+			w.visit(readRef{exp: at}, in)
+
+			if by := w.g.forksAs(root.Split(), r.ref); !r.gate && by != nil {
+				w.rootReads(by, constraint, in)
+			}
 		}
 	}
+}
+
+// constrained is ref at the indices fixed names of the calls it is at every
+// fork of.
+func constrained(ref *syntax.RefExp, fixed map[*syntax.CallStm]syntax.CollectionIndex) *syntax.RefExp {
+	at := *ref
+	at.Forks = maps.Clone(ref.Forks)
+
+	if at.Forks == nil {
+		at.Forks = map[*syntax.CallStm]syntax.CollectionIndex{}
+	}
+
+	for c, ix := range fixed {
+		if ix == nil || ix.IndexSource() != nil {
+			continue
+		}
+
+		if was := at.Forks[c]; was == nil || was.IndexSource() != nil {
+			at.Forks[c] = ix
+		}
+	}
+
+	return &at
 }
 
 // within is ctx and the elements at that the reader's roots split, and

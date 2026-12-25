@@ -512,8 +512,18 @@ func (w *countWalk) ref(ref *syntax.RefExp) fixing {
 // getUnmatchedForkParts). It is nil for any other reference, and where sp
 // splits those outs itself, whose elements their stage's instances post.
 func (g *Graph) gathered(sp *syntax.SplitExp, ref *syntax.RefExp) *syntax.CallGraphStage {
+	if slices.Contains(refIDs(ungated(sp.Value)), ref.Id) {
+		return nil
+	}
+
+	return g.forksAs(sp, ref)
+}
+
+// forksAs is gathered, sp's split of those outs itself included: mrp
+// counts its forks as the call's too.
+func (g *Graph) forksAs(sp *syntax.SplitExp, ref *syntax.RefExp) *syntax.CallGraphStage {
 	st, ok := g.stages[ref.Id]
-	if !ok || slices.Contains(refIDs(ungated(sp.Value)), ref.Id) {
+	if !ok {
 		return nil
 	}
 
