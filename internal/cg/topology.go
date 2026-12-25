@@ -150,7 +150,8 @@ type TopoRoot struct {
 func (r TopoRoot) planned() bool { return len(r.Producers) == 0 || r.Entry }
 
 // Topology is the topology of an invocation to run, g: its wiring, failing
-// also on a root of stage-fed forks mrp loses the outs of (resolvable).
+// also on a root of stage-fed forks mrp loses the outs of (resolvable) or
+// cannot expand (kindless), and on one another call leaves no fork (emptied).
 func (g *Graph) Topology() (Topology, error) {
 	t, err := g.wiring()
 	if err != nil {
@@ -159,6 +160,10 @@ func (g *Graph) Topology() (Topology, error) {
 
 	for _, r := range t.Roots {
 		root := g.roots[r.Fqid]
+		if err := g.emptied(root); err != nil {
+			return Topology{}, err
+		}
+
 		if len(g.rootCount(root).stages) == 0 {
 			continue
 		}
