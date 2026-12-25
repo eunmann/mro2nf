@@ -143,6 +143,24 @@
       "evidence": ["TestMrpDiff/res_pool", "TestLocalGrant", "TestPlanGrantsFromThePool"]
     },
     {
+      "id": "unseen-output-path",
+      "kind": "outcome",
+      "feature": "a file output that names nothing the task sees, on a container profile or under `--mro2nf_confine`",
+      "summary": "mrp publishes null for a file output that names nothing. So does mro2nf where the task sees that no file is there: in its own work dir, below a root of `--mro2nf_input_roots` or the S3 mount, in what an input holds, or at a path an upstream stage declared and never wrote. Any other absolute path that names nothing, a file the stage deleted from `/tmp` included, fails the task on the container profiles and under `--mro2nf_confine`, naming the param.",
+      "justification": "A container sees only what its task stages and what is mounted, so the path may name a file of the host, such as one read from a config CSV. mro2nf cannot tell that from a file never written, and publishing null for it would lose the file while the run reports success ([Files a stage names but did not write](usage.md#files-a-stage-names-but-did-not-write)).",
+      "evidence": ["TestMrpDiffFailureParity/unseen_output_path", "TestUnwrittenLeaves", "TestDockerInputRoots", "TestRemovingAnOutcomeEntryFailsItsCase"],
+      "outcome": {"failed": true, "failures": [{"kind": "error", "stage": "GONE"}]}
+    },
+    {
+      "id": "path-carried-as-text",
+      "kind": "outcome",
+      "feature": "a file's path a stage passes on as a string",
+      "summary": "A stage that was given another stage's file path as a `string` and returns it as one, for a third stage or the pipeline outs to read as a file, works under mrp, whose pipestance keeps the file at that path. Under mro2nf it works where the first stage's work dir outlives it, and fails the stage that passes the path on, naming it, where the first ran in a scratch dir, as tasks do on isolated executors.",
+      "justification": "The first stage's output is a string that no reader takes as a file, so nothing stages the file, and the scratch dir ends with its task. The transpiler cannot tell such a string from any other, as the stage in between is code that may return anything, and staging every string that names a file would upload files no reader opens. Declaring the output a file type at each stage carries the file ([Paths written into text](usage.md#paths-written-into-text)).",
+      "evidence": ["TestMrpDiffFailureParity/path_carried_as_text", "TestMrpDiffPathCarriedAsText", "TestUnwrittenLeaves", "TestRemovingAnOutcomeEntryFailsItsCase"],
+      "outcome": {"failed": true, "failures": [{"kind": "error", "stage": ""}]}
+    },
+    {
       "id": "volatile-no-vdr",
       "kind": "mechanism",
       "feature": "`(volatile)` / `volatile = strict`",

@@ -27,12 +27,21 @@ func (e confineEnv) leaveHost(t *testing.T, strict bool, start time.Time) *Confi
 	return conf.LeaveHostFiles(start)
 }
 
+// writeOut writes an output "out" holding value as the bundle dir.
+func writeOut(t *testing.T, dir string, conf *Confinement, value string) error {
+	t.Helper()
+
+	_, err := WriteItem(dir, map[string]any{"out": value}, typestest.Fields(t, "out path"), types.NewTable(syntax.NewTypeLookup()), Opts{Confine: conf}, Staged{})
+
+	return err
+}
+
 // written is what WriteItem stores of an output "out" holding value.
 func written(t *testing.T, conf *Confinement, value string) (string, error) {
 	t.Helper()
 
 	bundle := t.TempDir()
-	if _, err := WriteItem(bundle, map[string]any{"out": value}, typestest.Fields(t, "out path"), types.NewTable(syntax.NewTypeLookup()), Opts{Confine: conf}, Staged{}); err != nil {
+	if err := writeOut(t, bundle, conf, value); err != nil {
 		return "", err
 	}
 
@@ -111,6 +120,35 @@ func TestHostFilesStayThroughOldLinksOnly(t *testing.T) {
 		if got, err := conf.leaves(value); err != nil || got != stays {
 			t.Errorf("%s stays its path: %t (%v), want %t", value, got, err, stays)
 		}
+	}
+}
+
+// TestHostDirChangedDeepInside: a host dir a job wrote deep inside of is
+// copied, though its own change time is old, and one no job touched stays.
+func TestHostDirChangedDeepInside(t *testing.T) {
+	e := newConfineEnv(t)
+	deep := filepath.Join(e.hostDir, "a", "b")
+	mkdirs(t, deep)
+
+	time.Sleep(20 * time.Millisecond)
+
+	start := time.Now()
+
+	conf := e.leaveHost(t, false, start)
+	conf.shared = start
+
+	if stays, err := conf.leaves(e.hostDir); err != nil || !stays {
+		t.Errorf("an old host dir stays its path: %t (%v), want true", stays, err)
+	}
+
+	time.Sleep(20 * time.Millisecond)
+	writeTestFile(t, filepath.Join(deep, "new.txt"), "new")
+
+	conf = e.leaveHost(t, false, start)
+	conf.shared = start
+
+	if stays, err := conf.leaves(e.hostDir); err != nil || stays {
+		t.Errorf("a host dir the job wrote in stays its path: %t (%v), want false", stays, err)
 	}
 }
 

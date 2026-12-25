@@ -198,9 +198,18 @@ func TestLeafOriginIsWhereTheTaskWroteIt(t *testing.T) {
 // TestLeafOriginRecordsHowMrpPublishesIt guards #485: a stage output that is
 // a symlink, a host file outside the task and a file the run was given are
 // linked into outs/ by mrp at every output that reaches them, a stage's own
-// file is moved there once, and a bundle that forwards a leaf keeps how.
+// file is moved there once, as is another stage's named by its path, and a
+// bundle that forwards a leaf keeps how.
 func TestLeafOriginRecordsHowMrpPublishesIt(t *testing.T) {
 	dir := t.TempDir()
+	run := filepath.Join(dir, "run")
+	other := writeSelfNamed(t, filepath.Join(run, "ab", "main", "files", "other.txt"))
+
+	roots, err := shim.Roots{}.Except(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	work := filepath.Join(dir, "work")
 	files := filepath.Join(work, "main", "files")
 	host := writeSelfNamed(t, filepath.Join(dir, "host", "ref.txt"))
@@ -211,14 +220,14 @@ func TestLeafOriginRecordsHowMrpPublishesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	conf, err := shim.ConfineStage(work, "main", false, shim.Roots{})
+	conf, err := shim.ConfineStage(work, "main", false, roots)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	params := typestest.Fields(t, "own txt", "link txt", "host txt")
+	params := typestest.Fields(t, "own txt", "link txt", "host txt", "other txt")
 	outs := filepath.Join(work, "outs")
-	writeBundle(t, outs, map[string]any{"own": own, "link": link, "host": host}, params, shim.Opts{Confine: conf})
+	writeBundle(t, outs, map[string]any{"own": own, "link": link, "host": host, "other": other}, params, shim.Opts{Confine: conf})
 
 	given := filepath.Join(dir, "given")
 	writeBundle(t, given, map[string]any{"own": host}, params[:1], shim.Opts{})
@@ -226,7 +235,7 @@ func TestLeafOriginRecordsHowMrpPublishesIt(t *testing.T) {
 	forwarded := filepath.Join(dir, "forwarded")
 	writeBundle(t, forwarded, readPayload(t, stageBundle(t, outs, filepath.Join(dir, "in"))), params, shim.Opts{})
 
-	want := map[string]shim.Origin{"own": {Path: own}, "link": {Path: link, Linked: true}, "host": {Path: host, Linked: true}}
+	want := map[string]shim.Origin{"own": {Path: own}, "link": {Path: link, Linked: true}, "host": {Path: host, Linked: true}, "other": {Path: other}}
 
 	for _, bundle := range []string{outs, forwarded} {
 		if d := cmp.Diff(want, leafOrigins(t, bundle)); d != "" {

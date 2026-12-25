@@ -33,3 +33,4 @@ def main(args, outs):
     outs.recs = [rec("r%d" % i) for i in range(args.n)]
     outs.keyed = {"k%d" % i: rec("k%d" % i) for i in range(args.n)}
     outs.plain = write("plain.txt", "plain")
+    outs.pairs = [{"typed": write("typed%d.txt" % i, "typed %d" % i), "token": write("tok%d.txt" % i, "token %d" % i)} for i in range(2)]

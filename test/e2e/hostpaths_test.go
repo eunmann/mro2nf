@@ -161,7 +161,8 @@ def join(args, outs, chunk_defs, chunk_outs):
 func hostPathsFixture(t *testing.T, outside bool) (string, string) {
 	t.Helper()
 
-	dir, in := filepath.Join(t.TempDir(), "code"), filepath.Join(t.TempDir(), "inputs")
+	// The inputs' name holds what a shell would act on unquoted.
+	dir, in := filepath.Join(t.TempDir(), "code"), filepath.Join(t.TempDir(), "R&D (in);exit 3 #")
 
 	for path, body := range map[string]string{
 		filepath.Join(in, "ref", "genome.fa"):                     "genome",
@@ -267,9 +268,10 @@ func assertOnlyOutsHolds(t *testing.T, proj string, names ...string) {
 }
 
 // TestDockerInputRoots: a container's stage that returns a path outside its
-// task fails, naming the param that lets it; --mro2nf_input_roots mounts the
-// dir into every container and the path stays the path, with no copy; and a
-// root no container sees fails PLAN.
+// task fails, naming the param that lets it, whether or not its container
+// sees the path; --mro2nf_input_roots, or its param in a -c config, mounts the
+// dir into every container beside the config's own docker.runOptions, and the
+// path stays the path, with no copy; and a root no container sees fails PLAN.
 func TestDockerInputRoots(t *testing.T) {
 	t.Parallel()
 
@@ -288,38 +290,52 @@ func TestDockerInputRoots(t *testing.T) {
 		return proj, runNextflowAllowingFailedAttempts(t, proj, append([]string{"-profile", "docker", "-c", "user.config", "-c", "cloud.config", "--mro2nf_image", image}, extra...)...)
 	}
 
-	t.Run("unlisted", func(t *testing.T) {
-		t.Parallel()
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"mounted":   {[]string{"-c", writeOverlay(t, t.TempDir(), "docker.runOptions = \"-v '"+in+"':'"+in+"':ro\"\n")}, "outside the task work dir"},
+		"unmounted": {nil, "names a file the task does not see"},
+	} {
+		t.Run("unlisted "+name, func(t *testing.T) {
+			t.Parallel()
 
-		proj, err := run(t, "-c", writeOverlay(t, t.TempDir(), "docker.runOptions = '"+readOnlyBind(in)+"'\n"))
-		if err == nil {
-			t.Fatal("a stage returned a path outside its task under the docker profile")
-		}
+			proj, err := run(t, tc.args...)
+			if err == nil {
+				t.Fatal("a stage returned a path outside its task under the docker profile")
+			}
 
-		if log := readRunLog(t, proj); !strings.Contains(log, "outside the task work dir") || !strings.Contains(log, "--mro2nf_input_roots") {
-			t.Errorf("the run log does not name the refusal and the param:\n%s", log)
-		}
-	})
+			if log := readRunLog(t, proj); !strings.Contains(log, tc.want) || !strings.Contains(log, "--mro2nf_input_roots") {
+				t.Errorf("the run log does not hold %q and name the param:\n%s", tc.want, log)
+			}
+		})
+	}
 
-	t.Run("listed", func(t *testing.T) {
-		t.Parallel()
+	for name, args := range map[string][]string{
+		"flag":   {"--mro2nf_input_roots", in, "-c", writeOverlay(t, t.TempDir(), "docker.runOptions = '-e KEPT=1'\n")},
+		"config": {"-c", writeOverlay(t, t.TempDir(), "docker.runOptions = '-e KEPT=1'\nparams.mro2nf_input_roots = '"+in+"'\n")},
+	} {
+		t.Run("listed by "+name, func(t *testing.T) {
+			t.Parallel()
 
-		proj, err := run(t, "--mro2nf_input_roots", in)
-		if err != nil {
-			t.Fatal(err)
-		}
+			proj, err := run(t, args...)
+			if err != nil {
+				t.Fatal(err)
+			}
 
-		var got struct{ Seen string }
+			var got struct{ Seen string }
 
-		readJSON(t, filepath.Join(proj, "results", "pipeline_outs.json"), &got)
+			readJSON(t, filepath.Join(proj, "results", "pipeline_outs.json"), &got)
 
-		if want := "genome; read 1; read 2; read 1; the stage's own"; got.Seen != want {
-			t.Errorf("the reader saw %q, want %q", got.Seen, want)
-		}
+			if want := "genome; read 1; read 2; read 1; the stage's own"; got.Seen != want {
+				t.Errorf("the reader saw %q, want %q", got.Seen, want)
+			}
 
-		assertFileContent(t, filepath.Join(proj, "results", "ref", "genome.fa"), "genome")
-		assertOnlyOutsHolds(t, proj, "genome.fa", "r1.txt", "r2.txt")
-	})
+			assertFileContent(t, filepath.Join(proj, "results", "ref", "genome.fa"), "genome")
+			assertOnlyOutsHolds(t, proj, "genome.fa", "r1.txt", "r2.txt")
+			assertEveryTaskRan(t, proj, "-e KEPT=1", "--mount 'type=bind,source="+in+",target="+in+",readonly'")
+		})
+	}
 
 	t.Run("missing", func(t *testing.T) {
 		t.Parallel()
@@ -337,8 +353,34 @@ func TestDockerInputRoots(t *testing.T) {
 	})
 }
 
-// TestRunRefusesAnInputRoot: a value of mro2nf_input_roots no container
-// option can hold, or no dir below /, fails the run before any task.
+// assertEveryTaskRan requires the run script of every task of proj to hold
+// each of flags.
+func assertEveryTaskRan(t *testing.T, proj string, flags ...string) {
+	t.Helper()
+
+	scripts, err := filepath.Glob(filepath.Join(proj, "work", "*", "*", ".command.run"))
+	if err != nil || len(scripts) == 0 {
+		t.Fatalf("no task's run script: %v", err)
+	}
+
+	for _, s := range scripts {
+		raw, err := os.ReadFile(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for _, flag := range flags {
+			if !strings.Contains(string(raw), flag) {
+				t.Errorf("%s runs its container without %s", s, flag)
+			}
+		}
+	}
+}
+
+// TestRunRefusesAnInputRoot: a value of mro2nf_input_roots or
+// mro2nf_s3_mount no container option can hold, or no dir below /, and an
+// input root that leads to a dir holding the run's work dir, fail the run
+// before any task.
 func TestRunRefusesAnInputRoot(t *testing.T) {
 	t.Parallel()
 
@@ -346,13 +388,29 @@ func TestRunRefusesAnInputRoot(t *testing.T) {
 
 	proj := transpile(t, "diamond_min")
 
-	for _, roots := range []string{"/", "data", "/data::/ref", "/da ta", "/data,readonly", "/data/../etc"} {
-		if err := runNextflowAllowingFailedAttempts(t, proj, "--mro2nf_input_roots", roots); err == nil {
-			t.Errorf("%q: the run succeeded", roots)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(proj, link); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct{ param, value string }{
+		{"mro2nf_input_roots", "/"},
+		{"mro2nf_input_roots", "data"},
+		{"mro2nf_input_roots", "/data::/ref"},
+		{"mro2nf_input_roots", "/data,readonly"},
+		{"mro2nf_input_roots", "/data/../etc"},
+		{"mro2nf_input_roots", "/da'ta"},
+		{"mro2nf_input_roots", "/data$(id)"},
+		{"mro2nf_input_roots", link},
+		{"mro2nf_s3_mount", "/"},
+		{"mro2nf_s3_mount", "/mnt/s3,readonly"},
+	} {
+		if err := runNextflowAllowingFailedAttempts(t, proj, "--"+tc.param, tc.value); err == nil {
+			t.Errorf("%s %q: the run succeeded", tc.param, tc.value)
 		}
 
-		if log := readRunLog(t, proj); !strings.Contains(log, "mro2nf_input_roots names '") || strings.Contains(log, "PLAN") {
-			t.Errorf("%q: the run log does not name the param, or PLAN started:\n%s", roots, log)
+		if log := readRunLog(t, proj); !strings.Contains(log, tc.param+" names '") || strings.Contains(log, "PLAN") {
+			t.Errorf("%s %q: the run log does not name the param, or PLAN started:\n%s", tc.param, tc.value, log)
 		}
 	}
 }

@@ -59,7 +59,38 @@ func (t *Table) Narrows(w View) ([]string, error) {
 		path = path[1:]
 	}
 
-	return t.narrows("", typ, as), nil
+	as, handedOn := t.taken(typ, as)
+
+	out := t.narrows("", typ, as)
+	if handedOn {
+		out = slices.DeleteFunc(out, func(n string) bool { return strings.HasPrefix(n, "-") })
+	}
+
+	return out, nil
+}
+
+// taken is what a reader taking a value of type typ as an as takes of it,
+// and whether as has more array dimensions than typ. A mapped sub-pipeline
+// that hands on its element of a mapped stage's outs gives its reader each
+// instance's own value where as holds arrays of them: mrp passes one that is
+// no array as it is, every member of it, so the reader takes it as as's
+// element and leaves none of its files.
+func (t *Table) taken(typ, as syntax.Type) (syntax.Type, bool) {
+	arr, ok := as.(*syntax.ArrayType)
+	if !ok {
+		return as, false
+	}
+
+	var dim int16
+	if from, ok := typ.(*syntax.ArrayType); ok {
+		dim = from.Dim
+	}
+
+	if arr.Dim <= dim {
+		return as, false
+	}
+
+	return t.lookup.GetArray(arr.Elem, dim), true
 }
 
 // narrows is Narrows of the member at of type typ taken as an as.
@@ -83,8 +114,7 @@ func (t *Table) narrows(at string, typ, as syntax.Type) []string {
 		return nil
 	}
 
-	to, ok := as.(*syntax.StructType)
-	if !ok {
+	if !takesMembers(as) {
 		return nil
 	}
 
@@ -93,7 +123,7 @@ func (t *Table) narrows(at string, typ, as syntax.Type) []string {
 	for _, m := range from.Members {
 		at, typ := at+"."+m.Id, t.lookup.Get(m.Tname)
 
-		switch taken := t.member(to, m.Id); {
+		switch taken := t.memberAs(as, m.Id); {
 		case taken != nil:
 			out = append(out, t.narrows(at, typ, taken)...)
 		case isFileKind(typ.IsFile()):
@@ -114,14 +144,33 @@ type Leaf struct {
 
 // Leaves are the leaves a reader taking a value of type typ as an as reads
 // of it, in the order typ declares them: every one, and a file where typ
-// declares it one, where as is nil or takes the value as it is.
+// declares it one, where as is nil or takes the value as it is or as an
+// element of its own (taken).
 func (t *Table) Leaves(typ, as syntax.Type) []Leaf {
+	as, handedOn := t.taken(typ, as)
+
+	out := t.leaves(typ, as)
+	if !handedOn {
+		return out
+	}
+
+	all := t.leaves(typ, nil)
+	for i, l := range all {
+		if at := slices.IndexFunc(out, func(o Leaf) bool { return o.Path == l.Path }); at >= 0 {
+			all[i] = out[at]
+		}
+	}
+
+	return all
+}
+
+func (t *Table) leaves(typ, as syntax.Type) []Leaf {
 	if as != nil && !as.CanFilter() && !isFileKind(as.IsFile()) {
 		as = nil
 	}
 
 	if elem := t.Elem(typ); elem != nil {
-		return t.Leaves(elem, t.Elem(as))
+		return t.leaves(elem, t.Elem(as))
 	}
 
 	from, ok := typ.(*syntax.StructType)
@@ -131,18 +180,16 @@ func (t *Table) Leaves(typ, as syntax.Type) []Leaf {
 
 	var out []Leaf
 
-	to, taken := as.(*syntax.StructType)
-
 	for _, m := range from.Members {
 		var in syntax.Type
 
-		if taken {
-			if in = t.member(to, m.Id); in == nil {
+		if takesMembers(as) {
+			if in = t.memberAs(as, m.Id); in == nil {
 				continue
 			}
 		}
 
-		for _, l := range t.Leaves(t.lookup.Get(m.Tname), in) {
+		for _, l := range t.leaves(t.lookup.Get(m.Tname), in) {
 			l.Path = strings.TrimSuffix(m.Id+"."+l.Path, ".")
 			out = append(out, l)
 		}
@@ -196,6 +243,29 @@ func (t *Table) Take(v any, typ syntax.Type, paths []string) any {
 	return out
 }
 
+// takesMembers reports whether a reader taking a struct as an as takes its
+// members as types as gives them (memberAs), as one taking it as an untyped
+// map does not.
+func takesMembers(as syntax.Type) bool {
+	switch as.(type) {
+	case *syntax.StructType, *syntax.TypedMapType:
+		return true
+	}
+
+	return false
+}
+
+// memberAs is the type a reader taking a struct as an as takes its member id
+// as: a typed map takes each member as its element, as Martian binds a struct
+// to one. It is nil for a member as lacks.
+func (t *Table) memberAs(as syntax.Type, id string) syntax.Type {
+	if m, ok := as.(*syntax.TypedMapType); ok {
+		return m.Elem
+	}
+
+	return t.member(as, id)
+}
+
 // member is the type of the member id of the struct typ, nil where typ is no
 // struct or has none.
 func (t *Table) member(typ syntax.Type, id string) syntax.Type {
@@ -224,6 +294,10 @@ func (t *Table) Prune(v any, w View) (any, error) {
 	}
 
 	return t.descend(v, viewed{typ: typ, as: w.As, path: w.Path, only: true}, func(v any, typ, as syntax.Type) (any, error) {
+		if _, handedOn := t.taken(typ, as); handedOn {
+			return v, nil
+		}
+
 		return t.keep(v, typ, as), nil
 	})
 }
@@ -249,6 +323,8 @@ func (t *Table) ApplyView(w View, vals map[string]any, fn Transform) (map[string
 		if as == nil {
 			as = typ
 		}
+
+		as, _ = t.taken(typ, as)
 
 		return t.walk(v, as, fn)
 	})
@@ -378,14 +454,14 @@ func (t *Table) keep(v any, typ, as syntax.Type) any {
 		return v
 	}
 
-	if _, ok := as.(*syntax.StructType); !ok {
+	if !takesMembers(as) {
 		return v
 	}
 
 	out := slices.Clone(o)
 
 	for i, m := range out {
-		from, to := t.member(typ, m.Key), t.member(as, m.Key)
+		from, to := t.member(typ, m.Key), t.memberAs(as, m.Key)
 
 		switch {
 		case from == nil:

@@ -1,6 +1,7 @@
 package types_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/eunmann/mro2nf/internal/types"
@@ -42,6 +43,20 @@ struct InFiles(
 
 struct Deep(
     InFiles sub,
+)
+
+struct Pair(
+    txt    a,
+    string s,
+)
+
+struct Outer(
+    Pair   p,
+    string t,
+)
+
+struct Maps(
+    map<txt> p,
 )
 `
 
@@ -113,7 +128,22 @@ func TestPruneAndApplyView(t *testing.T) {
 			want: `[{"big":null,"name":"/n","sub":{"deep":"/d","n":1},"by":null}]`, files: []string{"/d"},
 		},
 		{name: "an undeclared key", decl: "Rec", as: "Names", value: `{"name":"/n","more":1}`, want: `{"name":"/n","more":1}`},
+		{
+			name: "a struct taken as a typed map", decl: "Pair[]", as: "map<txt>[]", value: `[{"a":"/a","s":"/s"},null]`,
+			want: `[{"a":"/a","s":"/s"},null]`, files: []string{"/a", "/s"},
+		},
+		{
+			name: "a member taken as a typed map", decl: "Outer", as: "Maps", value: `{"p":{"a":"/a","s":"/s"},"t":"/t"}`,
+			want: `{"p":{"a":"/a","s":"/s"},"t":"/t"}`, files: []string{"/a", "/s"},
+		},
+		{
+			name: "structs taken as maps of narrower ones", decl: "map<Rec>", as: "map<Names>", value: `{"k":` + recValue + `}`,
+			want: `{"k":{"big":null,"name":"/n","sub":null,"by":null}}`,
+		},
 		{name: "strings taken as files", decl: "Rec", as: "Files", value: recValue, want: recValue, files: []string{"/b", "/n", "/d", "/a", "/z"}},
+		{name: "a struct taken as an array of others", decl: "Rec", as: "Files[]", value: recValue, want: recValue, files: []string{"/b", "/n", "/d", "/a", "/z"}},
+		{name: "a struct taken as an array of narrower ones", decl: "Rec", as: "Names[]", value: recValue, want: recValue},
+		{name: "a string taken as an array of files", decl: "Rec", as: "txt[]", path: []string{"name"}, value: recValue, want: `{"name":"/n"}`, files: []string{"/n"}},
 	}
 
 	for _, tc := range tests {
@@ -144,7 +174,8 @@ func TestPruneAndApplyView(t *testing.T) {
 // TestTakeLeaves: a value with null for the members none of the leaves two
 // readers take of it are in is what either reads of the whole one, the
 // members of a nested struct, an array and a typed map on the way kept
-// apart, and a null, a missing or an undeclared one as it was.
+// apart, and a null, a missing or an undeclared one as it was. A leaf a
+// reader takes as a file and its type does not declare one ends in "=f".
 func TestTakeLeaves(t *testing.T) {
 	ast := compile(t, viewSrc)
 	table := types.NewTable(&ast.TypeTable)
@@ -163,18 +194,27 @@ func TestTakeLeaves(t *testing.T) {
 		{"Rec[]", []string{"Names[]"}, []string{"name"}, `[` + recValue + `,null]`, `[{"big":null,"name":"/n","sub":null,"by":null},null]`},
 		{"map<Rec>", []string{"map<Names>"}, []string{"name"}, `{"big":` + recValue + `}`, `{"big":{"big":null,"name":"/n","sub":null,"by":null}}`},
 		{"txt", []string{"txt"}, []string{""}, `"/b"`, `"/b"`},
+		{"Pair", []string{"map<string>"}, []string{"a", "s"}, `{"a":"/a","s":"/s"}`, `{"a":"/a","s":"/s"}`},
+		{"Outer", []string{"Maps"}, []string{"p.a", "p.s=f"}, `{"p":{"a":"/a","s":"/s"},"t":"/t"}`, `{"p":{"a":"/a","s":"/s"},"t":null}`},
+		{"Rec", []string{"Names[]"}, []string{"big", "name", "sub.deep", "sub.n", "by"}, recValue, recValue},
+		{"Rec", []string{"Files[]"}, []string{"big", "name=f", "sub.deep", "sub.n", "by"}, recValue, recValue},
 	} {
 		typ := viewOf(t, ast, tc.decl, tc.decl).As
 
-		var paths []string
+		var paths, leaves []string
 
 		for _, as := range tc.as {
 			for _, l := range table.Leaves(typ, viewOf(t, ast, tc.decl, as).As) {
-				paths = append(paths, l.Path)
+				name := l.Path
+				if l.File && !slices.Contains(table.Leaves(typ, nil), l) {
+					name += "=f"
+				}
+
+				paths, leaves = append(paths, l.Path), append(leaves, name)
 			}
 		}
 
-		if d := cmp.Diff(tc.leaves, paths); d != "" {
+		if d := cmp.Diff(tc.leaves, leaves); d != "" {
 			t.Errorf("leaves of %s as %v (-want +got):\n%s", tc.decl, tc.as, d)
 		}
 
@@ -229,6 +269,15 @@ func TestNarrows(t *testing.T) {
 		{"Rec[]", "txt[]", []string{"name"}, []string{"+ txt"}},
 		{"Rec[]", "txt[]", []string{"big"}, nil},
 		{"Rec", "InFiles", []string{"sub"}, nil},
+		{"Pair", "map<txt>", nil, []string{"+.s txt"}},
+		{"Pair[]", "map<txt>[]", nil, []string{"+.s txt"}},
+		{"Pair", "map<string>", nil, nil},
+		{"Outer", "Maps", nil, []string{"+.p.s txt"}},
+		{"Rec", "Files[]", nil, []string{"+.name txt"}},
+		{"Rec", "Names[]", nil, []string{}},
+		{"Rec[]", "Files[][]", nil, []string{"+.name txt"}},
+		{"Rec", "txt[]", []string{"name"}, []string{"+ txt"}},
+		{"Rec", "txt[]", []string{"big"}, nil},
 	} {
 		got, err := table.Narrows(viewOf(t, ast, tc.decl, tc.as, tc.path...))
 		if err != nil {

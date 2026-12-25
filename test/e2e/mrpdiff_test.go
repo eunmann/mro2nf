@@ -907,6 +907,11 @@ var mrpOutcomeCases = []mrpOutcomeCase{
 	// A stage output string that is not Unicode text. mrp hands it on as
 	// written; mro2nf fails the stage.
 	{name: "unpaired_surrogate", mrp: runOutcome{}, divergence: "unpaired-surrogate"},
+	// A path a stage passes on as a string from one that ran in a scratch
+	// dir, and an output that names nothing a confined task can see. mrp's
+	// pipestance holds the first, and it publishes null for the second.
+	{name: "path_carried_as_text", mrp: runOutcome{}, divergence: "path-carried-as-text", scratch: true},
+	{name: "unseen_output_path", mrp: runOutcome{}, divergence: "unseen-output-path", params: "params.json", mro: "pipeline.mro"},
 	// An int beyond int64 in a JSON params file. mrp refuses the literal
 	// before it makes a pipestance; Nextflow wraps the JSON int into int64,
 	// and the run succeeds.
@@ -1211,6 +1216,10 @@ func (c mrpOutcomeCase) flags(t *testing.T, dir string) ([]string, []string) {
 	if c.monitor {
 		mrpFlags = append(mrpFlags, "--monitor")
 		nfFlags = append(nfFlags, "--mro2nf_monitor", "true")
+	}
+
+	if c.scratch {
+		nfFlags = append(nfFlags, "-c", writeTestFile(t, filepath.Join(t.TempDir(), "cloud.config"), cloudConfig))
 	}
 
 	if c.autoretry > 0 {

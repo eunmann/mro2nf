@@ -746,21 +746,38 @@ nextflow run main.nf -profile docker --mro2nf_image <image> \
     --mro2nf_input_roots /data/fastqs:/refs/GRCh38
 ```
 
-- Each root is an absolute path, separated by `:`. Name the narrowest
-  directories that hold the files: a stage may then return any path below them.
-- The `docker` profile mounts each root read-only at its own path, through
-  `docker.runOptions`; a `-c` config that sets `docker.runOptions` must mount
-  them too. `awsbatch` mounts them from the instance, where every instance must
-  hold them.
+- Each root is an absolute path, separated by `:`, without a comma, quote,
+  backslash or any of ``* ? [ ] { } $ ` ``. Name the narrowest directories that
+  hold the files: a stage may then return any path below them.
+- The `docker` profile mounts each root read-only at its own path, beside your
+  own `docker.runOptions` and `process.containerOptions`. A `withName:` or
+  `withLabel:` selector that sets `containerOptions` replaces the mounts for its
+  processes, so repeat them there.
+- `awsbatch` mounts them from the instance, where every instance must hold
+  them, through `aws.batch.volumes`. A `-c` config that sets the parameter must
+  set `aws.batch.volumes` too, or the run fails at its start. The profile's
+  volumes replace any in `~/.nextflow/config`: name yours in a `-c` config,
+  beside `/mnt/s3` and the roots.
 - An input under a root is read in place, not staged.
-- PLAN refuses a root it sees no file under, or that holds the work directory.
+- The run refuses a root PLAN sees no file under, and one that is, holds or
+  links to a directory holding the work directory.
+- A link under a root that leads out of it reaches nothing in a container: name
+  the directory it leads into as a root too.
+- A returned path that names nothing is null, as under `mrp`, where the task
+  sees that no file is there: in its own work directory, under a root or in an
+  input. Any other fails the task on the container profiles, a file the stage
+  deleted from `/tmp` included, as the file may exist where the container does
+  not see it (divergence `unseen-output-path`).
 - An `s3://` URI in a text file stays a string. A stage that opens files needs
   a path: on `awsbatch` write `/mnt/s3/<bucket>/<key>`.
 - `-resume` keys such a file on its path. Give changed data a new path, or run
   without `-resume`.
-- A file the job itself wrote outside its work directory, such as in the
-  host's `/tmp`, is copied in on `standard` and the grid. An output that is the
-  stage's own symlink to a file outside is copied in too.
+- On `standard` and the grid, a file the stage itself wrote outside its work
+  directory, such as in the host's `/tmp`, is copied in, whichever of its
+  split, chunks and join wrote it. So is an output that is the stage's own
+  symlink to a file outside, and a directory in which anything changed since
+  the stage began, whoever changed it: do not return one that something else is
+  writing to.
 
 ### Companion files
 
@@ -777,6 +794,13 @@ array or map whose type declares it) reach every task that reads them, on
 every profile. A path a stage writes into text, such as JSON, a CSV, an untyped
 `map` or a `string`, is not staged: it opens only where the later task sees
 the same path. Give the file a file type instead.
+
+A `string` output that another stage's input or a pipeline output reads as a
+file is staged by the stage that returns it, while it sees the file. A stage
+that passes on such a path from another stage as a `string` sees it only
+without a scratch directory; where the path lies in another task's scratch
+directory, the stage fails with `another task's scratch dir` (divergence
+`path-carried-as-text`). Declare it a file at each stage it passes through.
 
 | Profile | input path in text | stage output path in text |
 |---|---|---|
@@ -891,13 +915,15 @@ with the fixed code. If tasks that succeeded run that code too, leave out
 | `entry override of a split input must be {"split": [...]} or {"split": {...}}` | pass the split input in Martian's split form |
 | `a head-node path is not staged on this profile; pass an s3:// URI` | `awsbatch` and `healthomics` need inputs on S3 |
 | `is or holds the run's work dir` | pass a directory outside the work directory, or move `-work-dir` |
-| `name its directory in --mro2nf_input_roots` | a stage returned a path no task wrote ([Files a stage names but did not write](#files-a-stage-names-but-did-not-write)) |
+| `name its directory in --mro2nf_input_roots` | a stage returned a path no task wrote, or one that names nothing the task sees ([Files a stage names but did not write](#files-a-stage-names-but-did-not-write)) |
+| `names a file in another task's scratch dir` | declare the path a file type at every stage it passes through ([Paths written into text](#paths-written-into-text)) |
+| `is a link to <path>, which reaches nothing this task sees` | name the directory the link leads into in `--mro2nf_input_roots` too |
 | `input root refused: <dir> holds no file a task sees` | mount the directory at that path in every task, or correct it |
 | `scheme '<scheme>' is not allowed` | pass a path or `s3://` URI, or `--mro2nf_allow_remote_inputs true` |
 | `bucket <bucket> is not mounted at /mnt/s3/<bucket>` | add the bucket to the stack's `mountBuckets`, or pass its `s3://` URI |
 | `a container profile runs every task in params.mro2nf_image` | pass `--mro2nf_image` |
 | `which Nextflow's task stage-in script leaves unquoted` | rename the directory or file ([File names Nextflow cannot stage](#file-names-nextflow-cannot-stage)) |
-| `aws.batch.volumes does not mount <dir>, the value of mro2nf_s3_mount` | pass `--mro2nf_s3_mount` on the command line, or set both in the `-c` config |
+| `aws.batch.volumes does not mount <dir>, a value of <parameter>` | pass `--mro2nf_s3_mount` or `--mro2nf_input_roots` on the command line, or set both in the `-c` config |
 | `Process requirement exceeds available memory` (or `CPUs`) | set the pool with `--mro2nf_localcores` and `--mro2nf_localmem`, or `process.resourceLimits` no larger than the executor's `cpus` and `memory` |
 
 ## Upgrading
@@ -948,6 +974,8 @@ Other changes a config or a script may need:
   and the grid, as under `mrp`; before, the task copied it in. A container task
   that returns one still fails, unless
   [`--mro2nf_input_roots`](#files-a-stage-names-but-did-not-write) holds it.
+- **A path a container does not see**, returned as a file, now fails its task;
+  before, the output was null and the run succeeded.
 
 ### From v0.5.0 or earlier
 

@@ -30,6 +30,7 @@ import "fmt"
 // relies on.
 const planProcess = `process PLAN {
     cache !params.mro2nf_s3_mount
+    containerOptions { containerFlags(task, meta) }
 
     input:
     val values
