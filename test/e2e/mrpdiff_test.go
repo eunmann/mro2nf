@@ -739,6 +739,9 @@ var mrpDiffCases = []mrpDiffCase{
 	// job does, and serves the rest.
 	{name: "witness_flag_disables"},
 	{name: "witness_drops_outer"},
+	// Readers of several gated stages, forked on fewer roots only once every
+	// stage they read is disabled.
+	{name: "witness_flag_sets"},
 	// #621: invocations whose roots and reads the witness's variants hold:
 	// a null source that leaves a gated map call no fork (null_gated, with
 	// the gate off and on), samples of one length whose merge Martian

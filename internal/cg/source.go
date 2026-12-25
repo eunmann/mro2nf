@@ -240,7 +240,9 @@ func (s Source) Witness(mroPaths []string) (*Graph, Topology, error) {
 		return nil, Topology{}, err
 	}
 
-	s.addVariants(&t, args, mroPaths)
+	if err := s.addVariants(&t, g, args, mroPaths); err != nil {
+		return nil, Topology{}, err
+	}
 
 	return g, t, nil
 }
@@ -321,91 +323,6 @@ func (s Source) compileArgs(args core.LazyArgumentMap, mroPaths []string) (*Grap
 	}
 
 	return Compile([]byte(src), s.Path(), mroPaths)
-}
-
-// addVariants adds to t, the witness's topology, what each variant of the
-// witness invocation args holds that it lacks (Topology.withVariant): args
-// with one input null, which can make a gate fix whether a collection is
-// null (rt_gate_split), one false bool true, which can disable a stage and
-// leave a node reading only it forked on fewer roots
-// (witness_flag_disables), or one collection's elements null, which can
-// leave a node forked on fewer roots too; and the witness with nested
-// collections of one
-// length, which Martian expands at their compile-time forks: a merge's
-// (merge_unforked_pipeline), or a root's, which the entry then fixes
-// (witness_known_inner). A variant mrp refuses adds nothing.
-func (s Source) addVariants(t *Topology, args core.LazyArgumentMap, mroPaths []string) {
-	var variants []*Graph
-
-	if _, g, err := s.witnessArgs(mroPaths, true); err == nil {
-		variants = append(variants, g)
-	}
-
-	for _, id := range slices.Sorted(maps.Keys(args)) {
-		if slices.Contains(s.Invocation.SplitArgs, id) {
-			continue
-		}
-
-		values := []string{"null"}
-		if string(args[id]) == "false" {
-			values = append(values, "true")
-		}
-
-		if v, ok := nullElements(args[id]); ok {
-			values = append(values, v)
-		}
-
-		for _, val := range values {
-			v := maps.Clone(args)
-			v[id] = json.RawMessage(val)
-
-			if g, err := s.compileArgs(v, mroPaths); err == nil {
-				variants = append(variants, g)
-			}
-		}
-	}
-
-	for _, g := range variants {
-		vt, err := g.Topology()
-		if err != nil {
-			continue
-		}
-
-		*t = t.withVariant(vt)
-	}
-
-	byID := make(map[string]TopoNode, len(t.Nodes))
-	for _, n := range t.Nodes {
-		byID[n.Fqid] = n
-	}
-
-	t.Nodes = dependencyOrder(byID, t.Roots)
-}
-
-// nullElements is v, a JSON array or object, with every element or member
-// null, and whether it is one.
-func nullElements(v json.RawMessage) (string, bool) {
-	var arr []json.RawMessage
-	if err := json.Unmarshal(v, &arr); err == nil {
-		return "[" + strings.Join(slices.Repeat([]string{"null"}, len(arr)), ",") + "]", true
-	}
-
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(v, &obj); err != nil {
-		return "", false
-	}
-
-	nulls := make(map[string]any, len(obj))
-	for k := range obj {
-		nulls[k] = nil
-	}
-
-	raw, err := json.Marshal(nulls)
-	if err != nil {
-		return "", false
-	}
-
-	return string(raw), true
 }
 
 // witnessArgs are the witness invocation's args and its call graph, its
