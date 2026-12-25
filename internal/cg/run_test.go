@@ -677,24 +677,6 @@ func (s *standIn) stages() (OutsSpec, int) {
 	}, ran
 }
 
-// requirePanic fails t unless f panics with a value whose text contains want.
-func requirePanic(t *testing.T, want string, f func()) {
-	t.Helper()
-
-	defer func() {
-		r := recover()
-		if r == nil {
-			t.Fatalf("no panic, want one containing %q", want)
-		}
-
-		if got := fmt.Sprint(r); !strings.Contains(got, want) {
-			t.Fatalf("panic %q, want one containing %q", got, want)
-		}
-	}()
-
-	f()
-}
-
 // TestWriteOutsOfATopLevelMapCall (#565): a top-level map call's outs are
 // its pipeline's outs per fork, an array of them over an array split and a
 // map of them over a map split, as mrp's PostProcess reads and writes them
@@ -788,13 +770,9 @@ func TestWriteOutsPublishesEmptyForkDirs(t *testing.T) {
 // TestStandInRunOfEveryFixture runs every fixture's call graph end to end
 // on stand-in outs: every instance's _args resolve from what its task
 // stages, every enabled one posts its outs and fork elements, and the
-// pipeline outs resolve from the outs they read and publish, or panic as
-// Martian's pipestance does under mrp.
+// pipeline outs resolve from the outs they read and publish.
 func TestStandInRunOfEveryFixture(t *testing.T) {
 	skipped := standInSkipped()
-	panics := map[string]string{
-		"nested_empty_forks": "index out of range",
-	}
 	ran := 0
 
 	for _, e := range sweepEntries(t) {
@@ -812,12 +790,6 @@ func TestStandInRunOfEveryFixture(t *testing.T) {
 
 			out, n := s.stages()
 			ran += n
-
-			if want, ok := panics[e.name]; ok {
-				requirePanic(t, want, func() { _ = s.g.WriteOuts(out) })
-
-				return
-			}
 
 			if err := s.g.WriteOuts(out); err != nil {
 				t.Fatalf("pipeline outs: %v", err)

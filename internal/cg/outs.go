@@ -121,20 +121,16 @@ func (g *Graph) pipelineOuts(s *stagedStore) (json.Marshaler, syntax.Type, error
 	return v, t, nil
 }
 
-// postProcess runs Martian's PostProcess on the pipestance at ps, which
-// reads the top node's forks alone. It builds the pipestance as Martian
-// does (core/runtime.go instantiatePipeline) but restores no fork of a node
-// below, as a reattach would: that evaluates the gates of their sources from
-// stage outs the pipeline outs do not read, and panics on one a stage below
-// a run-time fork decides (core/fork.go getDisabledSource). It needs no job
-// manager, so the runtime is built without the one NewRuntime reads from
-// Martian's install.
+// postProcess runs Martian's PostProcess on the pipestance at ps. It builds
+// the pipestance as Martian does (core/runtime.go instantiatePipeline), of
+// the top node alone (publishedNode). It needs no job manager, so the
+// runtime is built without the one NewRuntime reads from Martian's install.
 func (g *Graph) postProcess(ps string) error {
 	opts := core.DefaultRuntimeOptions()
 	opts.VdrMode = core.VdrDisable
 	rt := &core.Runtime{Config: &opts}
 
-	pipe, err := core.NewPipestance(core.NewTopNode(rt, "", ps, g.mroPaths, "", nil, nil, g.types), g.root, nil)
+	pipe, err := core.NewPipestance(core.NewTopNode(rt, "", ps, g.mroPaths, "", nil, nil, g.types), publishedNode(g.root), nil)
 	if err != nil {
 		return fmt.Errorf("post-process %s: %w", ps, err)
 	}
@@ -142,4 +138,23 @@ func (g *Graph) postProcess(ps string) error {
 	pipe.PostProcess()
 
 	return nil
+}
+
+// publishedNode is root as PostProcess reads it: its forks, its outs' type
+// and the outs JSON its fork dir holds (core/post_process.go
+// Fork.postProcess), and nothing of the nodes below. Building those makes
+// their forks, which panics on a map call nested in another whose elements
+// are all known to be empty (core/fork.go ForkIdSet.expandStaticForks), and
+// restoring them, as a reattach does, panics on a gate a stage below a
+// run-time fork decides (getDisabledSource). A pipestance looks up the nodes
+// its outs and retains name, so the copy names none.
+func publishedNode(root *syntax.CallGraphPipeline) *syntax.CallGraphPipeline {
+	node := *root
+	node.Children, node.Retain = nil, nil
+
+	if outs := root.Outputs; outs != nil {
+		node.Outputs = &syntax.ResolvedBinding{Exp: new(syntax.NullExp), Type: outs.Type}
+	}
+
+	return &node
 }

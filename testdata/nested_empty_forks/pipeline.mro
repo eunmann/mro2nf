@@ -1,41 +1,195 @@
-# A map call over a sub-pipeline whose own map call has no fork in any outer
-# fork: xss = [[]]. The fork set of SQ, the product of the outer and inner
-# forks, is empty, and mrp panics on it building the pipestance (#522);
-# [[], [5]] runs.
+# Map calls over a sub-pipeline whose own map call has no fork in any outer
+# fork, all known at run start: rows of empty arrays (LANE, ONE), a map of
+# them (KEYED), null rows (NULLS) and three levels (DEEP). The fork set of
+# SQ, the product of the outer and inner forks, is empty, and mrp panics on
+# it building the pipestance (#522, #606), so expected/outs.json is worked out
+# by hand: what the stages return for the empty collections. LANE's other
+# stages read SQ's empty outs beside each lane's own inputs: PAIR maps over
+# ws, and JOIN writes a file.
+filetype txt;
+
 stage SQ(
     in  int x,
     out int y,
+    out txt f,
     src py  "stages/sq",
 )
 
-pipeline SUB(
+stage TOTAL(
+    in  int[] ys,
+    out int   s,
+    src py    "stages/total",
+)
+
+stage PAIR(
+    in  int   w,
+    in  int[] ys,
+    out int   z,
+    src py    "stages/pair",
+)
+
+stage JOIN(
+    in  int   id,
+    in  txt[] fs,
+    out txt   f,
+    src py    "stages/join",
+)
+
+stage READ(
+    in  txt[]    fs,
+    out string[] texts,
+    src py       "stages/read",
+)
+
+pipeline LANE(
+    in  int   id,
     in  int[] xs,
+    in  int[] ws,
     out int[] ys,
+    out int   s,
+    out int[] zs,
+    out txt   f,
 )
 {
     map call SQ(
         x = split self.xs,
     )
 
+    call TOTAL(
+        ys = SQ.y,
+    )
+
+    map call PAIR(
+        w  = split self.ws,
+        ys = SQ.y,
+    )
+
+    call JOIN(
+        id = self.id,
+        fs = SQ.f,
+    )
+
     return (
         ys = SQ.y,
+        s  = TOTAL.s,
+        zs = PAIR.z,
+        f  = JOIN.f,
+    )
+}
+
+pipeline SUM(
+    in  int[] xs,
+    out int[] ys,
+    out int   s,
+)
+{
+    map call SQ(
+        x = split self.xs,
+    )
+
+    call TOTAL(
+        ys = SQ.y,
+    )
+
+    return (
+        ys = SQ.y,
+        s  = TOTAL.s,
+    )
+}
+
+pipeline GROUP(
+    in  int[][] xss,
+    out int[]   ss,
+    out int     s,
+)
+{
+    map call SUM(
+        xs = split self.xss,
+    )
+
+    call TOTAL(
+        ys = SUM.s,
+    )
+
+    return (
+        ss = SUM.s,
+        s  = TOTAL.s,
     )
 }
 
 pipeline TOP(
-    in  int[][] xss,
-    out int[][] yss,
+    in  int[]      ids,
+    in  int[][]    xss,
+    in  int[][]    wss,
+    in  int[][]    one,
+    in  map<int[]> keyed,
+    in  int[][]    nulls,
+    in  int[][][]  deep,
+    out int[][]    yss,
+    out int[]      ss,
+    out int[][]    zss,
+    out txt[]      fs,
+    out string[]   texts,
+    out int[]      one_ss,
+    out map<int[]> keyed_yss,
+    out map<int>   keyed_ss,
+    out int[][]    null_yss,
+    out int[]      null_ss,
+    out int[][]    deep_sss,
+    out int[]      deep_ss,
 )
 {
-    map call SUB(
+    map call LANE(
+        id = split self.ids,
         xs = split self.xss,
+        ws = split self.wss,
+    )
+
+    call READ(
+        fs = LANE.f,
+    )
+
+    map call SUM as ONE(
+        xs = split self.one,
+    )
+
+    map call SUM as KEYED(
+        xs = split self.keyed,
+    )
+
+    map call SUM as NULLS(
+        xs = split self.nulls,
+    )
+
+    map call GROUP as DEEP(
+        xss = split self.deep,
     )
 
     return (
-        yss = SUB.ys,
+        yss       = LANE.ys,
+        ss        = LANE.s,
+        zss       = LANE.zs,
+        fs        = LANE.f,
+        texts     = READ.texts,
+        one_ss    = ONE.s,
+        keyed_yss = KEYED.ys,
+        keyed_ss  = KEYED.s,
+        null_yss  = NULLS.ys,
+        null_ss   = NULLS.s,
+        deep_sss  = DEEP.ss,
+        deep_ss   = DEEP.s,
     )
 }
 
 call TOP(
-    xss = [[]],
+    ids   = [7, 8],
+    xss   = [[], []],
+    wss   = [[1, 2], [3]],
+    one   = [[]],
+    keyed = {
+        "a": [],
+        "b": [],
+    },
+    nulls = [null, null],
+    deep  = [[[], []], [[], []]],
 )

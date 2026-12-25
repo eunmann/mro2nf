@@ -1,0 +1,14 @@
+{
+    "deep_ss": [20, 20],
+    "deep_sss": [[0, 0], [0, 0]],
+    "fs": ["fs/0.txt", "fs/1.txt"],
+    "keyed_ss": {"a": 0, "b": 0},
+    "keyed_yss": {"a": [], "b": []},
+    "null_ss": [0, 0],
+    "null_yss": [[], []],
+    "one_ss": [0],
+    "ss": [0, 0],
+    "texts": ["lane 7: 0 files", "lane 8: 0 files"],
+    "yss": [[], []],
+    "zss": [[10, 20], [30]]
+}

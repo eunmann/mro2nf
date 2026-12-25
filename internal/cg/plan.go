@@ -453,13 +453,7 @@ func (g *Graph) planNode(n TopoNode, wt Topology, planned *plannedForks, leaves 
 		return PlanNode{}, err
 	}
 
-	pn.Off = slices.ContainsFunc(st.Disabled(), func(d syntax.Exp) bool {
-		b, ok := d.(*syntax.BoolExp)
-
-		return ok && b.Value
-	})
-
-	if pn.Off {
+	if pn.Off = alwaysOff(st); pn.Off {
 		return pn, nil
 	}
 

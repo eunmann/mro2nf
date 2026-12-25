@@ -84,12 +84,87 @@ func (g *Graph) addCountedRoots() {
 				}
 
 				if outer, ok := g.countable(root); ok {
-					g.roots[root.Fqid], g.splitRoots[root.Split()], g.outer[root.Fqid] = root, root, outer
-					g.counts[root.Split()] = g.countSplit(root.Split())
+					g.addRoot(root, outer)
 				}
 			})
 		}
 	}
+}
+
+// addIdleRoots adds to the graph's roots each map call around a stage that
+// runs whose forks no stage is forked on: the invocation leaves what the
+// stage reads of a fork the same at every one, such as the outs of an inner
+// map call it prunes, so mrp runs the stage once. The project, wired for the
+// witness, runs it at the call's first fork (PlanNode.Collapse), so the forks
+// are written all the same.
+func (g *Graph) addIdleRoots() {
+	for _, fqid := range slices.Sorted(maps.Keys(g.stages)) {
+		if alwaysOff(g.stages[fqid]) {
+			continue
+		}
+
+		var around syntax.ForkRootList
+
+		for p := g.stages[fqid].GetParent(); p != nil; p = p.GetParent() {
+			if p.Split() != nil {
+				around = append(around, &p.CallGraphStage)
+			}
+		}
+
+		slices.Reverse(around)
+
+		for i, root := range around {
+			if g.roots[root.Fqid] != nil {
+				continue
+			}
+
+			if outer, ok := g.enumerable(root, around[:i]); ok {
+				g.addRoot(root, outer)
+				g.idle[root.Fqid] = true
+			}
+		}
+	}
+}
+
+// enumerable are the outer roots of root, a map call inside those of around
+// that no stage is forked on, and whether PLAN or the post of one stage can
+// enumerate its forks.
+func (g *Graph) enumerable(root *syntax.CallGraphStage, around syntax.ForkRootList) (syntax.ForkRootList, bool) {
+	sp := root.Split()
+	if sp.Source.KnownLength() {
+		return nil, true
+	}
+
+	if len(g.countSplit(sp).stages) > 0 {
+		return g.countable(root)
+	}
+
+	deps := forkCalls(sp)
+	delete(deps, root.Call())
+
+	outer := slices.DeleteFunc(slices.Clone(around), func(o *syntax.CallGraphStage) bool {
+		return !deps[o.Call()] || g.roots[o.Fqid] == nil
+	})
+
+	return outer, len(outer) == len(deps)
+}
+
+// addRoot adds root, a map call whose forks vary with outer, to the graph's.
+func (g *Graph) addRoot(root *syntax.CallGraphStage, outer syntax.ForkRootList) {
+	g.roots[root.Fqid], g.splitRoots[root.Split()], g.outer[root.Fqid] = root, root, outer
+
+	if sp := root.Split(); !sp.Source.KnownLength() {
+		g.counts[sp] = g.countSplit(sp)
+	}
+}
+
+// alwaysOff reports whether the invocation disables st at every fork.
+func alwaysOff(st *syntax.CallGraphStage) bool {
+	return slices.ContainsFunc(st.Disabled(), func(d syntax.Exp) bool {
+		b, ok := d.(*syntax.BoolExp)
+
+		return ok && b.Value
+	})
 }
 
 // countable are the outer roots of root, a map call no stage is forked on,

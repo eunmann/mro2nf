@@ -313,11 +313,14 @@ func outcomeOf(m divergence.OutcomeMatcher) runOutcome {
 // process.maxRetries set to it, the mapping docs/usage.md gives, and
 // retries is how many times the Nextflow run retries one task. scratch runs
 // each Nextflow task in a scratch dir with copied inputs (cloudConfig), which
-// keeps no stamp of the stage a failed task ran.
+// keeps no stamp of the stage a failed task ran. outs names the outputs JSON
+// in the fixture's dir a Nextflow run that succeeds where mrp fails publishes,
+// written by hand from what the stages return.
 type mrpOutcomeCase struct {
 	name       string
 	mrp        runOutcome
 	divergence string
+	outs       string
 	overrides  string
 	params     string
 	mro        string

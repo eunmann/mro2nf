@@ -40,7 +40,7 @@ transpile or the run's PLAN, before any stage starts.
 | `map call` over an array or a map | Supported | forks in `mrp`'s order |
 | zipped multi-`split` | Supported | |
 | map over a split stage, a sub-pipeline, another map call's outputs | Supported | fork *i* reads only upstream fork *i* |
-| nested map calls | Supported | an all-empty inner split known at start fails later than under `mrp` (`nested-empty-forks`) |
+| nested map calls | Supported | an all-empty inner split known at start runs, where `mrp` panics (`nested-empty-forks`) |
 | split of a runtime-gated output | Supported | |
 | map call within a map call over a literal of several stages' collections (`split [A.xs, B.xs]`) | Supported | each stage fixes the inner forks of its own elements; zipped with another such literal, or with rows of a stage's nested output (`split M.xss`), a fork stages only its own element of each, as it does of a literal of nested outputs (`split [A.xss, B.xss]`) mapped over row by row |
 | such a map call zipped with rows another map call gathers (`split [A.xs, B.xs]` with `split EACH.xs`) | Refused | each fork would stage its whole row; zip a literal of the stages' outputs, or return the rows from one stage |
