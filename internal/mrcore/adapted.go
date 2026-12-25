@@ -762,6 +762,9 @@ func (self *Fork) getDisabledSource(exp *syntax.DisabledExp) (syntax.Exp, error)
 	if err != nil {
 		return nil, err
 	}
+	if !ready && self.node.top.store.Open(exp.Disabled) {
+		return exp.Value, nil
+	}
 	if !ready {
 		return nil, fmt.Errorf("disabled binding %s: %w", exp.Disabled.GoString(), self.node.top.notReady())
 	}

@@ -112,12 +112,12 @@ func (s Source) variant(values map[string]any, less []lessening, mroPaths []stri
 	return variantOf(g)
 }
 
-// gateText is st's disable bindings as text, by the outputs they read
+// gateText is the gates that disable st as text, by the outputs they read
 // whatever the forks of those.
-func gateText(st *syntax.CallGraphStage) string {
+func (g *Graph) gateText(st *syntax.CallGraphStage) string {
 	var b strings.Builder
 
-	for _, d := range st.Disabled() {
+	for _, d := range g.disables(st) {
 		b.WriteString(d.GoString() + "\n")
 	}
 
@@ -135,7 +135,7 @@ func variantOf(g *Graph) (variant, bool) {
 	sh := shapeOf(topo)
 	for _, n := range topo.Nodes {
 		if !sh.runsNowhere(n) {
-			v.gates[n.Fqid] = gateText(g.stages[n.Fqid])
+			v.gates[n.Fqid] = g.gateText(g.stages[n.Fqid])
 		}
 	}
 

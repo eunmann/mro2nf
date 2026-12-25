@@ -59,7 +59,7 @@ func mrcoreAdapted() map[string]adaptation {
 		"(ForkId).getUnmatchedForkParts": {"0a69e70c5e22", "the bound node's forks scoped to the fork (view)"},
 		"(*Fork).expandForkFromRef":      {"446b9708d4b2", "the bound node's forks scoped to the fork (view)"},
 		"(*Node).expandForks":            {"c9dbba38339f", "an expansion error is kept on the node, not written to the fork's metadata; one reading what is not staged leaves that fork unexpanded"},
-		"(*Fork).getDisabledSource":      {"b03fb27b1993", "a not-ready binding fails"},
+		"(*Fork).getDisabledSource":      {"b03fb27b1993", "a not-ready binding fails, unless the store takes it as open"},
 		"(*Node).GetFQName":              {"79a8db82cf12", "the node's fqid, with no pipestance name"},
 		"(*Fork).updateId":               {"d6f2dcd50a2a", "sets the fork id and a name keyed by it, with no pipestance paths"},
 		"(*Fork).writeDisable":           {"c56fb55d3cb2", "marks the fork disabled; its outs read null (Fork.outs)"},

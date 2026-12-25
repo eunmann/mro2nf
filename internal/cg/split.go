@@ -220,10 +220,20 @@ func (c indexed) at(ix syntax.CollectionIndex) (json.Marshaler, error) {
 }
 
 // sourceIndices are root's fork indices under outer as Martian core
-// expands them, from what the task staged; ErrNotStaged where that does not
-// hold the source the count reads.
+// expands them, from what the task that writes them staged, the gates over
+// root and its outer roots (rootCount.over) open; ErrNotStaged where that
+// does not hold the source the count reads.
 func (r *resolver) sourceIndices(root *syntax.CallGraphStage, outer Fork) ([]syntax.CollectionIndex, error) {
-	idx, err := r.core().Indices(root, r.g.outerRoots(root), coreFork(outer))
+	outers := r.g.outerRoots(root)
+
+	r.open = slices.Clone(r.g.rootCount(root).over)
+	for _, o := range outers {
+		r.open = append(r.open, r.g.rootCount(o).over...)
+	}
+
+	defer func() { r.open = nil }()
+
+	idx, err := r.core().Indices(root, outers, coreFork(outer))
 	if errors.Is(err, mrcore.ErrUnresolved) {
 		return nil, fmt.Errorf("indices of %s: %w: %w", root.Fqid, ErrNotStaged, err)
 	}

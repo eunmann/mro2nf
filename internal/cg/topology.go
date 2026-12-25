@@ -221,6 +221,12 @@ func (g *Graph) soleFeeders(root *syntax.CallGraphStage) error {
 		return sharedForks(root, c.stages, "the count of one fork reads several of them")
 	}
 
+	if len(c.stages) > 0 {
+		if err := g.resolvable(root); err != nil {
+			return err
+		}
+	}
+
 	if _, ok := g.rowFed[root.Fqid]; ok {
 		return nil
 	}
@@ -570,12 +576,12 @@ func (g *Graph) preflights(st *syntax.CallGraphStage) []string {
 	return out
 }
 
-// gates are the stages whose outs st's disable bindings read, each with how
-// the binding's forks take its value from them (Gate).
+// gates are the stages whose outs the gates that disable st read
+// (disables), each with how the gate's forks take its value from them (Gate).
 func (g *Graph) gates(st *syntax.CallGraphStage) ([]Gate, error) {
 	var out []Gate
 
-	for _, d := range st.Disabled() {
+	for _, d := range g.disables(st) {
 		refs := refIDs(d)
 		if err := g.soleRef(st, d, refs); err != nil {
 			return nil, err

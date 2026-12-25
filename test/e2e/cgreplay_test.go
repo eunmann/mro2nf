@@ -131,11 +131,12 @@ type cgReplay struct {
 
 // postedInstance is one stage instance its last task posted: its fork and
 // key, its outs and the elements it feeds, each as dirs and as value
-// records.
+// records, and the file of the gates it set.
 type postedInstance struct {
 	fork                                cg.Fork
 	key                                 []int
 	outs, outsValues, forks, forkValues string
+	gates                               string
 }
 
 // replayedFork is what the replay resolved for one mrp fork dir.
@@ -164,6 +165,7 @@ type replayInstance struct {
 type replayTasks struct {
 	work, args, chunks, chunkRefs, chunkOuts, refs          string
 	outs, outsValues, outsRefs, forks, forkValues, forkRefs string
+	gates                                                   string
 	items, in                                               []string
 }
 
@@ -181,6 +183,7 @@ func newReplayTasks(work string) replayTasks {
 		forks:      filepath.Join(work, "forks"),
 		forkValues: filepath.Join(work, "fork_values"),
 		forkRefs:   filepath.Join(work, "fork_refs"),
+		gates:      filepath.Join(work, "gates"),
 	}
 }
 
@@ -189,6 +192,7 @@ func (t replayTasks) posting() []string {
 	return []string{
 		"-fields", t.outs, "-field-values", t.outsValues, "-field-refs", t.outsRefs,
 		"-forks", t.forks, "-fork-values", t.forkValues, "-fork-refs", t.forkRefs,
+		"-gates", t.gates,
 	}
 }
 
@@ -262,7 +266,7 @@ func (rp *cgReplay) run() {
 		}
 
 		for _, in := range rp.instances(st, n, 0, replayInstance{}) {
-			if rp.replay(st, n, in) {
+			if rp.gatedOver(st, n, in) || rp.replay(st, n, in) {
 				off++
 			} else {
 				ran++
@@ -278,6 +282,60 @@ func (rp *cgReplay) run() {
 
 	rp.checkPipelineOuts()
 	rp.t.Logf("call graph replay: %d instance _args equal mrp's, %d instances disabled, %d jobs run through mre stage", ran, off, rp.jobs)
+}
+
+// gatedOver reports whether a gate over one of the roots of st, node n,
+// disables the instance in: one a stage posted that no disable binding of
+// st reads. The driver drops such an instance, whose fork mrp does not
+// expand: it must have kept the disabled placeholder of a root without
+// forks.
+func (rp *cgReplay) gatedOver(st *syntax.CallGraphStage, n cg.TopoNode, in replayInstance) bool {
+	rp.t.Helper()
+
+	if !slices.ContainsFunc(n.Gates, func(g cg.Gate) bool {
+		bound := slices.ContainsFunc(st.Disabled(), func(d syntax.Exp) bool {
+			return slices.ContainsFunc(d.FindRefs(), func(r *syntax.RefExp) bool { return r.Id == g.Node })
+		})
+
+		return !bound && rp.gateSet(n, g, in)
+	}) {
+		return false
+	}
+
+	for i := range in.fork {
+		for _, rel := range rp.placeholders(st, replayInstance{fork: in.fork[:i], lens: in.lens[:i]}) {
+			if rp.mrpDisabled(rel) {
+				rp.placeholderDirs[rel] = true
+
+				return true
+			}
+		}
+	}
+
+	rp.t.Errorf("%s at %s: disabled by a gate over its fork roots, and mrp kept no disabled placeholder", st.Fqid, in.fork)
+
+	return true
+}
+
+// gateSet reports whether an instance of g's stage that agrees with in, an
+// instance of n, posted the gate g for it.
+func (rp *cgReplay) gateSet(n cg.TopoNode, g cg.Gate, in replayInstance) bool {
+	rp.t.Helper()
+
+	token := cg.GateToken(n.Fqid, g, cg.DottedKey(at(in.key, positions(n.Roots, g.Roots))))
+
+	return slices.ContainsFunc(rp.posted[g.Node], func(p postedInstance) bool {
+		if !forkAgrees(p.fork, in.fork) {
+			return false
+		}
+
+		raw, err := os.ReadFile(p.gates)
+		if err != nil {
+			rp.t.Fatal(err)
+		}
+
+		return slices.Contains(strings.Fields(string(raw)), token)
+	})
 }
 
 // placeholders are the dirs mrp may keep its disabled placeholder of st's
@@ -661,6 +719,7 @@ func (rp *cgReplay) replay(st *syntax.CallGraphStage, n cg.TopoNode, in replayIn
 	rp.runStage(st, rel, tasks)
 	rp.posted[st.Fqid] = append(rp.posted[st.Fqid], postedInstance{
 		fork: inst.Fork, key: in.key, outs: tasks.outs, outsValues: tasks.outsValues, forks: tasks.forks, forkValues: tasks.forkValues,
+		gates: tasks.gates,
 	})
 	rp.indexRefs(filepath.Dir(tasks.outs), tasks.outsRefs)
 	rp.indexRefs(tasks.forks, tasks.forkRefs)
@@ -1239,9 +1298,11 @@ func (rp *cgReplay) normJob(raw []byte, meta string) string {
 }
 
 // checkJobInfo requires both jobs' _jobinfo to hold the same keys, and the
-// same values of jobInfoStable.
+// same values of jobInfoStable, but for the Martian version, which names the
+// build of the mrp that ran, a tagged one or one that embeds none.
 func (rp *cgReplay) checkJobInfo(job, ours, theirs string) {
 	o, m := rp.readJobInfo(ours), rp.readJobInfo(theirs)
+	o["version"], m["version"] = rp.anyMartian(ours, o["version"]), rp.anyMartian(theirs, m["version"])
 
 	if g, w := sortedKeys(o), sortedKeys(m); !slices.Equal(g, w) {
 		rp.t.Errorf("%s: _jobinfo keys differ from mrp's (-mrp +mre stage):\n%s", job, cmp.Diff(w, g))
@@ -1252,6 +1313,28 @@ func (rp *cgReplay) checkJobInfo(job, ours, theirs string) {
 			rp.t.Errorf("%s: _jobinfo %s differs from mrp's (-mrp +mre stage):\n%s", job, k, cmp.Diff(w, g))
 		}
 	}
+}
+
+// anyMartian is version, the version record of the _jobinfo in meta, with its
+// Martian version, which it must hold, blanked.
+func (rp *cgReplay) anyMartian(meta string, version json.RawMessage) json.RawMessage {
+	var v map[string]string
+	if err := json.Unmarshal(version, &v); err != nil {
+		rp.t.Fatalf("decode the version in %s/_jobinfo: %v", meta, err)
+	}
+
+	if v["martian"] == "" {
+		rp.t.Errorf("%s/_jobinfo names no Martian version: %s", meta, version)
+	}
+
+	v["martian"] = ""
+
+	raw, err := json.Marshal(v)
+	if err != nil {
+		rp.t.Fatal(err)
+	}
+
+	return raw
 }
 
 func (rp *cgReplay) readJobInfo(meta string) map[string]json.RawMessage {

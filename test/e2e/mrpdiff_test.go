@@ -767,6 +767,9 @@ var mrpDiffCases = []mrpDiffCase{
 	{name: "row_zip_gated", cloud: true},
 	{name: "row_gate_nested", cloud: true},
 	{name: "gathered_unsplit", cloud: true},
+	// A map call one stage disables over another's collection, and map calls
+	// over its outs.
+	{name: "gated_map_chain", cloud: true},
 	// A mapped stage's elements handed on by a sub-pipeline mapped over them,
 	// gathered by a stage and by the pipeline outs.
 	{name: "gathered_elements", cloud: true},

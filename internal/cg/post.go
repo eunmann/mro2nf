@@ -388,10 +388,33 @@ func knownForks(src syntax.MapCallSource) int {
 	return max(src.ArrayLength(), len(src.Keys()))
 }
 
+// resolvable fails for a root that runs over the forks of another map call
+// (rootCount.borrowed) with no gate to disable it, whose outs would be lost,
+// and for one whose forks another gate decides (over), which leaves it none
+// though its own does not disable it, where mrp fails.
+func (g *Graph) resolvable(root *syntax.CallGraphStage) error {
+	c := g.rootCount(root)
+	if c.borrowed != nil && (len(root.Disabled()) == 0 || len(c.over) > 0) {
+		return borrowedForks(root, c.borrowed)
+	}
+
+	return nil
+}
+
+func borrowedForks(root, from *syntax.CallGraphStage) error {
+	return fmt.Errorf("%w: %s maps over what %s returns, whose forks mrp takes for its own, losing what %s returns; call both in one sub-pipeline and map that, over a collection one stage returns",
+		ErrShapeUnsupported, root.Fqid, from.Fqid, root.Fqid)
+}
+
 // expandable fails where mrp cannot expand the forks of a call the instance
-// of st at fork is under (siblingRow).
+// of st at fork is under (siblingRow), or find them again
+// (rootCount.borrowed).
 func (g *Graph) expandable(st *syntax.CallGraphStage, fork Fork) error {
 	for _, root := range st.ForkRoots() {
+		if b := g.rootCount(root).borrowed; b != nil {
+			return borrowedForks(root, b)
+		}
+
 		outer, ok := fork.restrict(g.outerRoots(root))
 		if !ok {
 			continue
@@ -415,27 +438,15 @@ func (w forkWriter) elements(root *syntax.CallGraphStage, fixed Fork, outerAt co
 		return nil
 	}
 
-	var (
-		c      indexed
-		idx    []syntax.CollectionIndex
-		source *splitSource
-		err    error
-	)
-
-	if w.values {
-		c, source, err = w.source(root, outer)
-	}
-
-	switch {
-	case err != nil:
-	case source != nil:
-		idx = c.indices
-	default:
-		idx, err = w.r.sourceIndices(root, outer)
-	}
-
+	c, source, idx, err := w.expand(root, outer)
 	if err != nil {
 		return fmt.Errorf("forks of %s: %w", root.Fqid, err)
+	}
+
+	if len(idx) > 0 {
+		if err := w.r.g.resolvable(root); err != nil {
+			return err
+		}
 	}
 
 	el := elementWriter{forkWriter: w, root: root.Fqid}
@@ -459,6 +470,21 @@ func (w forkWriter) elements(root *syntax.CallGraphStage, fixed Fork, outerAt co
 	}
 
 	return w.count(root, outer, names, idx)
+}
+
+// expand is root's fork indices under outer, with the collection they index
+// and its output where the posted outs hold both (source).
+func (w forkWriter) expand(root *syntax.CallGraphStage, outer Fork) (indexed, *splitSource, []syntax.CollectionIndex, error) {
+	if w.values {
+		c, source, err := w.source(root, outer)
+		if err != nil || source != nil {
+			return c, source, c.indices, err
+		}
+	}
+
+	idx, err := w.r.sourceIndices(root, outer)
+
+	return indexed{}, nil, idx, err
 }
 
 // elementWriter writes the fork elements of root under one fork of its

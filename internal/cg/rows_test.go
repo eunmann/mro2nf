@@ -394,62 +394,118 @@ func TestTopologyRowSiblings(t *testing.T) {
 	}
 }
 
-// TestTopologySiblingOuts: a call mapped over a sibling call's outs alone has
-// its forks from the sibling's own post, gated or not, and one zipped with the
-// row the sibling maps over from what fixes the row: a literal, by PLAN.
-func TestTopologySiblingOuts(t *testing.T) {
-	const mro = `stage SRC(out int[][] xss, src py "stages/src",)
+// TestTopologyRefusesAChainUnderTwoGates: of a gated sub-pipeline that maps
+// over what a gated map call returns, and again over its own outs, the
+// second map call is refused though a gate can disable it: with that gate off
+// and the other on it would have no forks, where mrp fails.
+func TestTopologyRefusesAChainUnderTwoGates(t *testing.T) {
+	const mro = `stage SRC(out int[] xs, src py "stages/src",)
 stage FLAG(out bool off, src py "stages/flag",)
 stage ONE(in int x, out int y, src py "stages/one",)
-stage TWO(in int x, in int y, out int z, src py "stages/two",)
-pipeline ROW(in int[] xs, out int[] zs,)
+pipeline CHAIN(in int[] xs, out int[] ys,)
 {
-    call FLAG()
-    map call ONE(x = split self.xs,) using (disabled = FLAG.off,)
-    map call TWO(x = split ONE.y, y = 1,)
-    return (zs = TWO.z,)
+    map call ONE as A(x = split self.xs,)
+    map call ONE as B(x = split A.y,)
+    return (ys = B.y,)
 }
-pipeline ZIP(in int[] xs, out int[] zs,)
-{
-    map call ONE(x = split self.xs,)
-    map call TWO(x = split self.xs, y = split ONE.y,)
-    return (zs = TWO.z,)
-}
-pipeline P(out ROW[] rows, out ZIP[] zips,)
+pipeline P(out int[] ys,)
 {
     call SRC()
-    map call ROW(xs = split SRC.xss,)
-    map call ZIP(xs = split [[1, 2], [3]],)
-    return (rows = ROW, zips = ZIP,)
+    call FLAG as F()
+    call FLAG as G()
+    call CHAIN as FIRST(xs = SRC.xs,) using (disabled = F.off,)
+    call CHAIN as SECOND(xs = FIRST.ys,) using (disabled = G.off,)
+    return (ys = SECOND.ys,)
 }
 call P()
 `
 
-	src, err := readSource(mro, "pipeline.mro", nil)
+	g, err := Compile([]byte(mro), "pipeline.mro", []string{t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	_, topo, err := src.Witness(nil)
-	if err != nil {
-		t.Fatal(err)
+	if _, err := g.Topology(); !errors.Is(err, ErrShapeUnsupported) || !strings.Contains(err.Error(), "P.SECOND.B maps over what P.SECOND.A returns") {
+		t.Errorf("Topology = %v, want SECOND.B refused", err)
 	}
+}
 
-	want := map[string][]string{"P.ROW.TWO": {"P.ROW.ONE"}, "P.ZIP.TWO": nil}
-	got := map[string][]string{}
+// siblingOuts is a pipeline P that maps ROW over the rows of src, whose TWO
+// splits the inputs two.
+func siblingOuts(src, two string) string {
+	return `stage SRC(in int[][] xss, out int[][] xss, src py "stages/src",)
+stage ONE(in int x, out int y, src py "stages/one",)
+stage TWO(in int x, in int y, out int z, src py "stages/two",)
+pipeline ROW(in int[] xs, out int[] zs,)
+{
+    map call ONE(x = split self.xs,)
+    map call TWO(` + two + `)
+    return (zs = TWO.z,)
+}
+pipeline P(in int[][] xss, out ROW[] rows,)
+{
+    call SRC(xss = self.xss,)
+    map call ROW(xs = split ` + src + `,)
+    return (rows = ROW,)
+}
+call P(xss = [[1, 2], [3]],)
+`
+}
 
-	for _, r := range topo.Roots {
-		if _, ok := want[r.Fqid]; ok {
-			got[r.Fqid] = r.Producers
-		}
-	}
+// TestTopologySiblingOuts: a call over rows zipped with a sibling call's outs
+// over the same row has its forks from what fixes the row. One over the
+// sibling's outs first, or alone, is refused before a stage runs, by the
+// transpile over a stage's rows and by PLAN over the entry's of different
+// lengths, as mrp gathers nothing from it.
+func TestTopologySiblingOuts(t *testing.T) {
+	const (
+		zipped  = "\n        x = split self.xs,\n        y = split ONE.y,\n"
+		sibling = "\n        x = split ONE.y,\n        y = split self.xs,\n"
+		alone   = "x = split ONE.y, y = 1,"
+		literal = "[[1, 2], [3]]"
+	)
 
-	if d := cmp.Diff(want, got); d != "" {
-		t.Errorf("feeders (-want +got):\n%s", d)
-	}
+	for _, tc := range []struct {
+		name, src, two string
+		producers      []string
+		refused        bool
+		plan           error
+	}{
+		{name: "zipped", src: "SRC.xss", two: zipped, producers: []string{"P.SRC"}},
+		{name: "zipped literal", src: literal, two: zipped},
+		{name: "sibling first", src: "SRC.xss", two: sibling, refused: true},
+		{name: "alone", src: "SRC.xss", two: alone, refused: true},
+		{name: "alone over the entry's rows", src: "self.xss", two: alone, plan: ErrShapeUnsupported},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src, err := readSource(siblingOuts(tc.src, tc.two), "pipeline.mro", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
 
-	if _, err := MakePlan(src, src.Invocation, nil, t.TempDir(), ReadInPlace{Host: true}); err != nil {
-		t.Errorf("plan the literal's forks: %v", err)
+			_, topo, err := src.Witness(nil)
+			if tc.refused != errors.Is(err, ErrShapeUnsupported) {
+				t.Fatalf("witness: %v, want refused %v", err, tc.refused)
+			}
+
+			if tc.refused {
+				return
+			}
+
+			for _, r := range topo.Roots {
+				if r.Fqid != "P.ROW.TWO" {
+					continue
+				}
+
+				if d := cmp.Diff(tc.producers, r.Producers); d != "" {
+					t.Errorf("TWO's feeders (-want +got):\n%s", d)
+				}
+			}
+
+			if _, err := MakePlan(src, src.Invocation, nil, t.TempDir(), ReadInPlace{Host: true}); !errors.Is(err, tc.plan) {
+				t.Errorf("plan: %v, want %v", err, tc.plan)
+			}
+		})
 	}
 }
 
