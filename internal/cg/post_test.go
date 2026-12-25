@@ -561,20 +561,40 @@ func TestSplitOfABareReference(t *testing.T) {
 	}
 }
 
-// TestReadOfAGatedChain: a stage that gathers SUM's forks, which come from
-// what KEEP's return, reads the count of KEEP's too, by which mrp numbers
-// SUM's where a gate disables both.
+// TestReadOfAGatedChain: SUM, mapped over what KEEP returns, has KEEP's
+// forks, so the rows' stage posts them and their count, by which a stage that
+// gathers SUM's numbers them where a gate disables both. A fork of SUM the
+// gate leaves on fails before its stage runs, as mrp loses what it returns.
 func TestReadOfAGatedChain(t *testing.T) {
-	g := loadFixture(t, "gated_row_chain").g
+	const sum = "GATED_ROW_CHAIN.ROW.SUM"
 
-	st, err := g.Stage("GATED_ROW_CHAIN.READ")
+	f := loadFixture(t, "gated_row_chain")
+
+	st, err := f.g.Stage("GATED_ROW_CHAIN.READ")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	keep := CountNode("GATED_ROW_CHAIN.ROW.KEEP")
-	if reads := g.nodeReads(st); !slices.ContainsFunc(reads, func(r Read) bool { return r.Node == keep }) {
-		t.Errorf("READ reads no %s: %+v", keep, reads)
+	if reads := f.g.nodeReads(st); !slices.ContainsFunc(reads, func(r Read) bool { return r.Node == CountNode(sum) }) {
+		t.Errorf("READ reads no count of %s: %+v", sum, reads)
+	}
+
+	const rows = `"rows":[{"a":1,"b":2},{}]`
+
+	forks := f.post(f.outs("GATED_ROW_CHAIN.GATE", nil, `{"off":false,`+rows+`}`))
+
+	items := elementItems(t, forks, BareDir(sum))
+	if len(items) != 2 {
+		t.Fatalf("GATE's post wrote %d forks of SUM, want 2", len(items))
+	}
+
+	for off, want := range map[string]error{"true": nil, "false": ErrShapeUnsupported} {
+		gate := f.outs("GATED_ROW_CHAIN.GATE", nil, `{"off":`+off+`,`+rows+`}`)
+		spec := withItems(ArgsSpec{Node: sum, Out: f.next("args")}, items[0], gate)
+
+		if in, _, err := f.g.WriteArgs(spec); !errors.Is(err, want) || in.Disabled != (want == nil) {
+			t.Errorf("SUM with its gate %s: disabled %v, %v, want %v", off, in.Disabled, err, want)
+		}
 	}
 }
 

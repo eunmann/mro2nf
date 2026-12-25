@@ -277,6 +277,13 @@ type rootCount struct {
 	gates []syntax.Exp
 	over  []syntax.Exp
 	reads []countRead
+
+	// borrowed is the map call whose forks mrp takes for the root's
+	// (forksAs), nil for a root of its own forks. mrp then finds no fork of
+	// the root's own (core/resolve.go:495 getParts, "circular fork sources"):
+	// it logs that and gathers nothing from the forks it ran, so a run here
+	// may have the root only where a gate disables it (Graph.resolvable).
+	borrowed *syntax.CallGraphStage
 }
 
 // countRead is a reference counting a root's forks reads, at the elements
@@ -344,7 +351,7 @@ func (g *Graph) countSplit(sp *syntax.SplitExp) rootCount {
 func (g *Graph) countSplitAt(sp *syntax.SplitExp, at map[*syntax.CallStm]syntax.CollectionIndex) rootCount {
 	w := countWalk{g: g, sp: sp, at: at}
 
-	return rootCount{fixing: w.source(g.expandedSource(sp)), gates: w.gates, over: w.over, reads: w.reads}
+	return rootCount{fixing: w.source(g.expandedSource(sp)), gates: w.gates, over: w.over, reads: w.reads, borrowed: w.borrowed}
 }
 
 // expandedSource is the source mrp expands sp's forks from, of sp as it
@@ -375,6 +382,8 @@ type countWalk struct {
 	gates []syntax.Exp
 	over  []syntax.Exp
 	reads []countRead
+
+	borrowed *syntax.CallGraphStage
 
 	within []literalAt
 }
@@ -553,12 +562,14 @@ func (w *countWalk) ref(ref *syntax.RefExp) fixing {
 		return fixing{static: true}
 	}
 
-	if root := w.g.gathered(w.sp, ref); root != nil {
-		if sp := root.Split(); sp == nil || sp.Source.KnownLength() {
-			return fixing{static: true}
+	if root := w.g.forksAs(w.sp, ref); root != nil {
+		w.borrowed = root
+
+		if sp := root.Split(); sp != nil && !sp.Source.KnownLength() {
+			return w.source(w.g.expandedSource(sp))
 		}
 
-		return w.source(root.Split().Source)
+		return fixing{static: true}
 	}
 
 	w.reads = append(w.reads, countRead{ref: ref, within: w.within})
@@ -566,22 +577,10 @@ func (w *countWalk) ref(ref *syntax.RefExp) fixing {
 	return fixing{stages: []string{ref.Id}}
 }
 
-// gathered is the root whose forks split sp's are, where sp's source is a
-// reference to a stage at every fork of one map call sp does not vary with:
-// a call zipped with another's outs forks as that one does, whose stage
-// feeds neither (core/fork.go:1564 expandForkFromRef,
-// getUnmatchedForkParts). It is nil for any other reference, and where sp
-// splits those outs itself, whose elements their stage's instances post.
-func (g *Graph) gathered(sp *syntax.SplitExp, ref *syntax.RefExp) *syntax.CallGraphStage {
-	if slices.Contains(refIDs(ungated(sp.Value)), ref.Id) {
-		return nil
-	}
-
-	return g.forksAs(sp, ref)
-}
-
-// forksAs is gathered, sp's split of those outs itself included: mrp
-// counts its forks as the call's too.
+// forksAs is the map call whose forks mrp takes for sp's, where sp's source
+// is a reference to a stage at every fork of one map call sp does not vary
+// with (core/fork.go:1582 expandForkFromRef, getUnmatchedForkParts), nil for
+// any other reference.
 func (g *Graph) forksAs(sp *syntax.SplitExp, ref *syntax.RefExp) *syntax.CallGraphStage {
 	st, ok := g.stages[ref.Id]
 	if !ok {
@@ -610,16 +609,12 @@ func (g *Graph) forksAs(sp *syntax.SplitExp, ref *syntax.RefExp) *syntax.CallGra
 // split zipped with others may not split itself, and false for a source that
 // is neither.
 func (g *Graph) forkSource(sp *syntax.SplitExp) (splitSource, bool) {
-	src := sp.Source
+	src := g.expandedSource(sp)
 	if set, ok := src.(*syntax.MapCallSet); ok {
 		src = set.Master
 	}
 
 	if bound, ok := src.(*syntax.BoundReference); ok {
-		if root := g.gathered(sp, bound.Exp); root != nil && root.Split() != nil {
-			return g.forkSource(root.Split())
-		}
-
 		src = bound.Exp
 	}
 

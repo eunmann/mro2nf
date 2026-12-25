@@ -221,6 +221,12 @@ func (g *Graph) soleFeeders(root *syntax.CallGraphStage) error {
 		return sharedForks(root, c.stages, "the count of one fork reads several of them")
 	}
 
+	if len(c.stages) > 0 {
+		if err := g.resolvable(root); err != nil {
+			return err
+		}
+	}
+
 	if _, ok := g.rowFed[root.Fqid]; ok {
 		return nil
 	}
