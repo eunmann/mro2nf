@@ -747,6 +747,8 @@ work/ab/cdef…/
 
 The metadata directory holds what `mrp` writes for the job: `_args`,
 `_jobinfo`, `_outs`, `_stdout`, `_stderr`, `_log`, and `_errors` or `_assert`.
+Its `tmp/`, the job's `$TMPDIR`, is removed when a main or join job succeeds, as
+`mrp` does before the next stage starts, and kept when the job fails.
 
 On `awsbatch` the work directory is on S3, and Nextflow uploads a task's
 outputs only when it succeeds. A failed task keeps `.command.sh`,

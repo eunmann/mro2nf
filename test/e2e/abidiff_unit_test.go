@@ -115,6 +115,7 @@ func TestABINormalizePaths(t *testing.T) {
 		{name: "dir", in: filepath.Join(dir, "tree"), want: "dir:" + treeSum + ":tree"},
 		{name: "absent_under_own_files", in: filepath.Join(own, "sub", "gone.bam"), want: "<files>/sub/gone.bam"},
 		{name: "absent_elsewhere_verbatim", in: filepath.Join(dir, "gone.txt"), want: filepath.Join(dir, "gone.txt")},
+		{name: "absent_in_job_tmp", in: filepath.Join(dir, "join-u0123abcdef", "tmp", "s", "gone.txt"), want: "<join>/tmp/s/gone.txt"},
 		{name: "own_prefix_needs_separator", in: own + "x/y", want: own + "x/y"},
 	}
 
