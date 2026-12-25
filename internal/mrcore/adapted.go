@@ -96,6 +96,9 @@ func (node *Node) resolvePipelineOutputs(fork ForkId) (json.Marshaler, syntax.Ty
 
 func (node *TopNode) resolveMerge(binding *syntax.MergeExp, t syntax.Type,
 	fork ForkId, readSize int64) (bool, json.Marshaler, error) {
+	if node.unmapped(binding, fork) {
+		return true, nil, errUnmapped
+	}
 	var innerT syntax.Type
 	switch t := t.(type) {
 	case *syntax.ArrayType:

@@ -31,7 +31,7 @@ func (top *TopNode) splitElement(binding *syntax.SplitExp, t syntax.Type,
 	if part.Split.Call == binding.Call {
 		v, ok, err := top.store.SplitElement(binding, t, fork, part)
 		if err != nil {
-			return resolved{ready: true, err: fmt.Errorf("staged element of split %s: %w", binding.Call.Id, err)}, true
+			return resolved{ready: true, err: storeError(fmt.Errorf("staged element of split %s: %w", binding.Call.Id, err))}, true
 		}
 
 		if ok {

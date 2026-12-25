@@ -48,7 +48,7 @@ func mrcoreAdapted() map[string]adaptation {
 		"type Fork":                      {"5aa2996bf7cd", "the fork id and name, and core's DisabledState as a flag"},
 		"var missingValueError":          {"b13b3d870e85", "ErrNoElement, which a missing key's error wraps so a binding reading it still runs"},
 		"(*Node).resolveInputs":          {"0a59a4a5ed1b", "a job's _args only (no keep-split), no read limit, a not-ready read fails"},
-		"(*TopNode).resolveMerge":        {"95a52a8cb424", "getParts' errors are returned, not also printed"},
+		"(*TopNode).resolveMerge":        {"95a52a8cb424", "getParts' errors are returned, not also printed; a merge over a source of unknown kind that forks nothing fails as unmapped"},
 		"(*TopNode).getParts":            {"9e09c353ab1a", "expands the bound node scoped to the fork (view), its table parts recomputed; a part left unstaged fails where it is read"},
 		"(*TopNode).resolveSplit":        {"80bfa74d7924", "takes a staged, literal or merged element without resolving the collection (splitElement)"},
 		"getArrayElement":                {"539a94960148", "an index past the end wraps ErrNoElement"},

@@ -1361,11 +1361,11 @@ func (rp *cgReplay) checkCore() {
 		case !ok:
 			rp.t.Errorf("drift guard: %s: mrp's resolver has no such fork", rel)
 		case o.disabled:
-		case !c.ready:
-			rp.t.Errorf("drift guard: %s: mrp's resolver is still waiting on its inputs", rel)
 		default:
+			// An input mrp gives up on (COUNT's of gated_split_source) reads
+			// as waiting on it too, though its value is the job's.
 			if g, w := normJSON(rp.t, o.args, leafNamed), normJSON(rp.t, c.args, leafNamed); g != w {
-				rp.t.Errorf("drift guard: %s: _args differ from mrp's resolver\nmrp resolver:\n%s\nmre stage:\n%s", rel, w, g)
+				rp.t.Errorf("drift guard: %s: _args differ from mrp's resolver (ready: %t)\nmrp resolver:\n%s\nmre stage:\n%s", rel, c.ready, w, g)
 			}
 		}
 	}

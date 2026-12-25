@@ -39,6 +39,8 @@ var (
 	ErrNoElement = errors.New("no such element")
 
 	errNotReady    = errors.New("binding not ready")
+	errUnmapped    = errors.New("merge over a source of unknown kind")
+	errStore       = errors.New("read of a staged value")
 	errUnknownNode = errors.New("no call graph node")
 )
 
@@ -82,6 +84,39 @@ func (f *Fork) staged(split *syntax.SplitExp) json.Marshaler {
 	}
 
 	return out
+}
+
+// unmapped reports whether binding merges a map call whose source is of
+// unknown kind, which core fails to resolve, and null, so that it forks
+// nothing at fork: a call over what a gate disables. One that forks, which
+// mrp never expands, fails here as in core.
+func (t *TopNode) unmapped(binding *syntax.MergeExp, fork ForkId) bool {
+	if binding.MergeOver.CallMode() != syntax.ModeUnknownMapCall {
+		return false
+	}
+
+	unstaged := len(t.unstaged)
+	parts, errs := t.getParts(binding.GetCall(), fork, binding.Call.GetFqid())
+
+	if errs.If() != nil || len(t.unstaged) > unstaged {
+		return false
+	}
+
+	return !slices.ContainsFunc(parts, func(p *ForkSourcePart) bool {
+		_, empty := p.Id.(emptyFork)
+
+		return !empty
+	})
+}
+
+// storeError is err, the store's, as no error of core's (mrpRuns): but for
+// a missing element, which a partner's store reports.
+func storeError(err error) error {
+	if errors.Is(err, ErrNoElement) {
+		return err
+	}
+
+	return fmt.Errorf("%w: %w", errStore, err)
 }
 
 // NewTop is the call graph under root, its outs read from store.
@@ -393,7 +428,7 @@ func (f *Fork) outs(path string, t syntax.Type) (LazyArgumentMap, error) {
 
 	outs, err := f.node.top.store.Outs(st, f.forkId, path, t)
 	if err != nil {
-		return nil, fmt.Errorf("outs of %s: %w", f.fqname, err)
+		return nil, storeError(fmt.Errorf("outs of %s: %w", f.fqname, err))
 	}
 
 	return outs, nil

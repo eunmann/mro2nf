@@ -25,6 +25,9 @@ type bindingWalk struct {
 	// count, if set, is called in visit's place with each root whose counts
 	// serve a read of the collection its forks come from (countedBy), ref.
 	count func(root *syntax.CallGraphStage, ref *syntax.RefExp, ctx []splitCtx)
+	// gathers are the calls whose forks the merges about the expression
+	// walked gather.
+	gathers []*syntax.CallStm
 }
 
 // readRef is a reference to stage outs and the type its reader takes it as,
@@ -158,13 +161,29 @@ func (w *bindingWalk) split(x *syntax.SplitExp, ctx []splitCtx) {
 // It reads what counting them reads (Graph.countAt), not the source's
 // every value. Its fork node only names the node whose forks it gathers and
 // constrains them (core/resolve.go:330-348 resolveMerge), so no value of it
-// is read.
+// is read. A merge of a call whose fork one about it gathers reads that fork
+// alone, taken as the whole t, as mrp does: a map call over a mapped call's
+// outs, gathered where it hands them on.
 func (w *bindingWalk) merge(x *syntax.MergeExp, t syntax.Type, ctx []splitCtx) {
 	if w.g.mergeGathersNone(x, w.reader.forkRoots()) {
 		return
 	}
 
+	if slices.Contains(w.gathers, x.GetCall()) {
+		w.exp(boundExp{x.Value, t}, ctx)
+
+		return
+	}
+
+	outer := w.gathers
+	if root, ok := w.g.mergeCounted(x, w.reader.forkRoots()); ok {
+		w.gathers = append(slices.Clip(outer), root.Call())
+	}
+
 	w.exp(boundExp{x.Value, w.g.elementOf(t)}, ctx)
+
+	w.gathers = outer
+
 	w.countReads(x, ctx)
 }
 

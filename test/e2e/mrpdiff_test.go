@@ -730,6 +730,9 @@ var mrpDiffCases = []mrpDiffCase{
 	// Calls that take different members of one row, whose files two of the
 	// row's elements share.
 	{name: "row_members", cloud: true},
+	// A mapped stage's elements handed on by a sub-pipeline mapped over them,
+	// gathered by a stage and by the pipeline outs.
+	{name: "gathered_elements", cloud: true},
 	// Calls one gate disables with the stage whose outs they split; and calls
 	// a gate disables over a row one fork of a mapped stage returned.
 	{name: "gated_split_source", cloud: true},
