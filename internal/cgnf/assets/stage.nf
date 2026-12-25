@@ -218,12 +218,13 @@ def memoryOf(setting) {
 // is read after the profile that sets both, so one that sets the clamp
 // leaves the pool the host's, which the run warns of; and one that sets the
 // params cores and mem sets neither, which fails the run. Before 26.10 the
-// local executor can lose track of cpus and memory a finished task gave back
-// (nextflow-io/nextflow#7816), and a job that needs them then waits forever:
-// no setting avoids it while tasks share a pool, so the run warns.
+// local executor can miscount the cpus and memory its tasks hold
+// (nextflow-io/nextflow#7816): too few free, and a job that needs them waits
+// forever; too many, and more tasks run at once than the pool allows. No
+// setting avoids it while tasks share a pool, so the run warns.
 def checkPool(Boolean local, cores, mem) {
     if (local && nextflow.version.matches('<26.10.0')) {
-        log.warn("Nextflow ${nextflow.version} can hang a local run, with a task queued and none running (nextflow-io/nextflow#7816): use 26.10 or later, or stop a hung run and -resume it")
+        log.warn("Nextflow ${nextflow.version} can hang a local run, with a task queued and none running, or run more tasks at once than the pool allows (nextflow-io/nextflow#7816): use 26.10 or later, or stop a hung run and -resume it")
     }
     def conf = nextflow.Global.session.config
     def lim = conf.navigate('process.resourceLimits')
@@ -856,8 +857,8 @@ workflow ROWS {
 // ELEMENTS is the forks of a stage-fed root its producer posted, one item
 // (rootItem) per fork: that with the element node takes, or, where it takes
 // none, the fork without it, but none loses a fork the producer posted
-// another way alone. A map key's token follows an item's ordinals after an @; an array fork's is
-// its ordinal.
+// another way alone. A map key's token follows an item's ordinals after an @;
+// an array fork's is its ordinal.
 workflow ELEMENTS {
     take:
     forks
@@ -912,8 +913,8 @@ def partnerAt(Map m, List path, String absent) {
 // it on the stage's roots, at positions at, or, where it has none, an
 // absent record, which reads null or a missing element as mrp reads the
 // output's element there (partnerAt). The elements are those named partner
-// that node takes. With limits, only an instance that meets
-// one gets it (within).
+// that node takes. With limits, only an instance that meets one gets it
+// (within).
 workflow ZIP {
     take:
     inst

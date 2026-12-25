@@ -259,13 +259,13 @@ var localPoolCases = map[string]struct {
 // do, not only what each asks for. process.resourceLimits alone bounds each
 // task only, which the run says, and the params set where no profile reads
 // them fail it before any task. A Nextflow before 26.10, whose local executor
-// can leak the pool, is warned of.
+// can miscount the pool, is warned of.
 func TestLocalPoolIsShared(t *testing.T) {
 	t.Parallel()
 
 	requireTools(t, "nextflow", "java", "python3")
 
-	leaks := slices.Compare(versionParts(t, nextflowVersion(t)), []int{26, 10}) < 0
+	miscounts := slices.Compare(versionParts(t, nextflowVersion(t)), []int{26, 10}) < 0
 
 	for name, tc := range localPoolCases {
 		t.Run(name, func(t *testing.T) {
@@ -292,11 +292,13 @@ func TestLocalPoolIsShared(t *testing.T) {
 				t.Errorf("run.log says of the pool %t, want %q:\n%s", says, tc.log, raw)
 			}
 
-			if warned := strings.Contains(string(raw), "can hang a local run"); warned != leaks {
-				t.Errorf("run.log warns of the local executor's leak %t, want %t:\n%s", warned, leaks, raw)
+			if warned := strings.Contains(string(raw), "can hang a local run"); warned != miscounts {
+				t.Errorf("run.log warns that the local executor can miscount the pool %t, want %t:\n%s", warned, miscounts, raw)
 			}
 
-			if tc.peak == 0 {
+			// The miscount can free a cpu a task still holds, so one more runs
+			// at once (nextflow-io/nextflow#7816).
+			if tc.peak == 0 || miscounts {
 				return
 			}
 

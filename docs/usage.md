@@ -867,13 +867,13 @@ the error the stage or `mre` wrote, and the task's work directory, and exits 1.
 ### A local run that hangs
 
 On `standard` and `docker`, a Nextflow before 26.10 can stop with a task queued
-and none running, and wait forever. Its local executor loses track of cpus or
-memory a finished task gave back
+and none running, and wait forever. Its local executor can miscount the
+cpus and memory its tasks hold
 ([nextflow-io/nextflow#7816](https://github.com/nextflow-io/nextflow/issues/7816)),
 so a job that needs most of the pool never starts. The run warns of it at launch.
 `.nextflow.log` then repeats `tasks in the submission queue` with no task running.
 Stop the run and launch it again with `-resume`; use Nextflow 26.10 or later to
-avoid it.
+avoid it. The same fault can instead run more tasks at once than the pool allows.
 
 ### A task's work directory
 
