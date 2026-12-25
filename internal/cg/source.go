@@ -228,9 +228,11 @@ func (s Source) InParams(id string, mroPaths []string) ([]*syntax.StructMember, 
 //
 // It returns the topology the project is wired by: the witness's, with what
 // its variants hold that it lacks (addVariants), so a project runs an
-// invocation with a null input or uniform nested collections too.
+// invocation with a null input or uniform nested collections too; or the
+// same of a witness whose flags differ element to element, where that forks
+// a node on more (rowFlagged).
 func (s Source) Witness(mroPaths []string) (*Graph, Topology, error) {
-	args, g, err := s.witnessArgs(mroPaths, false)
+	args, g, err := s.witnessArgs(mroPaths, witnessLike{})
 	if err != nil {
 		return nil, Topology{}, err
 	}
@@ -242,6 +244,10 @@ func (s Source) Witness(mroPaths []string) (*Graph, Topology, error) {
 
 	if err := s.addVariants(&t, g, args, mroPaths); err != nil {
 		return nil, Topology{}, err
+	}
+
+	if rows, rt, ok := s.rowFlagged(t, mroPaths); ok {
+		return rows, rt, nil
 	}
 
 	return g, t, nil
@@ -325,9 +331,15 @@ func (s Source) compileArgs(args core.LazyArgumentMap, mroPaths []string) (*Grap
 	return Compile([]byte(src), s.Path(), mroPaths)
 }
 
-// witnessArgs are the witness invocation's args and its call graph, its
-// nested collections all of one length where uniform.
-func (s Source) witnessArgs(mroPaths []string, uniform bool) (core.LazyArgumentMap, *Graph, error) {
+// witnessLike is what a witness invocation's values are like. Uniform makes
+// its nested collections all of one length, rowFlags the flags of every
+// element of a collection but the first true, and on, of one value, those in
+// it.
+type witnessLike struct{ uniform, rowFlags, on bool }
+
+// witnessArgs are the args of the witness invocation of values like and
+// its call graph.
+func (s Source) witnessArgs(mroPaths []string, like witnessLike) (core.LazyArgumentMap, *Graph, error) {
 	callable, lookup, err := s.callable(s.Invocation.Call, mroPaths)
 	if err != nil {
 		return nil, nil, err
@@ -336,7 +348,7 @@ func (s Source) witnessArgs(mroPaths []string, uniform bool) (core.LazyArgumentM
 	witness := map[string]json.RawMessage{}
 
 	for _, p := range callable.GetInParams().List {
-		v := witnessValue(lookup.Get(p.GetTname()), lookup, witnessWidth, uniform)
+		v := witnessValue(lookup.Get(p.GetTname()), lookup, witnessWidth, like)
 		if slices.Contains(s.Invocation.SplitArgs, p.GetId()) {
 			v = append(append(json.RawMessage("["), v...), ']')
 		}
@@ -376,14 +388,17 @@ func (s Source) witnessArgs(mroPaths []string, uniform bool) (core.LazyArgumentM
 }
 
 // witnessValue is the witness value of type t whose collections hold n
-// elements, the i-th element's own collections i+1, or n where uniform.
-func witnessValue(t syntax.Type, lookup *syntax.TypeLookup, n int, uniform bool) json.RawMessage {
-	inner := func(i int) int {
-		if uniform {
-			return n
+// elements, the i-th element's own collections i+1, or as like has them.
+func witnessValue(t syntax.Type, lookup *syntax.TypeLookup, n int, like witnessLike) json.RawMessage {
+	element := func(t syntax.Type, i int) json.RawMessage {
+		el := like
+		el.on = like.on || (like.rowFlags && i > 0)
+
+		if like.uniform {
+			return witnessValue(t, lookup, n, el)
 		}
 
-		return i + 1
+		return witnessValue(t, lookup, i+1, el)
 	}
 
 	switch t := t.(type) {
@@ -393,9 +408,9 @@ func witnessValue(t syntax.Type, lookup *syntax.TypeLookup, n int, uniform bool)
 			elem = lookup.GetArray(t.Elem, t.Dim-1)
 		}
 
-		return collection(n, func(i int) []byte { return witnessValue(elem, lookup, inner(i), uniform) }, "[", "]", nil)
+		return collection(n, func(i int) []byte { return element(elem, i) }, "[", "]", nil)
 	case *syntax.TypedMapType:
-		return collection(n, func(i int) []byte { return witnessValue(t.Elem, lookup, inner(i), uniform) }, "{", "}", func(i int) string {
+		return collection(n, func(i int) []byte { return element(t.Elem, i) }, "{", "}", func(i int) string {
 			return strconv.Quote(strconv.Itoa(i)) + ":"
 		})
 	case *syntax.StructType:
@@ -409,14 +424,14 @@ func witnessValue(t syntax.Type, lookup *syntax.TypeLookup, n int, uniform bool)
 			}
 
 			b.WriteString(strconv.Quote(m.Id) + ":")
-			b.Write(witnessValue(lookup.Get(m.Tname), lookup, n, uniform))
+			b.Write(witnessValue(lookup.Get(m.Tname), lookup, n, like))
 		}
 
 		b.WriteByte('}')
 
 		return json.RawMessage(b.String())
 	default:
-		return scalarWitness(t)
+		return scalarWitness(t, like.on)
 	}
 }
 
@@ -445,8 +460,9 @@ func collection(n int, elem func(int) []byte, open, closing string, key func(int
 }
 
 // scalarWitness is the witness value of a type that is no collection or
-// struct: a file type's value names a file, which no compile reads.
-func scalarWitness(t syntax.Type) json.RawMessage {
+// struct, a flag's on: a file type's value names a file, which no compile
+// reads.
+func scalarWitness(t syntax.Type, on bool) json.RawMessage {
 	id := ""
 	if t != nil {
 		id = t.TypeId().Tname
@@ -454,7 +470,7 @@ func scalarWitness(t syntax.Type) json.RawMessage {
 
 	switch id {
 	case syntax.KindBool:
-		return json.RawMessage("false")
+		return json.RawMessage(strconv.FormatBool(on))
 	case syntax.KindInt:
 		return json.RawMessage("0")
 	case syntax.KindFloat:

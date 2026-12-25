@@ -56,7 +56,10 @@ only for some values ([`addVariants`](../internal/cg/variants.go)): one input
 null, one flag true, uniform nested lengths, and for each distinct set of gates,
 every input at once that leaves those gates alone. The last finds a stage that
 drops a fork root only when several flags are true, without compiling each
-combination of flags. At run time PLAN checks the real invocation fits
+combination of flags. A call that takes nothing of its fork but a flag of an
+entry collection runs once where those flags agree, so where a witness whose
+flags differ element to element forks a node on more roots, the project is
+wired by that one. At run time PLAN checks the real invocation fits
 ([`Topology.Covers`](../internal/cg/topology.go)).
 
 **Topology.** [`Graph.Topology`](../internal/cg/topology.go) reduces the call

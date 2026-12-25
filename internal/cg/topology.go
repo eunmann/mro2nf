@@ -886,7 +886,7 @@ func (t Topology) withVariant(v Topology) Topology {
 
 		n := &t.Nodes[x]
 		n.Reads = mergeReads(n.Reads, t.posted(vn.Reads), sh)
-		n.Collapsible = n.Collapsible || (len(vn.Roots) < len(n.Roots) && subset(n.Roots, vn.Roots))
+		n.Collapsible = n.Collapsible || vn.Collapsible || (len(vn.Roots) < len(n.Roots) && subset(n.Roots, vn.Roots))
 	}
 
 	t.Outs = mergeReads(t.Outs, t.posted(v.Outs), sh)

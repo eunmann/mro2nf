@@ -152,7 +152,7 @@ func variantOf(g *Graph) (variant, bool) {
 // compile-time forks: a merge's (merge_unforked_pipeline), or a root's,
 // which the entry then fixes (witness_known_inner).
 func (s Source) addVariants(t *Topology, g *Graph, args core.LazyArgumentMap, mroPaths []string) error {
-	if _, u, err := s.witnessArgs(mroPaths, true); err == nil {
+	if _, u, err := s.witnessArgs(mroPaths, witnessLike{uniform: true}); err == nil {
 		if v, ok := variantOf(u); ok {
 			*t = t.withVariant(v.topo)
 		}
@@ -190,6 +190,39 @@ func (s Source) addVariants(t *Topology, g *Graph, args core.LazyArgumentMap, mr
 	t.Nodes = dependencyOrder(byID, t.Roots)
 
 	return nil
+}
+
+// rowFlagged is the witness whose flags differ element to element and its
+// topology, where that forks a node on more roots than t, the topology of the
+// one whose flags are all false, and covers t: a call that takes nothing of
+// its fork but a flag runs once where the flags agree, and at each fork where
+// they do not.
+func (s Source) rowFlagged(t Topology, mroPaths []string) (*Graph, Topology, bool) {
+	args, g, err := s.witnessArgs(mroPaths, witnessLike{rowFlags: true})
+	if err != nil {
+		return nil, Topology{}, false
+	}
+
+	rt, err := g.wiring()
+	if err != nil {
+		return nil, Topology{}, false
+	}
+
+	roots := map[string]int{}
+	for _, n := range t.Nodes {
+		roots[n.Fqid] = len(n.Roots)
+	}
+
+	if !slices.ContainsFunc(rt.Nodes, func(n TopoNode) bool { return len(n.Roots) > roots[n.Fqid] }) {
+		return nil, Topology{}, false
+	}
+
+	rt = rt.withVariant(t)
+	if rt.Covers(t) != nil || s.addVariants(&rt, g, args, mroPaths) != nil {
+		return nil, Topology{}, false
+	}
+
+	return g, rt, true
 }
 
 // narrowed are the sets of lessenings, by their indices in single, that

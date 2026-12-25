@@ -8,7 +8,9 @@
 # whose own stages a gate disables, to a sub-pipeline that maps over it: mrp
 # panics saving its final state where that row is empty or null. FLAGGED takes
 # its gate from the fork of a mapped stage at its own index, which alone holds
-# whether its AFTER forks.
+# whether its AFTER forks. SKIPPED takes nothing of its fork but one of the
+# entry's flags: its stages run once where those agree, and per fork where
+# they do not.
 filetype txt;
 
 stage FLAG(
@@ -339,8 +341,33 @@ pipeline FLAGGED(
     )
 }
 
+pipeline SKIPPED(
+    in  int[] xs,
+    in  bool  off,
+    out int[] xs,
+    out int[] total,
+)
+{
+    call LIST(
+        xs = self.xs,
+    ) using (
+        disabled = self.off,
+    )
+
+    call TOTAL(
+        ys = LIST.xs,
+    )
+
+    return (
+        xs    = LIST.xs,
+        total = TOTAL.ys,
+    )
+}
+
 pipeline GATED_MAP_CHAIN(
+    in  bool[]    offs,
     out FLAGGED[] flagged,
+    out SKIPPED[] skipped,
     out CHAIN     open,
     out CHAIN     shut,
     out CHAIN[]   rows,
@@ -368,6 +395,14 @@ pipeline GATED_MAP_CHAIN(
             2,
         ],
         off = split FLAGS.off,
+    )
+
+    map call SKIPPED(
+        xs  = [
+            1,
+            2,
+        ],
+        off = split self.offs,
     )
 
     call WRAPPED(
@@ -493,6 +528,7 @@ pipeline GATED_MAP_CHAIN(
 
     return (
         flagged      = FLAGGED,
+        skipped      = SKIPPED,
         open         = OPEN,
         shut         = SHUT,
         rows         = ROWS,
@@ -507,4 +543,9 @@ pipeline GATED_MAP_CHAIN(
     )
 }
 
-call GATED_MAP_CHAIN()
+call GATED_MAP_CHAIN(
+    offs = [
+        false,
+        true,
+    ],
+)
