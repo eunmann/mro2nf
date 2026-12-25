@@ -121,10 +121,19 @@ runtime image, scans the image with Grype, and smoke-tests each on its
 platform. Only then does it tag, push `ghcr.io/eunmann/mro2nf-runtime:<version>`,
 and publish the GitHub release with the archives, `SHA256SUMS`, the notes, and
 GitHub's list of merged PRs. The highest stable version becomes `latest`, for
-the image and the GitHub release. A failure before publishing leaves nothing
-behind; if publishing fails partway, delete the tag, image and release it
-created and dispatch again. `-f dry_run=true` builds everything and publishes
-nothing.
+the image and the GitHub release. `-f dry_run=true` builds everything and
+publishes nothing.
+
+A published release is immutable: its tag and files are locked, so replace a bad
+one with a new version. After a failed run:
+
+- No tag: nothing was published. Dispatch again.
+- A tag but no published release: a repository admin, whom the "Release tags"
+  ruleset lets delete tags, runs `git push origin --delete <version>` and
+  deletes the draft release if one is left. Then dispatch again, which
+  overwrites the image; to drop the version instead, delete the image too.
+- A published release: only the image's `latest` tag was not moved. Copy the
+  version's image to it with `skopeo copy --all --preserve-digests`.
 
 The archives are reproducible: sorted entries, root ownership, the commit's
 time, and gzip without a name or timestamp. Releases after v0.6.0 carry build

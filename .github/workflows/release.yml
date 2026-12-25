@@ -316,9 +316,8 @@ jobs:
 
   # The only job that writes. It runs after every build and smoke test
   # succeeded, and never in a dry run: it tags, pushes the image, creates the
-  # release, then moves the image's latest tag. A single job publishes because
-  # build legs racing to create the same release is a known flakiness source
-  # (duplicate-release 409s in action-gh-release).
+  # release, then moves the image's latest tag. A single job publishes, since
+  # the release must have every archive before it is published.
   publish:
     name: Tag and publish
     needs: [gate, build, smoke, image]
@@ -409,19 +408,18 @@ jobs:
           subject-checksums: SHA256SUMS
       - if: github.event.repository.private
         run: echo "::warning::no build provenance for the binaries or the image; GitHub attestations need a public repository here"
-      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
-        with:
-          tag_name: ${{ inputs.version }}
-          files: |
-            mro2nf-*.tar.gz
-            SHA256SUMS
-          fail_on_unmatched_files: true
-          prerelease: ${{ env.PRERELEASE }}
-          make_latest: ${{ steps.latest.outputs.latest }}
-          # The action prepends body_path's text to the generated notes
-          # (src/github.ts at v3.1.0); empty notes leave just the list.
-          body_path: ${{ runner.temp }}/release-notes.md
-          generate_release_notes: true
+      # Releases are immutable: publishing one locks its assets. gh uploads them
+      # to a draft and then publishes it, a pre-release too, and deletes the
+      # draft if either fails. The notes go above the generated list.
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LATEST: ${{ steps.latest.outputs.latest }}
+        run: |
+          gh release create "$VERSION" mro2nf-*.tar.gz SHA256SUMS \
+            --verify-tag --title "$VERSION" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" --generate-notes \
+            --prerelease="$PRERELEASE" --latest="$LATEST"
       # Last, so a release that failed partway leaves latest as it was.
       - name: Move the image's latest tag
         if: ${{ steps.latest.outputs.latest == 'true' }}
