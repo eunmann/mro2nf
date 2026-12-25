@@ -756,6 +756,7 @@ var mrpDiffCases = []mrpDiffCase{
 	// Calls that take different members of one row, whose files two of the
 	// row's elements share.
 	{name: "row_members", cloud: true},
+	{name: "row_gate_nested", cloud: true},
 	// A mapped stage's elements handed on by a sub-pipeline mapped over them,
 	// gathered by a stage and by the pipeline outs.
 	{name: "gathered_elements", cloud: true},

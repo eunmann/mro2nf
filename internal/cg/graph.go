@@ -751,17 +751,61 @@ func ungated(e syntax.Exp) syntax.Exp {
 	return e
 }
 
+// refIDs are the stages whose outs e takes values from, or a split in it its
+// forks, less those that only fix the forks it reads another at.
 func refIDs(e syntax.Exp) []string {
-	seen := map[string]bool{}
-
 	var out []string
 
-	for _, r := range e.FindRefs() {
-		if !seen[r.Id] {
-			seen[r.Id] = true
-			out = append(out, r.Id)
+	eachRef(e, func(id string) {
+		if !slices.Contains(out, id) {
+			out = append(out, id)
 		}
-	}
+	})
 
 	return out
+}
+
+// eachRef calls fn with the stage of each reference FindRefs finds in e but
+// for those of the sources a reference's fork indices name.
+func eachRef(e syntax.Exp, fn func(id string)) {
+	switch x := e.(type) {
+	case *syntax.RefExp:
+		fn(x.Id)
+	case *syntax.ArrayExp:
+		for _, v := range x.Value {
+			eachRef(v, fn)
+		}
+	case *syntax.MapExp:
+		for _, k := range slices.Sorted(maps.Keys(x.Value)) {
+			eachRef(x.Value[k], fn)
+		}
+	case *syntax.DisabledExp:
+		eachRef(x.Disabled, fn)
+		eachRef(x.Value, fn)
+	case *syntax.MergeExp:
+		eachRef(x.Value, fn)
+
+		if x.ForkNode != nil {
+			fn(x.ForkNode.Id)
+		}
+	case *syntax.SplitExp:
+		eachRef(x.Value, fn)
+		sourceRef(x.Source, fn)
+	}
+}
+
+// sourceRef is eachRef of the source of a split's forks.
+func sourceRef(src syntax.MapCallSource, fn func(id string)) {
+	switch x := src.(type) {
+	case *syntax.MapCallSet:
+		switch m := x.Master.(type) {
+		case *syntax.RefExp:
+			fn(m.Id)
+		case *syntax.BoundReference:
+			fn(m.Exp.Id)
+		}
+	case *syntax.ArrayExp, *syntax.MapExp:
+	case syntax.Exp:
+		eachRef(x, fn)
+	}
 }
