@@ -51,7 +51,7 @@ type generator struct {
 }
 
 // build draws the candidate program of seed and attempt, and, with shapes,
-// the calls addShapes and addElementReads add to it.
+// the calls addShapes, addElementReads and addMemberReads add to it.
 func build(seed, attempt uint64, shapes bool) *Program {
 	g := &generator{
 		r:     rand.New(rand.NewPCG(seed, attempt)),
@@ -66,6 +66,7 @@ func build(seed, attempt uint64, shapes bool) *Program {
 	if shapes {
 		g.addShapes(top)
 		g.addElementReads(top)
+		g.addMemberReads(top)
 	}
 
 	g.prog.Pipelines = append(g.prog.Pipelines, top.p)
