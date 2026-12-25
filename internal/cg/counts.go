@@ -105,8 +105,7 @@ func (g *Graph) countable(root *syntax.CallGraphStage) (syntax.ForkRootList, boo
 		return nil, false
 	}
 
-	deps := map[*syntax.CallStm]bool{}
-	splitCalls(sp.Value, deps)
+	deps := forkCalls(sp)
 	delete(deps, root.Call())
 
 	var outer syntax.ForkRootList

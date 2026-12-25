@@ -687,8 +687,7 @@ func (g *Graph) addOuter(root *syntax.CallGraphStage, before syntax.ForkRootList
 		return
 	}
 
-	deps := map[*syntax.CallStm]bool{}
-	splitCalls(sp.Value, deps)
+	deps := forkCalls(sp)
 
 	for _, o := range before {
 		if deps[o.Call()] && !slices.ContainsFunc(g.outer[root.Fqid], func(c *syntax.CallGraphStage) bool { return c.Fqid == o.Fqid }) {
@@ -698,11 +697,25 @@ func (g *Graph) addOuter(root *syntax.CallGraphStage, before syntax.ForkRootList
 }
 
 // outerRoots are the map calls root's fork set varies with, outermost
-// first: those its split source is forked on, none when the source's length
-// is known. A root's fork elements are keyed by these and root alone,
+// first: those its split is forked on (forkCalls), none when the source's
+// length is known. A root's fork elements are keyed by these and root alone,
 // whatever else a stage forked on root is forked on.
 func (g *Graph) outerRoots(root *syntax.CallGraphStage) syntax.ForkRootList {
 	return g.outer[root.Fqid]
+}
+
+// forkCalls are the map calls the fork set of sp's call varies with: those
+// its value is forked on and those its source is, which is the collection of
+// another argument where sp's own may be disabled.
+func forkCalls(sp *syntax.SplitExp) map[*syntax.CallStm]bool {
+	calls := map[*syntax.CallStm]bool{}
+	splitCalls(sp.Value, calls)
+
+	if src, ok := sp.Source.(syntax.Exp); ok {
+		splitCalls(src, calls)
+	}
+
+	return calls
 }
 
 // splitCalls adds the map calls e is forked on to out, as Martian's
