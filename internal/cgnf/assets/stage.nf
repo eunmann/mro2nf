@@ -561,13 +561,24 @@ def published(Path p) {
 // dir as an empty `<key>/` object.
 def publishedSource(Path p, Map e) {
     if (!e.local) {
-        return file(e.source, glob: false)
+        return pathOf(e.source)
     }
     def src = p.resolve(e.source)
     if (e.dir) {
         src.mkdirs()
     }
     return src
+}
+
+// pathOf is the path at names, a glob's characters its own. file() refuses
+// one that ends in a blank, as a stage's file name may, so each such name is
+// resolved from its dir.
+def pathOf(String at) {
+    if (at == at.trim()) {
+        return file(at, glob: false)
+    }
+    def cut = at.lastIndexOf('/')
+    return pathOf(at.substring(0, cut)).resolve(at.substring(cut + 1))
 }
 
 // OUTS resolves the pipeline outs from the stage outs and the entry files
