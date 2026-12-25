@@ -141,6 +141,49 @@ func TestPruneAndApplyView(t *testing.T) {
 	}
 }
 
+// TestTakeLeaves: a value with null for the members none of the leaves two
+// readers take of it are in is what either reads of the whole one, the
+// members of a nested struct, an array and a typed map on the way kept
+// apart, and a null, a missing or an undeclared one as it was.
+func TestTakeLeaves(t *testing.T) {
+	ast := compile(t, viewSrc)
+	table := types.NewTable(&ast.TypeTable)
+
+	for _, tc := range []struct {
+		decl        string
+		as          []string
+		leaves      []string
+		value, want string
+	}{
+		{"Rec", []string{"Rec"}, []string{"big", "name", "sub.deep", "sub.n", "by"}, recValue, recValue},
+		{"Rec", []string{"map"}, []string{"big", "name", "sub.deep", "sub.n", "by"}, recValue, recValue},
+		{"Rec", []string{"Names", "Deep"}, []string{"name", "sub.deep"}, recValue, `{"big":null,"name":"/n","sub":{"deep":"/d","n":null},"by":null}`},
+		{"Rec", []string{"Deep"}, []string{"sub.deep"}, otherValue, `{"big":null,"name":null,"sub":null,"by":null}`},
+		{"Rec", []string{"Deep"}, []string{"sub.deep"}, `{"big":"/b","more":1}`, `{"big":null,"more":1}`},
+		{"Rec[]", []string{"Names[]"}, []string{"name"}, `[` + recValue + `,null]`, `[{"big":null,"name":"/n","sub":null,"by":null},null]`},
+		{"map<Rec>", []string{"map<Names>"}, []string{"name"}, `{"big":` + recValue + `}`, `{"big":{"big":null,"name":"/n","sub":null,"by":null}}`},
+		{"txt", []string{"txt"}, []string{""}, `"/b"`, `"/b"`},
+	} {
+		typ := viewOf(t, ast, tc.decl, tc.decl).As
+
+		var paths []string
+
+		for _, as := range tc.as {
+			for _, l := range table.Leaves(typ, viewOf(t, ast, tc.decl, as).As) {
+				paths = append(paths, l.Path)
+			}
+		}
+
+		if d := cmp.Diff(tc.leaves, paths); d != "" {
+			t.Errorf("leaves of %s as %v (-want +got):\n%s", tc.decl, tc.as, d)
+		}
+
+		if got := encode(t, table.Take(decodeOrdered(t, tc.value), typ, paths)); got != tc.want {
+			t.Errorf("%s as %v = %s, want %s", tc.decl, tc.as, got, tc.want)
+		}
+	}
+}
+
 // TestApplyViewRewritesInPlace: a rewrite of a view's files leaves the rest
 // of its output, and the value it was given, as they were.
 func TestApplyViewRewritesInPlace(t *testing.T) {

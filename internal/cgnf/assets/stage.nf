@@ -108,16 +108,18 @@ def ownOuts(List ds) {
 // file it names by reference (mre stage -field-refs, -fork-refs,
 // -out-refs: one line of space-separated records, each of the dir's last
 // two path components, the path the task staged the item the file lies in
-// at, and its ordinal dir there), where the task's sources, src, hold it.
+// at, and its ordinal dir there), where the task's sources, src, hold it,
+// or, for an element naming a file of another of its fork, ds do.
 def referred(List ds, String refs, Map src) {
     def by = refs.tokenize(' ').collect { r -> r.split('\t') }.groupBy { f -> f[0] }
+    def from = refs.contains('\tforks/') ? src + ds.collectEntries { d -> [('forks/' + itemPath(d).join('/')): d] } : src
     return ds.collect { d ->
         def rs = by[itemPath(d).join('/')]
         rs ? [d] + rs.collect { f ->
-            if (src[f[1]] == null) {
+            if (from[f[1]] == null) {
                 error("${d} names a file in ${f[1]}, which its task did not stage")
             }
-            src[f[1]].resolve(f[2])
+            from[f[1]].resolve(f[2])
         } : d
     }
 }
@@ -743,20 +745,24 @@ def partnerAt(Map m, List path, String absent) {
 // stage's output there, posted by the instance of that stage agreeing with
 // it on the stage's roots, at positions at, or, where it has none, an
 // absent record, which reads null or a missing element as mrp reads the
-// output's element there (partnerAt). With limits, only an instance that meets
+// output's element there (partnerAt). The elements are those of the first of
+// the dirs partners the stage posted. With limits, only an instance that meets
 // one gets it (within).
 workflow ZIP {
     take:
     inst
     forks
     at
-    partner
+    partners
     tokens
     absent
     limits
 
     main:
-    out = inst.map { k, fs, es, tk -> [k[at], k, fs, es, tk] }.combine(forks.map { kq, ds -> [kq, ds.findAll { e -> itemParent(e) == partner }.collectEntries { e -> [(itemName(e)): e] }] }, by: 0).map { _q, k, fs, es, tk, m ->
+    out = inst.map { k, fs, es, tk -> [k[at], k, fs, es, tk] }.combine(forks.map { kq, ds ->
+        def by = ds.findAll { e -> itemParent(e) in partners }.groupBy { e -> itemParent(e) }
+        [kq, (partners.findResult { d -> by[d] } ?: []).collectEntries { e -> [(itemName(e)): e] }]
+    }, by: 0).map { _q, k, fs, es, tk, m ->
         def mine = !limits || limits.any { l -> within(k, l) }
         [k, fs, mine ? es + ([partnerAt(m, tk[tokens], absent)] - [null]) : es, tk]
     }

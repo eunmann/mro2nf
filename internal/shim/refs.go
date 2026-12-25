@@ -3,7 +3,6 @@ package shim
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -33,8 +32,26 @@ var (
 // changes of the files it holds itself.
 type Staged struct {
 	dirs  []stagedDir
-	own   map[string]Ref
+	own   *ownLeaves
 	watch *watch
+}
+
+// ownLeaves are the leaves of one bundle the task wrote, by origin record,
+// and before, those of the bundles it wrote earlier, which hold none of
+// them: an Own costs the bundle's leaves, not every bundle's.
+type ownLeaves struct {
+	refs   map[string]Ref
+	before *ownLeaves
+}
+
+func (o *ownLeaves) ref(origin string) (Ref, bool) {
+	for ; o != nil; o = o.before {
+		if r, ok := o.refs[origin]; ok {
+			return r, true
+		}
+	}
+
+	return Ref{}, false
 }
 
 type stagedDir struct {
@@ -88,17 +105,15 @@ func (s Staged) Leaves() (Refs, error) {
 // path: a bundle the task writes after names a leaf of the same origin by
 // reference to the bundle it lies in, so its file is written, and uploaded
 // from an object-store work dir, once. A post's outs items name the files
-// they share this way, and its fork and partner elements those of its outs.
+// they share this way, its fork and partner elements those of its outs, and
+// an element's bundles, one per set of members read, those of the first.
 func (s Staged) Own(bundle string) (Staged, error) {
 	ordinals, err := ordinalsIn(bundle)
 	if err != nil {
 		return Staged{}, fmt.Errorf("own leaves %s: %w", bundle, err)
 	}
 
-	own := maps.Clone(s.own)
-	if own == nil {
-		own = map[string]Ref{}
-	}
+	own := &ownLeaves{refs: map[string]Ref{}, before: s.own}
 
 	for _, ordinal := range ordinals {
 		if !ordinalDir.MatchString(filepath.Base(ordinal)) {
@@ -114,8 +129,8 @@ func (s Staged) Own(bundle string) (Staged, error) {
 			return Staged{}, fmt.Errorf("%w: %s", errUnrecordedOrdinal, ordinal)
 		}
 
-		if _, ok := own[o.record()]; !ok {
-			own[o.record()] = Ref{Item: filepath.ToSlash(bundle), Ordinal: path.Join(bundleFiles, filepath.Base(ordinal))}
+		if _, ok := own.ref(o.record()); !ok {
+			own.refs[o.record()] = Ref{Item: filepath.ToSlash(bundle), Ordinal: path.Join(bundleFiles, filepath.Base(ordinal))}
 		}
 	}
 
@@ -348,7 +363,7 @@ func (m leafMarker) reference(abs string) (string, bool, error) {
 // ownReference is the marker of a leaf of origin o that a bundle the task
 // wrote holds (Staged.Own), and true, recording the reference.
 func (m leafMarker) ownReference(o Origin) (string, bool) {
-	ref, ok := m.staged.own[o.record()]
+	ref, ok := m.staged.own.ref(o.record())
 	if !ok || m.refs == nil {
 		return "", false
 	}

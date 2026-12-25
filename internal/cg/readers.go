@@ -41,28 +41,38 @@ type rootKey struct {
 }
 
 // fedRoot is a root whose forks the post writes, the types its fork
-// elements are read as, which decide the files each holds, whether a node
-// gets the forks without them (BareDir), whether one reads their count
+// elements are read as, by dir, which decide the files each holds, whether a
+// node gets the forks without them (BareDir), whether one reads their count
 // (countedBy), and whether the post writes them by row (rowForks).
 type fedRoot struct {
-	Root    rootKey   `json:"root"`
-	Outer   []rootKey `json:"outer"`
-	Reads   []string  `json:"reads"`
-	Bare    bool      `json:"bare"`
-	Counted bool      `json:"counted"`
-	Rows    bool      `json:"rows"`
+	Root    rootKey             `json:"root"`
+	Outer   []rootKey           `json:"outer"`
+	Reads   map[string][]string `json:"reads"`
+	Bare    bool                `json:"bare"`
+	Counted bool                `json:"counted"`
+	Rows    bool                `json:"rows"`
 
-	reads []syntax.Type
+	reads []elementRead
 }
 
-// rootZip is a partner: its dir, its split and the types it is read as.
+// rootZip is a partner: its dir, its split and the types it is read as, by
+// the dir of the elements read so.
 type rootZip struct {
-	Name  string           `json:"name"`
-	Root  string           `json:"root"`
-	Split *syntax.SplitExp `json:"split"`
-	Reads []string         `json:"reads"`
+	Name  string              `json:"name"`
+	Root  string              `json:"root"`
+	Split *syntax.SplitExp    `json:"split"`
+	Reads map[string][]string `json:"reads"`
 
-	reads []syntax.Type
+	reads []elementRead
+}
+
+func readNames(reads []elementRead) map[string][]string {
+	out := make(map[string][]string, len(reads))
+	for _, r := range reads {
+		out[r.dir] = typeNames(r.types)
+	}
+
+	return out
 }
 
 type gateKey struct {
@@ -80,11 +90,11 @@ func (g *Graph) postReaders(st *syntax.CallGraphStage) (postReaders, error) {
 	}
 
 	for _, root := range g.writtenBy(st.Fqid) {
-		reads := g.own.types[root.Fqid]
+		reads := g.own.reads[root.Fqid]
 		_, rows := g.rowFed[root.Fqid]
 
 		out.Roots = append(out.Roots, fedRoot{
-			Root: g.rootKey(root), Outer: g.rootKeys(g.outerRoots(root)), Reads: typeNames(reads), reads: reads,
+			Root: g.rootKey(root), Outer: g.rootKeys(g.outerRoots(root)), Reads: readNames(reads), reads: reads,
 			Bare: g.own.bare[root.Fqid], Counted: g.counted()[root.Fqid], Rows: rows,
 		})
 	}
@@ -95,7 +105,7 @@ func (g *Graph) postReaders(st *syntax.CallGraphStage) (postReaders, error) {
 	}
 
 	for _, p := range ps {
-		out.Partners = append(out.Partners, rootZip{Name: p.dir(), Root: p.root.Fqid, Split: p.split, Reads: typeNames(p.reads), reads: p.reads})
+		out.Partners = append(out.Partners, rootZip{Name: p.dir(), Root: p.root.Fqid, Split: p.split, Reads: readNames(p.reads), reads: p.reads})
 	}
 
 	for gated, d := range g.gatedBy(st.Fqid) {

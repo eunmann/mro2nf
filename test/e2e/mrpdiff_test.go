@@ -673,6 +673,7 @@ var mrpDiffCases = []mrpDiffCase{
 	{name: "bench/mapgather", mro: "pipeline_w4.mro"},
 	{name: "bench/maprows", mro: "pipeline_w4.mro"},
 	{name: "bench/memberreads", mro: "pipeline_w4.mro"},
+	{name: "bench/rowmembers", mro: "pipeline_w4.mro", cloud: true},
 	// #464: a map call zipping splits forks over its master source, and the
 	// other sources read null past their end.
 	{name: "zip_runtime"},
@@ -722,6 +723,9 @@ var mrpDiffCases = []mrpDiffCase{
 	// Rows zipped from two stages' outputs, whose inner forks the second
 	// fixes and whose outer forks the first does.
 	{name: "row_zips", cloud: true},
+	// Calls that take different members of one row, whose files two of the
+	// row's elements share.
+	{name: "row_members", cloud: true},
 	// Readers of a struct output's members beside readers of the whole, each
 	// staging the files its members hold; and forks that read one output at
 	// their own index and others at every one.

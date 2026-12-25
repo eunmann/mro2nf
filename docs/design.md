@@ -143,7 +143,12 @@ split self.fs)` within a map call over `split ROWS.fss`) reads its element of
 the row, not the row. `ROWS`'s post writes, per fork, the element at its index
 of each collection; the row's own fork without the row, for nodes that do not
 read it; and how many forks each row fixes
-([`internal/cg/counts.go`](../internal/cg/counts.go)). `mrp` counts a map
+([`internal/cg/counts.go`](../internal/cg/counts.go)). Where nodes take
+different members of an element, a struct, the post writes it once per set of
+members, each with the others null, a file two of them hold only once
+([`internal/cg/variants.go`](../internal/cg/variants.go)): a call over a row's
+files that also takes the row's id stages none of the other files, whatever
+else reads the row. `mrp` counts a map
 call's forks by resolving the collection they come from; a stage that gathers
 them is given the count instead, and fails if it has neither the count nor a
 gate that explains why there is none.
@@ -285,8 +290,8 @@ when the plumbing task count differs between widths, a lane's stage tasks
 differ from `mrp`'s job count, the most bytes one stage task stages grows with
 the width, a file is copied or uploaded once more per fork, a plumbing task
 touches a published file's bytes, or a lane exceeds `bench/baseline.json`.
-`make test-scale` runs the shapes but `chain`, `mapgather`, `maprows` and
-`memberreads`, and a wide fan-in, at up to 10,000 forks or chunks.
+`make test-scale` runs the shapes but `chain`, `mapgather`, `maprows`,
+`memberreads` and `rowmembers`, and a wide fan-in, at up to 10,000 forks or chunks.
 `make gen-diff` and `TestCorpusStubDiff` hold every run's stage tasks to the
 jobs `mrp` ran. `TestStandInStagesOnlyWhatItReads` holds to the staging rule
 every fixture and every invocation of the real-world `.mro` corpus

@@ -152,7 +152,7 @@ func (s *standIn) collect(forks string, entry bool, fork Fork) {
 			continue
 		}
 
-		if root, bare := strings.CutSuffix(dir, BareDir("")); !bare && strings.Contains(root, "@") {
+		if _, own := ElementRoot(dir); !own && !strings.HasSuffix(dir, BareDir("")) {
 			if partners[dir] == nil {
 				partners[dir] = map[string]string{}
 			}
@@ -212,17 +212,18 @@ func (s *standIn) count(root, item string) {
 // element where n reads it, else without, or as its producer posted it
 // where that is the other way alone; in a fixed order.
 func (s *standIn) forks(n TopoNode, root string) []elemItem {
-	first, last := s.elems[BareDir(root)], s.elems[root]
-	if slices.Contains(n.Elements, root) {
-		first, last = last, first
+	dirs := []string{root, BareDir(root)}
+
+	for _, d := range slices.Backward(n.Elements) {
+		if r, _ := ElementRoot(d); r == root {
+			dirs = append(dirs, d)
+		}
 	}
 
-	all := maps.Clone(last)
-	if all == nil {
-		all = map[string]elemItem{}
+	all := map[string]elemItem{}
+	for _, d := range dirs {
+		maps.Copy(all, s.elems[d])
 	}
-
-	maps.Copy(all, first)
 
 	out := make([]elemItem, 0, len(all))
 	for _, k := range slices.Sorted(maps.Keys(all)) {
@@ -411,7 +412,7 @@ func (s *standIn) args(n TopoNode, elems []elemItem) (Instance, ArgsSpec) {
 	for _, z := range n.Zips {
 		got := s.partner(z, fork, ords)
 		items = append(items, got...)
-		elements[z.Dir()] = len(got) > 0
+		elements[strings.TrimSuffix(z.Dir(), z.Variant)] = len(got) > 0
 	}
 
 	for x, e := range elems {
@@ -564,7 +565,12 @@ func (s *standIn) partner(z Zip, fork Fork, ords map[string]int) []string {
 		return nil
 	}
 
-	for _, p := range s.partners[z.Dir()] {
+	i := slices.IndexFunc(z.Dirs(), func(d string) bool { return s.partners[d] != nil })
+	if i < 0 {
+		return nil
+	}
+
+	for _, p := range s.partners[z.Dirs()[i]] {
 		if !agrees(p.fork, fork) {
 			continue
 		}

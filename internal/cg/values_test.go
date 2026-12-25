@@ -71,7 +71,7 @@ func (f *fixture) postElement(raw json.RawMessage, param *syntax.StructMember) (
 	w := forkWriter{r: &resolver{g: f.g, st: emptyStore{}}, dir: f.next("forks"), tbl: f.g.Table(), values: true, recs: &recs, refs: &refs}
 	fork := elementJSON{Lens: []int{1}}
 
-	if err := w.item("ROOT", "0000", raw, elementType{params: []*syntax.StructMember{param}, reads: []syntax.Type{f.g.types.Get(param.Tname)}}, valueJSON{Fork: &fork}); err != nil {
+	if _, err := w.item("ROOT", "0000", raw, elementType{params: []*syntax.StructMember{param}, reads: []syntax.Type{f.g.types.Get(param.Tname)}}, valueJSON{Fork: &fork}); err != nil {
 		f.t.Fatal(err)
 	}
 

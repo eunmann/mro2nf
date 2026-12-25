@@ -319,6 +319,28 @@ func positions(roots, xs []string) []int {
 	return out
 }
 
+// elementDirs are those of dirs that hold root's fork elements.
+func elementDirs(dirs []string, root string) []string {
+	return slices.DeleteFunc(slices.Clone(dirs), func(d string) bool {
+		r, _ := cg.ElementRoot(d)
+
+		return r != root
+	})
+}
+
+// allElements are the dirs of root's fork elements any node reads.
+func (p *project) allElements(root string) []string {
+	dirs := make([][]string, len(p.topo.Nodes))
+	for i, n := range p.topo.Nodes {
+		dirs[i] = elementDirs(n.Elements, root)
+	}
+
+	out := slices.Concat(dirs...)
+	slices.Sort(out)
+
+	return slices.Compact(out)
+}
+
 // forkOn extends node n's instances, inst, by one of its roots. An
 // entry-fed root's forks are PLAN's records, passed as values; a stage-fed
 // root's are the element items its producers posted, each those of its own
@@ -328,9 +350,11 @@ func positions(roots, xs []string) []int {
 func (p *project) forkOn(w *wiring, inst string, n cg.TopoNode, root string, zr []string) string {
 	r := p.roots[root]
 
-	dirs := []string{cg.BareDir(root), root}
-	if slices.Contains(n.Elements, root) {
-		slices.Reverse(dirs)
+	dirs := elementDirs(n.Elements, root)
+	for _, d := range []string{cg.BareDir(root), root} {
+		if !slices.Contains(dirs, d) {
+			dirs = append(dirs, d)
+		}
 	}
 
 	srcs := make([]string, 0, len(r.Producers)+1)
@@ -362,7 +386,7 @@ func (p *project) zip(w *wiring, inst string, z cg.Zip, n cg.TopoNode, zr []stri
 	}
 
 	return fmt.Sprintf("ZIP(%s, %s, %s, %s, %s, %s, [%s])", inst, w.use(forksOf(q)), ilist(positions(n.Roots, p.topo.Nodes[q].Roots)),
-		gstr(z.Dir()), ilist(positions(zr, z.Path())), gstr(cg.AbsentName), strings.Join(limits, ", "))
+		glist(z.Dirs()), ilist(positions(zr, z.Path())), gstr(cg.AbsentName), strings.Join(limits, ", "))
 }
 
 // elements is the channel of the fork items of r its producer fqid posted
@@ -407,12 +431,14 @@ func (p *project) rows(w *wiring, r cg.TopoRoot) string {
 	inst := seed
 
 	for _, o := range r.Outer {
-		w.linef("f%d = %s", at, p.forkOn(w, inst, cg.TopoNode{Roots: r.Outer}, o, r.Rows))
+		w.linef("f%d = %s", at, p.forkOn(w, inst, cg.TopoNode{Roots: r.Outer, Elements: p.allElements(o)}, o, r.Rows))
 		inst = fmt.Sprintf("f%d", at)
 	}
 
+	dirs := append([]string{cg.CountNode(r.Fqid), cg.BareDir(r.Fqid)}, p.allElements(r.Fqid)...)
+
 	w.linef("%s = ROWS(%s, %s, %s, %s, %s)", w.def(name), inst, w.use(forksOf(prod)), ilist(positions(r.Outer, p.topo.Nodes[prod].Roots)),
-		glist([]string{cg.CountNode(r.Fqid), cg.BareDir(r.Fqid), r.Fqid}), gstr(r.Fqid))
+		glist(dirs), gstr(r.Fqid))
 
 	return name
 }

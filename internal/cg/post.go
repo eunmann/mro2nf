@@ -361,10 +361,10 @@ func (w forkWriter) elements(root *syntax.CallGraphStage, outerAt counted, names
 	}
 
 	el := elementWriter{forkWriter: w, root: root.Fqid}
-	if reads := w.r.g.own.types[root.Fqid]; source != nil && len(reads) > 0 {
+	if reads := w.r.g.own.reads[root.Fqid]; source != nil && len(reads) > 0 {
 		el.source = &c
 
-		if el.typ, err = w.r.g.elementType(source.ref, len(source.outer), reads); err != nil {
+		if el.as, err = w.r.g.elementsAs(source.ref, len(source.outer), reads); err != nil {
 			return err
 		}
 	}
@@ -384,14 +384,14 @@ func (w forkWriter) elements(root *syntax.CallGraphStage, outerAt counted, names
 }
 
 // elementWriter writes the fork elements of root under one fork of its
-// outer roots. Their values are those of source, of type typ, where a node
-// reads them and the posting instance's outs hold them.
+// outer roots. Their values are those of source, written as each of as, where
+// a node reads them and the posting instance's outs hold them.
 type elementWriter struct {
 	forkWriter
 
 	root   string
 	source *indexed
-	typ    elementType
+	as     []elementAs
 }
 
 // BareDir names the dir of root's fork records without their elements,
@@ -427,40 +427,39 @@ func (w elementWriter) write(name string, ix syntax.CollectionIndex, el Element)
 		return err
 	}
 
-	return w.item(w.root, name, v, w.typ, valueJSON{Fork: &rec})
+	return w.items(w.as, name, v, valueJSON{Fork: &rec})
 }
 
-// item writes el, an element of type typ that rec names, as a reader gets
+// item writes raw, an element of type typ that rec names, as a reader gets
 // it: a value record named <sub>/<name> when the post carries it as a value
 // (small), its readers reading no file of it, or else the dir
 // <sub>/<name>/ below the writer's, which holds it as a bundle (bundle),
-// and rec's record of it.
-func (w forkWriter) item(sub, name string, el json.Marshaler, typ elementType, rec valueJSON) error {
-	raw, err := marshal(el)
-	if err != nil {
-		return err
-	}
-
+// and rec's record of it. It reports whether it wrote a bundle.
+func (w forkWriter) item(sub, name string, raw json.RawMessage, typ elementType, rec valueJSON) (bool, error) {
 	v, err := types.DecodeJSON(raw)
 	if err != nil {
-		return fmt.Errorf("decode element: %w", err)
+		return false, fmt.Errorf("decode element: %w", err)
+	}
+
+	if typ.paths != nil {
+		v = w.tbl.Take(v, typ.declared, typ.paths)
 	}
 
 	reads, err := w.r.g.leaves(raw, v, typ)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	if reads == nil {
 		val, ok, err := small(v)
 		if err != nil {
-			return err
+			return false, err
 		}
 
 		if ok {
 			rec.Value = val
 
-			return w.record(sub+"/"+name, rec)
+			return false, w.record(sub+"/"+name, rec)
 		}
 
 		reads = func(string) bool { return false }
@@ -468,15 +467,15 @@ func (w forkWriter) item(sub, name string, el json.Marshaler, typ elementType, r
 
 	dir := filepath.Join(w.dir, sub, name)
 	if err := w.bundle(dir, v, typ, reads); err != nil {
-		return err
+		return false, err
 	}
 
 	file, r := rec.elementRecord()
 	if err := fileio.WriteJSON(filepath.Join(dir, file), r); err != nil {
-		return fmt.Errorf("write element %s: %w", dir, err)
+		return false, fmt.Errorf("write element %s: %w", dir, err)
 	}
 
-	return nil
+	return true, nil
 }
 
 // record adds rec, named name, to the post's value records.

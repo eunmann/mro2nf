@@ -1,0 +1,86 @@
+filetype txt;
+
+
+# Benchmark: a map call over the files of a row, beside a call that reads the
+# row whole. ROW runs over the structs of A zipped with B's, each of W files:
+# a USE reads one file and the two structs' ids, so its task stages that file
+# alone, though WHOLE's stages every one of both. Run at two widths
+# (pipeline_w4.mro, pipeline_w8.mro): plumbing tasks must be identical at both,
+# and no USE task may stage more at the wider one.
+
+struct REC(
+    int   id,
+    txt[] parts,
+)
+
+struct ID(
+    int id,
+)
+
+stage MKROWS(
+    in  int   n,
+    out REC[] recs,
+    src py    "stages/mkrows",
+)
+
+stage USE(
+    in  txt part,
+    in  ID  own,
+    in  ID  other,
+    out int size,
+    src py  "stages/use",
+)
+
+stage WHOLE(
+    in  REC own,
+    in  REC other,
+    out int size,
+    src py  "stages/whole",
+)
+
+pipeline ROW(
+    in  REC   own,
+    in  REC   other,
+    out int[] sizes,
+    out int   whole,
+)
+{
+    map call USE(
+        part  = split self.own.parts,
+        own   = self.own,
+        other = self.other,
+    )
+
+    call WHOLE(
+        own   = self.own,
+        other = self.other,
+    )
+
+    return (
+        sizes = USE.size,
+        whole = WHOLE.size,
+    )
+}
+
+pipeline GRID(
+    in  int   n,
+    out ROW[] rows,
+)
+{
+    call MKROWS as A(
+        n = self.n,
+    )
+
+    call MKROWS as B(
+        n = self.n,
+    )
+
+    map call ROW(
+        own   = split A.recs,
+        other = split B.recs,
+    )
+
+    return (
+        rows = ROW,
+    )
+}

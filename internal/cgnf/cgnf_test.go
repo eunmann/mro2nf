@@ -386,7 +386,7 @@ func TestEmitCarriesValueElements(t *testing.T) {
 	for _, want := range []string{
 		"o<TWO>_forks = POSTED(N<TWO>.out.posted, b<TWO>.skip, r<TWO>, 4)",
 		"ELEMENTS(o<TWO>_forks, ['ZIP_RUNTIME.LONG', 'ZIP_RUNTIME.LONG@fork'], [], false)",
-		"ZIP(i<LONG>, o<THREE>_forks, [], 'ZIP_RUNTIME.LONG@ZIP_RUNTIME.THREE.xs', [0], 'none', [])",
+		"ZIP(i<LONG>, o<THREE>_forks, [], ['ZIP_RUNTIME.LONG@ZIP_RUNTIME.THREE.xs'], [0], 'none', [])",
 	} {
 		if !strings.Contains(main, want) {
 			t.Errorf("zip_runtime's main.nf lacks %q:\n%s", want, main)
@@ -396,7 +396,7 @@ func TestEmitCarriesValueElements(t *testing.T) {
 	for _, want := range []string{
 		"ds.findAll { e -> itemParent(e) in dirs }",
 		"def name = itemName(e)",
-		"ds.findAll { e -> itemParent(e) == partner }.collectEntries { e -> [(itemName(e)): e] }",
+		"(partners.findResult { d -> by[d] } ?: []).collectEntries { e -> [(itemName(e)): e] }",
 		"def items = v[3] + readItems(v, fields)\n    return [v[4], v[1], v[2], recordsOf(items), bundlesOf(items), refsOf(items), ids, entries, callStaged(v[4])]",
 	} {
 		if !strings.Contains(stageModule, want) {
@@ -965,8 +965,8 @@ func TestEmitWritesEntryIndicesToAFile(t *testing.T) {
 // zip_runtime_map: BY_AX zips ABC.m by key token).
 func TestEmitZipsByToken(t *testing.T) {
 	for _, c := range []struct{ fixture, fork, zip string }{
-		{"zip_runtime", "i<LONG> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<TWO>_forks, ['ZIP_RUNTIME.LONG', 'ZIP_RUNTIME.LONG@fork'], [], false), [], true)", "i<LONG> = ZIP(i<LONG>, o<THREE>_forks, [], 'ZIP_RUNTIME.LONG@ZIP_RUNTIME.THREE.xs', [0], 'none', [])"},
-		{"zip_runtime_map", "i<BY_AX> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<AX>_forks, ['ZIP_RUNTIME_MAP.BY_AX', 'ZIP_RUNTIME_MAP.BY_AX@fork'], [], true), [], true)", "i<BY_AX> = ZIP(i<BY_AX>, o<ABC>_forks, [], 'ZIP_RUNTIME_MAP.BY_AX@ZIP_RUNTIME_MAP.ABC.m', [0], 'none', [])"},
+		{"zip_runtime", "i<LONG> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<TWO>_forks, ['ZIP_RUNTIME.LONG', 'ZIP_RUNTIME.LONG@fork'], [], false), [], true)", "i<LONG> = ZIP(i<LONG>, o<THREE>_forks, [], ['ZIP_RUNTIME.LONG@ZIP_RUNTIME.THREE.xs'], [0], 'none', [])"},
+		{"zip_runtime_map", "i<BY_AX> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<AX>_forks, ['ZIP_RUNTIME_MAP.BY_AX', 'ZIP_RUNTIME_MAP.BY_AX@fork'], [], true), [], true)", "i<BY_AX> = ZIP(i<BY_AX>, o<ABC>_forks, [], ['ZIP_RUNTIME_MAP.BY_AX@ZIP_RUNTIME_MAP.ABC.m'], [0], 'none', [])"},
 	} {
 		main := byNode(t, c.fixture)
 
@@ -1141,7 +1141,7 @@ func TestEmitStagesNoRow(t *testing.T) {
 	for _, want := range []string{
 		"i<ROW.USE> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<ROWS>_forks, ['P.ROW@fork', 'P.ROW'], [], false), [], false)\n" +
 			"    i<ROW.USE> = FORK(i<ROW.USE>, ELEMENTS(o<ROWS>_forks, ['P.ROW.USE', 'P.ROW.USE@fork'], [-1], false), [0], false)",
-		"i<ZIP_ROW.TWO> = ZIP(i<ZIP_ROW.TWO>, o<ROWS>_forks, [], 'P.ZIP_ROW.TWO@1@P.ROWS.gss', [0, 1], 'none', [])",
+		"i<ZIP_ROW.TWO> = ZIP(i<ZIP_ROW.TWO>, o<ROWS>_forks, [], ['P.ZIP_ROW.TWO@1@P.ROWS.gss'], [0, 1], 'none', [])",
 		"COUNTS(o<ROWS>_forks, 'P.ROW.USE@count', [-1])",
 		"i<READ_ROW.EACH> = FORK(channel.of([[], [], [], []]), ELEMENTS(o<ROWS>_forks, ['P.READ_ROW', 'P.READ_ROW@fork'], [], false), [], false)",
 	} {

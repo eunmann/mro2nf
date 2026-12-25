@@ -1,0 +1,159 @@
+# Calls that take different members of one row of a stage's structs, or of
+# another stage's zipped with it, each staging the files it takes alone: the
+# row whole; its id and head file, in the other order; its id beside one of
+# its files, at each of them; and a name as a file. The head file is one
+# bundle's, the others' by reference. One of them is disabled by the run's
+# flag, and the whole again within a map call.
+filetype txt;
+
+struct ROW(
+    int      id,
+    txt      head,
+    string   name,
+    txt[]    parts,
+    map<txt> keyed,
+)
+
+struct HEAD(
+    txt head,
+    int id,
+)
+
+struct NAMED(
+    txt name,
+)
+
+struct ID(
+    int id,
+)
+
+stage ROWS(
+    in  string tag,
+    out ROW[]  rows,
+    src py     "stages/rows",
+)
+
+stage WHOLE(
+    in  ROW    row,
+    in  ROW    other,
+    out string s,
+    src py     "stages/whole",
+)
+
+stage HEADS(
+    in  HEAD   other,
+    out string s,
+    out txt    copy,
+    src py     "stages/heads",
+)
+
+stage PART(
+    in  txt    part,
+    in  ID     row,
+    in  HEAD   other,
+    out string s,
+    src py     "stages/part",
+)
+
+stage NAME(
+    in  NAMED  row,
+    in  ID     other,
+    out string s,
+    src py     "stages/name",
+)
+
+pipeline EACH(
+    in  ROW      row,
+    in  ROW      other,
+    in  bool     off,
+    out string   whole,
+    out string   heads,
+    out txt      copy,
+    out string[] parts,
+    out string   name,
+)
+{
+    call WHOLE(
+        row   = self.row,
+        other = self.other,
+    ) using (
+        disabled = self.off,
+    )
+
+    call HEADS(
+        other = self.other,
+    )
+
+    map call PART(
+        part  = split self.row.parts,
+        row   = self.row,
+        other = self.other,
+    )
+
+    call NAME(
+        row   = self.row,
+        other = self.other,
+    )
+
+    return (
+        whole = WHOLE.s,
+        heads = HEADS.s,
+        copy  = HEADS.copy,
+        parts = PART.s,
+        name  = NAME.s,
+    )
+}
+
+pipeline SET(
+    in  string tag,
+    in  bool   off,
+    out EACH[] each,
+)
+{
+    call ROWS as A(
+        tag = self.tag,
+    )
+
+    call ROWS as B(
+        tag = self.tag,
+    )
+
+    map call EACH(
+        row   = split A.rows,
+        other = split B.rows,
+        off   = self.off,
+    )
+
+    return (
+        each = EACH,
+    )
+}
+
+pipeline ROW_MEMBERS(
+    in  bool  off,
+    out SET   set,
+    out SET[] sets,
+)
+{
+    call SET(
+        tag = "a",
+        off = self.off,
+    )
+
+    map call SET as SETS(
+        tag = split [
+            "c",
+            "d",
+        ],
+        off = false,
+    )
+
+    return (
+        set  = SET,
+        sets = SETS,
+    )
+}
+
+call ROW_MEMBERS(
+    off = true,
+)

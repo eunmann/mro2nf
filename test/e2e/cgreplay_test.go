@@ -321,7 +321,7 @@ func (rp *cgReplay) instances(st *syntax.CallGraphStage, n cg.TopoNode, i int, p
 
 	var found []replayInstance
 
-	for _, f := range rp.rootForks(rp.roots[n.Roots[i]], slices.Contains(n.Elements, n.Roots[i])) {
+	for _, f := range rp.rootForks(rp.roots[n.Roots[i]], n.Elements) {
 		if !slices.Equal(f.outer, outer) {
 			continue
 		}
@@ -359,13 +359,18 @@ type rootFork struct {
 }
 
 // rootForks are r's forks its feeders posted, its producers and, where the
-// entry fixes any, PLAN: each with its element where the node reads it,
-// valued, else without, where its feeder posted it so.
-func (rp *cgReplay) rootForks(r cg.TopoRoot, valued bool) []rootFork {
-	dirs := []string{cg.BareDir(r.Fqid), r.Fqid}
-	if valued {
-		slices.Reverse(dirs)
+// entry fixes any, PLAN: each with its element where the node reads it, of
+// elements, its Elements, else without, where its feeder posted it so.
+func (rp *cgReplay) rootForks(r cg.TopoRoot, elements []string) []rootFork {
+	var dirs []string
+
+	for _, d := range elements {
+		if root, _ := cg.ElementRoot(d); root == r.Fqid {
+			dirs = append(dirs, d)
+		}
 	}
+
+	dirs = append(dirs, cg.BareDir(r.Fqid), r.Fqid)
 
 	var out []rootFork
 
@@ -442,13 +447,18 @@ func (rp *cgReplay) rowForks(r cg.TopoRoot, dirs []string) []rootFork {
 func (rp *cgReplay) outerForks(r cg.TopoRoot) []replayInstance {
 	cur := []replayInstance{{}}
 
+	var elements []string
+	for _, n := range rp.topo.Nodes {
+		elements = append(elements, n.Elements...)
+	}
+
 	for _, name := range r.Outer {
 		var next []replayInstance
 
 		root := rp.roots[name]
 
 		for _, p := range cur {
-			for _, f := range rp.rootForks(root, false) {
+			for _, f := range rp.rootForks(root, elements) {
 				if slices.Equal(f.outer, at(p.key, positions(r.Outer, root.Outer))) {
 					el := rp.element(f.item)
 					next = append(next, replayInstance{fork: append(slices.Clip(p.fork), el.Fork[len(el.Fork)-1]), key: append(slices.Clip(p.key), f.own)})
@@ -920,8 +930,15 @@ func (rp *cgReplay) zips(n cg.TopoNode, in replayInstance) []string {
 			}
 
 			byName := map[string]string{}
-			for _, item := range rp.postedItems(pi.forks, pi.forkValues, z.Dir()) {
-				byName[itemName(item)] = item
+
+			for _, dir := range z.Dirs() {
+				if len(byName) > 0 {
+					break
+				}
+
+				for _, item := range rp.postedItems(pi.forks, pi.forkValues, dir) {
+					byName[itemName(item)] = item
+				}
 			}
 
 			names := []string{strings.Join(path, ".")}

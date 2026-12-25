@@ -32,8 +32,10 @@ type Topology struct {
 // any fork and whose outs every consumer already reads as null. Zips are
 // the stage outputs it splits over one of its roots other than the one the
 // root's forks come from, each staged as the one partner element at its
-// index. Elements are its roots whose fork elements it reads: of any other
-// it gets the fork alone (BareDir).
+// index. Elements are the dirs of the fork elements it reads, each of one of
+// its roots (ElementRoot), holding the members it takes of them: of any other
+// root it gets the fork alone (BareDir). Of two dirs of one root, which it
+// reads in different invocations, it takes the first the run's posts write.
 // Preflights are the preflight stages every instance of it waits for, each
 // at every fork. Collapsible is whether an invocation's entry can fork it
 // on fewer of its roots (Source.Witness), where it runs once per fork of
@@ -55,28 +57,58 @@ type TopoNode struct {
 // Zip is a node's split over its root Root of node Node's output Output,
 // which Node's post writes element by element (partner). Outer are the
 // node's roots whose forks chose the row of the output it splits, the
-// outermost collection's first, none for the output itself. Patterns, where
-// set, limit it to the node's instances that read the output: those at the
-// elements that name it of a literal of stage outputs.
+// outermost collection's first, none for the output itself. Variant names
+// the members the node takes of the elements, where not every one (variant),
+// and Others those it takes in other invocations: it takes the first the
+// run's posts write. Patterns, where set, limit it to the node's instances
+// that read the output: those at the elements that name it of a literal of
+// stage outputs.
 type Zip struct {
 	Root     string        `json:"root"`
 	Outer    []string      `json:"outer,omitempty"`
 	Node     string        `json:"node"`
 	Output   string        `json:"output"`
+	Variant  string        `json:"variant,omitempty"`
+	Others   []string      `json:"others,omitempty"`
 	Patterns []ReadPattern `json:"patterns,omitempty"`
 }
 
 // Dir names the dir of the partner elements z reads (PartnerDir).
-func (z Zip) Dir() string { return PartnerDir(z.Root, z.Node, z.Output, len(z.Outer)) }
+func (z Zip) Dir() string { return z.base() + z.Variant }
+
+// Dirs are Dir and those of Others.
+func (z Zip) Dirs() []string {
+	out := make([]string, 1, 1+len(z.Others))
+	out[0] = z.Dir()
+
+	for _, v := range z.Others {
+		out = append(out, z.base()+v)
+	}
+
+	return out
+}
 
 // Path are the node's roots at whose indices z reads its element, the
 // outermost collection's first.
 func (z Zip) Path() []string { return append(slices.Clone(z.Outer), z.Root) }
 
-// same reports whether z and o are the same elements read at the same
-// indices, whatever instances read them.
+func (z Zip) base() string { return PartnerDir(z.Root, z.Node, z.Output, len(z.Outer)) }
+
+// same reports whether z and o are of the same elements read at the same
+// indices, whatever instances read them, and whichever members of them.
 func (z Zip) same(o Zip) bool {
-	return z.Dir() == o.Dir() && slices.Equal(z.Outer, o.Outer)
+	return z.base() == o.base() && slices.Equal(z.Outer, o.Outer)
+}
+
+// or is z with the variants o, one of the same elements, reads too.
+func (z Zip) or(o Zip) Zip {
+	for _, v := range append([]string{o.Variant}, o.Others...) {
+		if v != z.Variant && !slices.Contains(z.Others, v) {
+			z.Others = append(slices.Clip(z.Others), v)
+		}
+	}
+
+	return z
 }
 
 // Gate is a stage whose outs a disable binding of a node reads. Each fork
@@ -423,6 +455,8 @@ func (g *Graph) nodeZips(st *syntax.CallGraphStage) []Zip {
 			z.Outer = fqids(p.outer)
 		}
 
+		z.Variant = g.zipVariant(st, p)
+
 		k := strings.Join(append(z.Path(), z.Dir()), "\x00")
 		if at[k] == nil {
 			at[k], zips[k] = &aligner{}, z
@@ -437,6 +471,19 @@ func (g *Graph) nodeZips(st *syntax.CallGraphStage) []Zip {
 	}
 
 	return slices.SortedFunc(maps.Values(zips), compareZips)
+}
+
+// zipVariant is the variant of the elements of p that st reads, "" where the
+// partners of p's stage cannot be told, which fails its post (partners).
+func (g *Graph) zipVariant(st *syntax.CallGraphStage, p partner) string {
+	list := g.partnered[p.ref.Id].list
+
+	i := slices.IndexFunc(list, func(q partner) bool { return q.dir() == p.dir() })
+	if i < 0 {
+		return ""
+	}
+
+	return strings.TrimPrefix(list[i].nodes[st.Fqid], p.dir())
 }
 
 func compareZips(a, b Zip) int {
@@ -834,9 +881,15 @@ func (t Topology) withVariant(v Topology) Topology {
 
 		n := &t.Nodes[x]
 		n.Reads = mergeReads(n.Reads, vn.Reads, sh)
-		n.Elements = slices.DeleteFunc(slices.Clone(n.Roots), func(r string) bool {
-			return !slices.Contains(n.Elements, r) && !slices.Contains(vn.Elements, r)
-		})
+		n.Elements = union(slices.Clone(n.Elements), vn.Elements)
+		n.Zips = slices.Clone(n.Zips)
+
+		for y, z := range n.Zips {
+			if i := slices.IndexFunc(vn.Zips, z.same); i >= 0 {
+				n.Zips[y] = z.or(vn.Zips[i])
+			}
+		}
+
 		n.Collapsible = n.Collapsible || (len(vn.Roots) < len(n.Roots) && subset(n.Roots, vn.Roots))
 	}
 
@@ -953,7 +1006,7 @@ func (t Topology) coverNodes(rs []TopoNode, sh shape) ([]error, map[string]bool)
 
 	var errs []error
 
-	live := map[string]bool{}
+	live, posted := map[string]bool{}, elementsPosted(rs)
 
 	for _, rn := range rs {
 		n, ok := nodes[rn.Fqid]
@@ -966,9 +1019,9 @@ func (t Topology) coverNodes(rs []TopoNode, sh shape) ([]error, map[string]bool)
 			errs = append(errs, fmt.Errorf("%w: %s is stage %s forked on %v, not %s forked on %v", errUncovered, rn.Fqid, rn.Stage, rn.Roots, n.Stage, n.Roots))
 		case !readsCovered(n.Reads, rn.Reads, sh) || !gatesCovered(n.Gates, rn.Gates, sh):
 			errs = append(errs, fmt.Errorf("%w: %s reads %v and is gated by %v, beyond %v and %v", errUncovered, rn.Fqid, rn.Reads, rn.Gates, n.Reads, n.Gates))
-		case !zipsCovered(n.Zips, rn.Zips, sh) || !subset(n.Preflights, rn.Preflights):
+		case !zipsCovered(n.Zips, rn.Zips, sh, posted) || !subset(n.Preflights, rn.Preflights):
 			errs = append(errs, fmt.Errorf("%w: %s zips %v and waits for %v, beyond %v and %v", errUncovered, rn.Fqid, rn.Zips, rn.Preflights, n.Zips, n.Preflights))
-		case !subset(n.Elements, rn.Elements):
+		case !elementsCovered(n.Elements, rn.Elements, posted):
 			errs = append(errs, fmt.Errorf("%w: %s reads the elements of %v, beyond %v", errUncovered, rn.Fqid, rn.Elements, n.Elements))
 		}
 
@@ -978,6 +1031,46 @@ func (t Topology) coverNodes(rs []TopoNode, sh shape) ([]error, map[string]bool)
 	}
 
 	return errs, live
+}
+
+// elementsPosted are the dirs of the elements the posts of a run of nodes
+// write.
+func elementsPosted(nodes []TopoNode) map[string]bool {
+	posted := map[string]bool{}
+
+	for _, n := range nodes {
+		for _, dir := range n.Elements {
+			posted[dir] = true
+		}
+
+		for _, z := range n.Zips {
+			posted[z.Dir()] = true
+		}
+	}
+
+	return posted
+}
+
+// elementsCovered reports whether a node that takes the first of the dirs
+// have of each root that the run posts takes those of want.
+func elementsCovered(have, want []string, posted map[string]bool) bool {
+	return !slices.ContainsFunc(want, func(dir string) bool {
+		root, _ := ElementRoot(dir)
+
+		return !takes(slices.DeleteFunc(slices.Clone(have), func(h string) bool {
+			r, _ := ElementRoot(h)
+
+			return r != root
+		}), posted, dir)
+	})
+}
+
+// takes reports whether the first of dirs in posted, the elements a node
+// takes, hold what it reads of those of want.
+func takes(dirs []string, posted map[string]bool, want string) bool {
+	i := slices.IndexFunc(dirs, func(d string) bool { return posted[d] })
+
+	return i >= 0 && holdsMembers(dirs[i], want)
 }
 
 // runs reports whether the project runs r, an invocation's node, as its
@@ -1009,11 +1102,11 @@ func readsCovered(have, want []Read, sh shape) bool {
 	return true
 }
 
-// zipsCovered is readsCovered of zips.
-func zipsCovered(have, want []Zip, sh shape) bool {
+// zipsCovered is readsCovered of zips, in a run that posts the dirs posted.
+func zipsCovered(have, want []Zip, sh shape, posted map[string]bool) bool {
 	return !slices.ContainsFunc(want, func(w Zip) bool {
 		return !slices.ContainsFunc(have, func(h Zip) bool {
-			return h.same(w) && sh.patternsCovered(h.Patterns, w.Patterns, w.Node)
+			return h.same(w) && takes(h.Dirs(), posted, w.Dir()) && sh.patternsCovered(h.Patterns, w.Patterns, w.Node)
 		})
 	})
 }
