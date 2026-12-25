@@ -16,8 +16,8 @@ import (
 // elementField is the one field of a fork element's bundle payload.
 const elementField = "value"
 
-// stagedStore serves the instance outs bundles, fork elements and partner
-// elements one task staged, and those it got as value records, each
+// stagedStore serves the instance outs bundles, fork elements, partner
+// elements and counts one task staged, and those it got as value records, each
 // identified by its own record, their leaves named by reference among the
 // leaves it staged by reference, refs. An instance's outs may come as one
 // bundle, or field by field (Post's Fields and Values) as bundles and value
@@ -32,6 +32,7 @@ type stagedStore struct {
 	elements    map[string]elementItem
 	partners    map[string]elementItem
 	absent      map[string]*bool
+	counts      map[string][]syntax.CollectionIndex
 	stagedElems []Element
 	cache       map[string]core.LazyArgumentMap
 }
@@ -86,6 +87,7 @@ func (g *Graph) stage(dirs, values []string, refs shim.Refs, recs ...Element) (*
 		elements:   map[string]elementItem{},
 		partners:   map[string]elementItem{},
 		absent:     map[string]*bool{},
+		counts:     map[string][]syntax.CollectionIndex{},
 		cache:      map[string]core.LazyArgumentMap{},
 	}
 
@@ -169,6 +171,8 @@ func (s *stagedStore) add(dir string) error {
 		s.addElement(el, elementItem{dir: dir})
 	case partnerFile:
 		return s.addPartner(dir)
+	case countFile:
+		return s.addCountDir(dir)
 	default:
 		return fmt.Errorf("staged %s: %w", dir, errNotItem)
 	}

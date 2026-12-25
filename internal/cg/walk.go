@@ -22,6 +22,9 @@ type bindingWalk struct {
 	// whole, if set, is called with each reader root whose split reads more
 	// of a stage's outs than its element.
 	whole func(root *syntax.CallGraphStage)
+	// count, if set, is called in visit's place with each root whose counts
+	// serve a read of the collection its forks come from (countedBy), ref.
+	count func(root *syntax.CallGraphStage, ref *syntax.RefExp, ctx []splitCtx)
 }
 
 // splitCtx is an enclosing split over the reader root root, at its element
@@ -50,21 +53,13 @@ type readerSplits struct {
 	own     syntax.ForkRootList
 }
 
-// readerSplitsOf are st's splits: a split of a stage output other than a
-// root's own source (partnerOf), or of the output a stage-fed root's forks
-// come from, is served by the staged partner or fork element.
+// readerSplitsOf are st's splits: a split of a stage output, or of a row of
+// one, other than a root's own source (partnerOf), or of the output, or
+// row, a stage-fed root's forks come from, is served by the staged partner
+// or fork element.
 func (g *Graph) readerSplitsOf(st *syntax.CallGraphStage) *readerSplits {
 	in := &readerSplits{own: st.ForkRoots()}
-	in.served = func(x *syntax.SplitExp) bool {
-		if _, partnered := g.partnerOf(st, x); partnered {
-			return true
-		}
-
-		ref, ok := x.Value.(*syntax.RefExp)
-		r := in.root(x.Call)
-
-		return ok && r != nil && g.ownSource(r, ref)
-	}
+	in.served = func(x *syntax.SplitExp) bool { return g.servedSplit(st, x) }
 	in.literal = func(x *syntax.SplitExp) (syntax.Exp, bool) {
 		if r := in.root(x.Call); r != nil {
 			return g.ownLiteral(r, x.Value)
@@ -125,13 +120,14 @@ func (w *bindingWalk) exp(e syntax.Exp, ctx []splitCtx) {
 	}
 }
 
-// split visits x: of a split a staged element serves, only its gate; of
+// split visits x: of a split a staged element serves, only its gates; of
 // one over a reader root, the collection it forks.
 func (w *bindingWalk) split(x *syntax.SplitExp, ctx []splitCtx) {
 	switch r := w.reader.root(x.Call); {
 	case w.reader.isServed(x):
-		if d, ok := x.Value.(*syntax.DisabledExp); ok {
-			w.exp(d.Disabled, ctx)
+		src, _ := splitSourceOf(x.Value)
+		for _, gate := range src.gates {
+			w.exp(gate, ctx)
 		}
 	case r != nil:
 		v := x.Value
@@ -167,7 +163,8 @@ func (w *bindingWalk) merge(x *syntax.MergeExp, ctx []splitCtx) {
 // (Graph.mergeCounted, Graph.countAt), each at the indices of the outer
 // roots the merge's constraint fixes, where the merge resolves it
 // (mergeIndices), and only at the reader's own elements of the literals its
-// roots split.
+// roots split. Of the collection the forks come from it reads the forks'
+// count alone, where a post writes it (countedBy).
 func (w *bindingWalk) countReads(x *syntax.MergeExp, ctx []splitCtx) {
 	root, ok := w.g.mergeCounted(x, w.reader.forkRoots())
 	if !ok {
@@ -204,7 +201,11 @@ func (w *bindingWalk) countReads(x *syntax.MergeExp, ctx []splitCtx) {
 			}
 		}
 
-		w.visit(&at, in)
+		if own, ok := w.g.countedBy(root, r); ok && w.count != nil {
+			w.count(own, &at, in)
+		} else {
+			w.visit(&at, in)
+		}
 	}
 }
 

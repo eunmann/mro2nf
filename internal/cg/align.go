@@ -40,32 +40,40 @@ func (g *Graph) readPatternsOf(st *syntax.CallGraphStage) *readPatterns {
 }
 
 func (p *readPatterns) ref(ref *syntax.RefExp, ctx []splitCtx) {
-	a, ok := p.by[ref.Id]
-	if !ok {
-		a = p.aligner(ref.Id)
-		p.by[ref.Id] = a
-	}
-
-	if a != nil {
-		a.ref(ref, ctx)
+	// Where the node is no stage, the reader reads every instance of it
+	// under the roots they share.
+	if up, err := p.g.Stage(ref.Id); err == nil {
+		p.at(up.Fqid, up.ForkRoots(), ref, ctx)
 	}
 }
 
-// aligner is up's, nil where up is no stage, so that the reader reads
-// every instance of it under the roots they share. One of a node forked on
+// count records a read of the counts of root (CountNode) that ref, a
+// reference to the collection root's forks come from, made: each fork of
+// root's outer roots is an instance of the node, at ref's indices of them.
+func (p *readPatterns) count(root *syntax.CallGraphStage, ref *syntax.RefExp, ctx []splitCtx) {
+	p.at(CountNode(root.Fqid), p.g.outerRoots(root), ref, ctx)
+}
+
+// at records a reference to a node forked on roots.
+func (p *readPatterns) at(node string, roots syntax.ForkRootList, ref *syntax.RefExp, ctx []splitCtx) {
+	a, ok := p.by[node]
+	if !ok {
+		a = p.aligner(roots)
+		p.by[node] = a
+	}
+
+	a.ref(ref, ctx)
+}
+
+// aligner is that of a node forked on roots. One of a node forked on
 // no root the reader is not aligns nothing, and limits a read to the
 // elements that reference the node all the same: Martian specializes a
 // binding to each fork's element of a literal (syntax SplitExp.BindingPath),
 // so a fork whose element names no node reads none of it.
-func (p *readPatterns) aligner(up string) *aligner {
-	u, err := p.g.Stage(up)
-	if err != nil {
-		return nil
-	}
-
+func (p *readPatterns) aligner(roots syntax.ForkRootList) *aligner {
 	a := &aligner{consistent: map[[2]string]bool{}}
 
-	for _, r := range u.ForkRoots() {
+	for _, r := range roots {
 		if !slices.ContainsFunc(p.reader, func(x *syntax.CallGraphStage) bool { return x.Fqid == r.Fqid }) {
 			a.roots = append(a.roots, r)
 		}

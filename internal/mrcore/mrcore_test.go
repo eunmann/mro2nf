@@ -12,10 +12,11 @@ import (
 )
 
 // fakeStore serves outs by stage and the indices of its fork, and the
-// split elements a test stages.
+// split elements and root's fork indices a test stages.
 type fakeStore struct {
 	outs     map[string]string
 	elements map[string]json.RawMessage
+	indices  map[string][]syntax.CollectionIndex
 }
 
 func storeKey(st *syntax.CallGraphStage, fork ForkId) string {
@@ -53,6 +54,20 @@ func (s fakeStore) SplitElement(e *syntax.SplitExp, _ syntax.Type, _ ForkId, par
 	v, ok := s.elements[e.Call.Id+"|"+part.Id.GoString()]
 
 	return v, ok, nil
+}
+
+func (s fakeStore) Indices(root *syntax.CallGraphStage, fork ForkId) ([]syntax.CollectionIndex, bool) {
+	key := []string{root.Fqid}
+
+	for _, p := range fork {
+		if p.Id != nil && p.Id.IndexSource() == nil {
+			key = append(key, p.Id.GoString())
+		}
+	}
+
+	idx, ok := s.indices[strings.Join(key, "|")]
+
+	return idx, ok
 }
 
 const stages = `
@@ -203,6 +218,51 @@ func TestInputsGather(t *testing.T) {
 	idx, err := top.Indices(root.ForkRoots()[0], nil, nil)
 	if err != nil || len(idx) != 3 {
 		t.Errorf("Indices of TOP.SQ = %v, %v; want 3", idx, err)
+	}
+}
+
+// TestInputsGatherByIndices: a gather expands its map call's forks from the
+// indices the task staged in place of the collection, as from the
+// collection: an array's by number, a map's by key, and none of an empty
+// one. With neither staged it fails, and gathers no fewer.
+func TestInputsGatherByIndices(t *testing.T) {
+	s := gatherStore()
+	s.outs["TOP.SQ|fork0"] = s.outs["TOP.SQ|0"]
+	delete(s.outs, "TOP.MK|")
+
+	top := compile(t, gather, s)
+
+	if _, _, err := top.Inputs("TOP.SUM", nil); !errors.Is(err, ErrNotStaged) {
+		t.Errorf("SUM with neither MK's outs nor SQ's indices: %v, want ErrNotStaged", err)
+	}
+
+	s.indices = map[string][]syntax.CollectionIndex{
+		"TOP.SQ":  {arrayIndexFork(0), arrayIndexFork(1), arrayIndexFork(2)},
+		"TOP.SQM": {mapKeyFork("a"), mapKeyFork("b")},
+	}
+	top = compile(t, gather, s)
+
+	for fqid, want := range map[string]string{
+		"TOP.SUM":  `{"ys":[1,4,9]}`,
+		"TOP.SUMM": `{"ys":{"a":10,"b":20}}`,
+	} {
+		args, missing, err := top.Inputs(fqid, nil)
+		if err != nil || missing != nil {
+			t.Fatalf("%s: %v, missing %v", fqid, err, missing)
+		}
+
+		if d := cmp.Diff(want, compact(t, args)); d != "" {
+			t.Errorf("%s args (-want +got):\n%s", fqid, d)
+		}
+	}
+
+	s.indices["TOP.SQ"], s.indices["TOP.SQM"] = nil, nil
+	top = compile(t, gather, s)
+
+	for fqid, want := range map[string]string{"TOP.SUM": `{"ys":[]}`, "TOP.SUMM": `{"ys":{}}`} {
+		if args, _, err := top.Inputs(fqid, nil); err != nil || compact(t, args) != want {
+			t.Errorf("%s args of no forks = %v, %v; want %s", fqid, args, err, want)
+		}
 	}
 }
 

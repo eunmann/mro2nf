@@ -321,7 +321,7 @@ func (rp *cgReplay) instances(st *syntax.CallGraphStage, n cg.TopoNode, i int, p
 
 	var found []replayInstance
 
-	for _, f := range rp.rootForks(rp.roots[n.Roots[i]]) {
+	for _, f := range rp.rootForks(rp.roots[n.Roots[i]], slices.Contains(n.Elements, n.Roots[i])) {
 		if !slices.Equal(f.outer, outer) {
 			continue
 		}
@@ -359,30 +359,57 @@ type rootFork struct {
 }
 
 // rootForks are r's forks its feeders posted, its producers and, where the
-// entry fixes any, PLAN.
-func (rp *cgReplay) rootForks(r cg.TopoRoot) []rootFork {
+// entry fixes any, PLAN: each with its element where the node reads it,
+// valued, else without, where its feeder posted it so.
+func (rp *cgReplay) rootForks(r cg.TopoRoot, valued bool) []rootFork {
+	dirs := []string{cg.BareDir(r.Fqid), r.Fqid}
+	if valued {
+		slices.Reverse(dirs)
+	}
+
 	var out []rootFork
 
 	if len(r.Producers) == 0 || r.Entry {
-		out = rp.postedForks(r, []postedInstance{{forks: rp.entry}}, slices.Repeat([]int{-1}, len(r.Outer)))
+		out = rp.postedForks([]postedInstance{{forks: rp.entry}}, dirs, slices.Repeat([]int{-1}, len(r.Outer)))
 	}
 
+	return append(out, rp.producedForks(r, dirs)...)
+}
+
+// producedForks are the items of r r's producers posted in dirs.
+func (rp *cgReplay) producedForks(r cg.TopoRoot, dirs []string) []rootFork {
+	out := make([]rootFork, 0, len(r.Producers))
+
 	for _, p := range r.Producers {
-		out = append(out, rp.postedForks(r, rp.posted[p], positions(rp.nodes[p].Roots, r.Outer))...)
+		out = append(out, rp.postedForks(rp.posted[p], dirs, positions(rp.nodes[p].Roots, r.Outer))...)
 	}
 
 	return out
 }
 
-// postedForks are r's forks feeders posted, as ELEMENTS reads them: of each
-// outer root, the feeder's ordinal at its position in from, or, at -1,
-// where the feeder is not forked on it, the ordinal the item's name
-// carries, then the item's own.
-func (rp *cgReplay) postedForks(r cg.TopoRoot, feeders []postedInstance, from []int) []rootFork {
-	var out []rootFork
+// postedForks are the forks of a root feeders posted in dirs, as ELEMENTS
+// reads them, each from the first dir that holds it: of each outer root,
+// the feeder's ordinal at its position in from, or, at -1, where the feeder
+// is not forked on it, the ordinal the item's name carries, then the item's
+// own.
+func (rp *cgReplay) postedForks(feeders []postedInstance, dirs []string, from []int) []rootFork {
+	out := make([]rootFork, 0, len(feeders))
 
 	for _, f := range feeders {
-		for _, item := range rp.postedItems(f.forks, f.forkValues, r.Fqid) {
+		var items []string
+
+		seen := map[string]bool{}
+
+		for _, dir := range dirs {
+			for _, item := range rp.postedItems(f.forks, f.forkValues, dir) {
+				if !seen[itemName(item)] {
+					seen[itemName(item)] = true
+					items = append(items, item)
+				}
+			}
+		}
+
+		for _, item := range items {
 			name, _, _ := strings.Cut(itemName(item), "@")
 			ords := ordinals(rp.t, name)
 			named := ords[:len(ords)-1]
@@ -728,11 +755,24 @@ func (rp *cgReplay) checkArgs(rel string, got json.RawMessage, want []byte, want
 // reads are the outs items the instance of node n at key stages: of each
 // node it reads, the outputs the read names of every instance one of the
 // read's patterns gives it (readsInstance), in the upstream's key order,
-// as READ, GATHER and NEEDS stage them.
+// as READ, GATHER and NEEDS stage them; and of each root whose counts it
+// reads, the count records keyed so by the root's outer roots (COUNTS).
 func (rp *cgReplay) reads(n cg.TopoNode, key []int) []string {
 	var out []string
 
 	for _, r := range n.Reads {
+		if root, ok := cg.CountRoot(r.Node); ok {
+			up := cg.TopoNode{Fqid: r.Node, Roots: rp.roots[root].Outer}
+
+			for _, f := range rp.producedForks(rp.roots[root], []string{r.Node}) {
+				if readsInstance(n, up, r.Patterns, key, f.outer) {
+					out = append(out, f.item)
+				}
+			}
+
+			continue
+		}
+
 		ups := slices.Clone(rp.posted[r.Node])
 		slices.SortFunc(ups, func(a, b postedInstance) int { return slices.Compare(a.key, b.key) })
 
@@ -779,9 +819,10 @@ func readsInstance(n, u cg.TopoNode, ps []cg.ReadPattern, k, ku []int) bool {
 }
 
 // zips are the partner elements the instance in of node n stages, as ZIP
-// adds them: of each zip, the element at the instance's index token of the
-// zipped root posted by the zipped node's instance at its ordinals of that
-// node's roots, or that instance's absent record.
+// adds them: of each zip, the element at the instance's index tokens of the
+// zip's roots posted by the zipped node's instance at its ordinals of that
+// node's roots, or that instance's absent record, of the innermost row on
+// the way to it.
 func (rp *cgReplay) zips(n cg.TopoNode, in replayInstance) []string {
 	var out []string
 
@@ -792,7 +833,11 @@ func (rp *cgReplay) zips(n cg.TopoNode, in replayInstance) []string {
 		}
 
 		want := at(in.key, positions(n.Roots, q.Roots))
-		token := cg.IndexToken(in.fork[slices.Index(n.Roots, z.Root)].Index)
+
+		var path []string
+		for _, root := range z.Path() {
+			path = append(path, cg.IndexToken(in.fork[slices.Index(n.Roots, root)].Index))
+		}
 
 		for _, pi := range rp.posted[z.Node] {
 			if !slices.Equal(pi.key, want) {
@@ -800,14 +845,17 @@ func (rp *cgReplay) zips(n cg.TopoNode, in replayInstance) []string {
 			}
 
 			byName := map[string]string{}
-			for _, item := range rp.postedItems(pi.forks, pi.forkValues, cg.PartnerDir(z.Root, z.Node, z.Output)) {
+			for _, item := range rp.postedItems(pi.forks, pi.forkValues, z.Dir()) {
 				byName[itemName(item)] = item
 			}
 
-			if item, ok := byName[token]; ok {
-				out = append(out, item)
-			} else if item, ok := byName[cg.AbsentName]; ok {
-				out = append(out, item)
+			names := []string{strings.Join(path, ".")}
+			for i := range slices.Backward(path) {
+				names = append(names, strings.Join(append(slices.Clone(path[:i]), cg.AbsentName), "."))
+			}
+
+			if i := slices.IndexFunc(names, func(name string) bool { return byName[name] != "" }); i >= 0 {
+				out = append(out, byName[names[i]])
 			}
 		}
 	}

@@ -78,6 +78,22 @@ func (c coreStore) Outs(st *syntax.CallGraphStage, fork mrcore.ForkId) (core.Laz
 	return c.r.st.outs(st, f)
 }
 
+func (c coreStore) Indices(root *syntax.CallGraphStage, fork mrcore.ForkId) ([]syntax.CollectionIndex, bool) {
+	roots := c.r.g.outerRoots(root)
+	outer := make(Fork, 0, len(roots))
+
+	for _, o := range roots {
+		ix, ok := fork.Index(o)
+		if !ok {
+			return nil, false
+		}
+
+		outer = append(outer, Part{Root: o, Index: concrete(ix)})
+	}
+
+	return c.r.st.count(root, outer)
+}
+
 func (c coreStore) SplitElement(e *syntax.SplitExp, t syntax.Type, fork mrcore.ForkId, _ *mrcore.ForkSourcePart) (json.Marshaler, bool, error) {
 	f, ok := c.r.g.cgFork(fork)
 	if !ok {

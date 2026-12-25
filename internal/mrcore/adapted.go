@@ -610,6 +610,9 @@ func (self *Fork) expandForkPart(must bool,
 		return nil, err
 	}
 	if sp, ok := exp.(*syntax.SplitExp); ok {
+		if obj := self.staged(split); obj != nil {
+			return self.expandForkFromObj(i, part, split, obj, sp, result[len(result):])
+		}
 		return self.expandForkPartFromSource(must, i, part, split, sp.Source, result[len(result):])
 	} else {
 		return nil, nil

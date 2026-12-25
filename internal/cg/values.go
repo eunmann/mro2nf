@@ -30,11 +30,14 @@ var errBadValue = errors.New("malformed value record")
 // in for, as that item's dir would hold it (itemKind), and the item's
 // value. The item is an output of the instance its stamp names, a fork
 // element its fork record names, or a partner element its partner record
-// names; an absent partner record has no value.
+// names. An absent partner record, a count record and a fork record that is
+// Bare, of an element its reader does not read (BareDir), have no value.
 type valueJSON struct {
 	Instance *instanceJSON   `json:"instance,omitempty"`
 	Fork     *elementJSON    `json:"fork,omitempty"`
 	Partner  *partnerJSON    `json:"partner,omitempty"`
+	Count    *countJSON      `json:"count,omitempty"`
+	Bare     bool            `json:"bare,omitempty"`
 	Value    json.RawMessage `json:"value,omitempty"`
 }
 
@@ -98,7 +101,7 @@ func encodeValue(name string, rec valueJSON) (string, error) {
 }
 
 // decodeValue decodes a value record: its name and its JSON, which holds
-// one item's record and, but for an absent partner record, a value.
+// one item's record and, but for one that has none (valueless), a value.
 func decodeValue(text string) (string, valueJSON, error) {
 	name, enc, ok := strings.Cut(text, ":")
 	if !ok || name == "" {
@@ -117,7 +120,7 @@ func decodeValue(text string) (string, valueJSON, error) {
 
 	kinds := 0
 
-	for _, set := range []bool{rec.Instance != nil, rec.Fork != nil, rec.Partner != nil} {
+	for _, set := range []bool{rec.Instance != nil, rec.Fork != nil, rec.Partner != nil, rec.Count != nil} {
 		if set {
 			kinds++
 		}
@@ -126,8 +129,10 @@ func decodeValue(text string) (string, valueJSON, error) {
 	switch {
 	case kinds != 1:
 		return "", valueJSON{}, fmt.Errorf("%w: %s holds %d item records", errBadValue, name, kinds)
-	case rec.Value == nil && !rec.absent():
+	case rec.Value == nil && !rec.valueless():
 		return "", valueJSON{}, fmt.Errorf("%w: %s has no value", errBadValue, name)
+	case rec.Value != nil && rec.valueless():
+		return "", valueJSON{}, fmt.Errorf("%w: %s has a value its record does not name", errBadValue, name)
 	}
 
 	return name, rec, nil
@@ -143,9 +148,10 @@ func (rec valueJSON) elementRecord() (string, any) {
 	return partnerFile, rec.Partner
 }
 
-// absent reports whether rec is a partner's absent record (partnerJSON).
-func (rec valueJSON) absent() bool {
-	return rec.Partner != nil && rec.Partner.Index == nil && rec.Partner.Key == nil
+// valueless reports whether rec is a record without a value: a count, a
+// bare fork record, or a partner's absent record (partnerJSON).
+func (rec valueJSON) valueless() bool {
+	return rec.Count != nil || rec.Bare || rec.Partner != nil && !rec.Partner.element()
 }
 
 // ValueElement is the fork element a value record a post wrote stands in
@@ -191,6 +197,8 @@ func (s *stagedStore) addValue(text string) error {
 		}
 
 		s.addElement(el, elementItem{value: rec.Value})
+	case rec.Count != nil:
+		return s.addCount(*rec.Count, name)
 	default:
 		return s.indexPartner(*rec.Partner, elementItem{value: rec.Value}, name)
 	}

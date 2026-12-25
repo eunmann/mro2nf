@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -49,6 +50,37 @@ type Store interface {
 	// SplitElement is the element of split e at fork, where the task staged
 	// it in place of the collection, of type t: false where it did not.
 	SplitElement(e *syntax.SplitExp, t syntax.Type, fork ForkId, part *ForkSourcePart) (json.Marshaler, bool, error)
+	// Indices are root's fork indices at fork, where the task staged them
+	// in place of the collection they range over: false where it did not.
+	Indices(root *syntax.CallGraphStage, fork ForkId) ([]syntax.CollectionIndex, bool)
+}
+
+// staged is a collection of the fork indices the task staged of the root
+// split forks, which expandForkFromObj ranges as it does the collection
+// itself, and nil where it staged none.
+func (f *Fork) staged(split *syntax.SplitExp) json.Marshaler {
+	roots := f.node.call.ForkRoots()
+
+	i := slices.IndexFunc(roots, func(r *syntax.CallGraphStage) bool { return r.Call() == split.Call })
+	if i < 0 {
+		return nil
+	}
+
+	idx, ok := f.node.top.store.Indices(roots[i], f.forkId)
+
+	switch {
+	case !ok:
+		return nil
+	case split.Source.CallMode() != syntax.ModeMapCall:
+		return make(marshallerArray, len(idx))
+	}
+
+	out := make(MarshalerMap, len(idx))
+	for _, ix := range idx {
+		out[ix.MapKey()] = nil
+	}
+
+	return out
 }
 
 // NewTop is the call graph under root, its outs read from store.

@@ -25,11 +25,17 @@ func standInSkipped() map[string]string {
 // mrp's data movement: an mrp job reads, of each node its bindings read,
 // the outs of the forks its resolution reads, so an instance may be given
 // no more instances of a node than its resolution reads, or one where it
-// reads none, the instance a value the gate holds disabled would read. It
+// reads none, the instance a value the gate holds disabled would read, and
+// a node's instances no fork or partner element none of them reads. It
 // runs each fixture's literal invocation and its witness's, whose
 // collections all fork, and of different lengths where nested.
 func TestStandInStagesOnlyWhatItReads(t *testing.T) {
 	var found []string
+
+	// unread are the elements a node's instances are given, true until one
+	// of them reads its own: one alone may be given an element a gate holds
+	// off.
+	unread := map[string]bool{}
 
 	for _, e := range sweepEntries(t) {
 		if _, skip := standInSkipped()[e.name]; skip {
@@ -62,7 +68,11 @@ func TestStandInStagesOnlyWhatItReads(t *testing.T) {
 						t.Fatal(err)
 					}
 
-					found = append(found, overstaged(name, a, gatedValueReads(st))...)
+					gated := gatedValueReads(st)
+					maps.Copy(gated, countGates(g, a.given))
+					found = append(found, overstaged(name, a, gated)...)
+
+					noteUnread(unread, name, a)
 				}
 
 				s.stages()
@@ -70,10 +80,30 @@ func TestStandInStagesOnlyWhatItReads(t *testing.T) {
 		}
 	}
 
+	for k, un := range unread {
+		if un {
+			found = append(found, k)
+		}
+	}
+
 	slices.Sort(found)
 
 	for _, f := range found {
 		t.Error(f)
+	}
+}
+
+// noteUnread adds to unread the elements the audited instance is given, true
+// where neither it nor an instance of its node noted before reads its own.
+func noteUnread(unread map[string]bool, name string, a stagingAudit) {
+	for el, given := range a.elements {
+		if !given {
+			continue
+		}
+
+		k := fmt.Sprintf("%s: %s is given elements of %s and reads none", name, a.node.Fqid, el)
+		was, seen := unread[k]
+		unread[k] = (was || !seen) && !a.elementsRead[el]
 	}
 }
 
@@ -95,6 +125,25 @@ func overstaged(name string, a stagingAudit, gated map[string]bool) []string {
 
 		if a.given[node] > allowed {
 			out = append(out, fmt.Sprintf("%s: %s at %s is given %d instances of %s and reads %d", name, a.node.Fqid, a.fork, a.given[node], node, a.resolved[node]))
+		}
+	}
+
+	return out
+}
+
+// countGates are the nodes gating the collections whose counts are among
+// the nodes given: an instance reads the gate only where it holds the
+// collection off, and no stage posted its count.
+func countGates(g *Graph, given map[string]int) map[string]bool {
+	out := map[string]bool{}
+
+	for node := range given {
+		if root, ok := CountRoot(node); ok {
+			for _, r := range g.countAt(g.roots[root], nil).reads {
+				if r.gate {
+					out[r.ref.Id] = true
+				}
+			}
 		}
 	}
 

@@ -185,8 +185,62 @@ func indexEqual(a, b syntax.CollectionIndex) bool {
 	return a.ArrayIndex() == b.ArrayIndex()
 }
 
-// partJSON is a fork part on disk. A map key travels as a JSON string, so a
-// key holding any character (tab, newline, comma, quote) round-trips exactly.
+// indexJSON is a collection index on disk. A map key travels as a JSON
+// string, so a key holding any character (tab, newline, comma, quote)
+// round-trips exactly.
+type indexJSON struct {
+	Index *int    `json:"index,omitempty"`
+	Key   *string `json:"key,omitempty"`
+}
+
+func encodeIndex(ix syntax.CollectionIndex) indexJSON {
+	if ix.Mode() == syntax.ModeMapCall {
+		k := ix.MapKey()
+
+		return indexJSON{Key: &k}
+	}
+
+	n := ix.ArrayIndex()
+
+	return indexJSON{Index: &n}
+}
+
+func encodeIndices(path []syntax.CollectionIndex) []indexJSON {
+	out := make([]indexJSON, len(path))
+	for i, ix := range path {
+		out[i] = encodeIndex(ix)
+	}
+
+	return out
+}
+
+func (x indexJSON) decode() (syntax.CollectionIndex, error) {
+	switch {
+	case x.Key != nil && x.Index == nil:
+		return MapKey(*x.Key), nil
+	case x.Index != nil && x.Key == nil:
+		return ArrayIndex(*x.Index), nil
+	default:
+		return nil, fmt.Errorf("%w: an index needs exactly one of index and key", errBadFork)
+	}
+}
+
+func decodeIndices(at []indexJSON) ([]syntax.CollectionIndex, error) {
+	out := make([]syntax.CollectionIndex, len(at))
+
+	for i, x := range at {
+		ix, err := x.decode()
+		if err != nil {
+			return nil, err
+		}
+
+		out[i] = ix
+	}
+
+	return out, nil
+}
+
+// partJSON is a fork part on disk.
 type partJSON struct {
 	Root  string  `json:"root"`
 	Index *int    `json:"index,omitempty"`
@@ -195,17 +249,9 @@ type partJSON struct {
 
 func (f Fork) encode() []partJSON {
 	out := make([]partJSON, len(f))
-
 	for i, p := range f {
-		out[i].Root = p.Root.Fqid
-
-		if p.Index.Mode() == syntax.ModeMapCall {
-			k := p.Index.MapKey()
-			out[i].Key = &k
-		} else {
-			n := p.Index.ArrayIndex()
-			out[i].Index = &n
-		}
+		ix := encodeIndex(p.Index)
+		out[i] = partJSON{Root: p.Root.Fqid, Index: ix.Index, Key: ix.Key}
 	}
 
 	return out
@@ -220,14 +266,12 @@ func (g *Graph) decodeFork(parts []partJSON) (Fork, error) {
 			return nil, err
 		}
 
-		switch {
-		case p.Key != nil && p.Index == nil:
-			f[i] = Part{Root: r, Index: MapKey(*p.Key)}
-		case p.Index != nil && p.Key == nil:
-			f[i] = Part{Root: r, Index: ArrayIndex(*p.Index)}
-		default:
-			return nil, fmt.Errorf("%w: part %d of root %s needs exactly one of index and key", errBadFork, i, p.Root)
+		ix, err := indexJSON{Index: p.Index, Key: p.Key}.decode()
+		if err != nil {
+			return nil, fmt.Errorf("part %d of root %s: %w", i, p.Root, err)
 		}
+
+		f[i] = Part{Root: r, Index: ix}
 	}
 
 	return f, nil

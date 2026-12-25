@@ -202,10 +202,17 @@ func (g *Graph) readAs(st *syntax.CallGraphStage, sp *syntax.SplitExp) (syntax.T
 	return t, nil
 }
 
-// indexOwnReads are, by root, the types the inputs that read its fork
-// elements take them as.
-func (g *Graph) indexOwnReads() (map[string][]syntax.Type, error) {
-	out := map[string][]syntax.Type{}
+// ownReads is, by root, what reads its fork elements: the types the inputs
+// that do take them as, the nodes those are of, and whether a node forked
+// on it reads none (bare).
+type ownReads struct {
+	types map[string][]syntax.Type
+	nodes map[string]map[string]bool
+	bare  map[string]bool
+}
+
+func (g *Graph) indexOwnReads() (ownReads, error) {
+	out := ownReads{types: map[string][]syntax.Type{}, nodes: map[string]map[string]bool{}, bare: map[string]bool{}}
 
 	var errs []error
 
@@ -213,7 +220,7 @@ func (g *Graph) indexOwnReads() (map[string][]syntax.Type, error) {
 		st := g.stages[fqid]
 
 		for _, e := range g.typedBindings(st) {
-			walkSplits(e, func(sp *syntax.SplitExp) {
+			g.elementSplits(st, e, func(sp *syntax.SplitExp) {
 				r := rootOn(st, sp.Call)
 				if r == nil || !g.readsOwn(r, sp) {
 					return
@@ -224,12 +231,28 @@ func (g *Graph) indexOwnReads() (map[string][]syntax.Type, error) {
 					errs = append(errs, err)
 				}
 
-				out[r.Fqid] = addType(out[r.Fqid], t)
+				out.types[r.Fqid] = addType(out.types[r.Fqid], t)
+
+				if out.nodes[r.Fqid] == nil {
+					out.nodes[r.Fqid] = map[string]bool{}
+				}
+
+				out.nodes[r.Fqid][fqid] = true
 			})
+		}
+
+		for _, r := range st.ForkRoots() {
+			out.bare[r.Fqid] = out.bare[r.Fqid] || !out.nodes[r.Fqid][fqid]
 		}
 	}
 
 	return out, errors.Join(errs...)
+}
+
+// ownElements are the roots of st whose fork elements it reads, in its
+// order.
+func (g *Graph) ownElements(st *syntax.CallGraphStage) []string {
+	return slices.DeleteFunc(fqids(st.ForkRoots()), func(r string) bool { return !g.own.nodes[r][st.Fqid] })
 }
 
 func rootOn(st *syntax.CallGraphStage, call *syntax.CallStm) *syntax.CallGraphStage {
@@ -246,12 +269,17 @@ func rootOn(st *syntax.CallGraphStage, call *syntax.CallStm) *syntax.CallGraphSt
 // output whose element root's fork element carries there, as the resolver
 // serves one (resolver.stagedElement).
 func (g *Graph) readsOwn(root *syntax.CallGraphStage, sp *syntax.SplitExp) bool {
+	src, ok := splitSourceOf(sp.Value)
+	if ok && g.ownSource(root, src) {
+		return true
+	}
+
 	own := g.literalRefs(root)
 	found := false
 
 	literalLeaves(sp.Value, 0, func(v syntax.Exp, _ int) syntax.Exp {
 		ref, _, ok := partnerSource(&syntax.SplitExp{Value: v})
-		found = found || ok && (g.ownSource(root, ref) || slices.ContainsFunc(own, func(x *syntax.RefExp) bool { return x.Id == ref.Id && x.OutputId == ref.OutputId }))
+		found = found || ok && slices.ContainsFunc(own, func(x *syntax.RefExp) bool { return x.Id == ref.Id && x.OutputId == ref.OutputId })
 
 		return v
 	})
@@ -290,9 +318,10 @@ func typeNames(ts []syntax.Type) []string {
 	return out
 }
 
-// elementType is the type of the elements of ref's output, whose readers
-// take them as reads.
-func (g *Graph) elementType(ref *syntax.RefExp, reads []syntax.Type) (elementType, error) {
+// elementType is the type of the elements of ref's output, or, below 0
+// depth, of the rows depth calls choose of it, whose readers take them as
+// reads.
+func (g *Graph) elementType(ref *syntax.RefExp, depth int, reads []syntax.Type) (elementType, error) {
 	up, err := g.Stage(ref.Id)
 	if err != nil {
 		return elementType{}, err
@@ -306,8 +335,12 @@ func (g *Graph) elementType(ref *syntax.RefExp, reads []syntax.Type) (elementTyp
 	}
 
 	t := g.elementOf(b.Type)
+	for range depth {
+		t = g.elementOf(t)
+	}
+
 	if t == nil {
-		return elementType{}, fmt.Errorf("%w: %s.%s is no collection", errShape, ref.Id, ref.OutputId)
+		return elementType{}, fmt.Errorf("%w: %s.%s is no collection %d deep", errShape, ref.Id, ref.OutputId, depth+1)
 	}
 
 	params := []*syntax.StructMember{{Id: elementField, Tname: t.TypeId()}}

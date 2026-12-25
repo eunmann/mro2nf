@@ -629,20 +629,26 @@ workflow FORK {
 }
 
 // ELEMENTS is the forks of a stage-fed root its producer posted, the items
-// of forks/<root>/: per outer root, at its position in at, the producer's
-// ordinal of it, or, at -1, where the producer is not forked on it, the
-// ordinal the item's name carries before its own. A map key's token
-// follows the ordinals after an @; an array fork's is its ordinal.
+// of forks/<dir>/ for each of dirs, one per fork: that of the first dir
+// that holds it, so a node that reads no element of the root takes the fork
+// without it, and none loses a fork the producer posted the other way. An
+// item gives, per outer root, at its position in at, the producer's ordinal
+// of it, or, at -1, where the producer is not forked on it, the ordinal the
+// item's name carries before its own. A map key's token follows the
+// ordinals after an @; an array fork's is its ordinal.
 workflow ELEMENTS {
     take:
     forks
-    root
+    dirs
     at
     keyed
 
     main:
     out = forks.flatMap { kp, ds ->
-        ds.findAll { e -> itemParent(e) == root }.collect { e ->
+        def by = ds.findAll { e -> itemParent(e) in dirs }.groupBy { e -> itemParent(e) }
+        def once = [:]
+        dirs.each { d -> by[d]?.each { e -> once.putIfAbsent(itemName(e), e) } }
+        once.values().collect { e ->
             def name = itemName(e)
             def t = name.tokenize('@')[0].tokenize('.').collect { x -> x as int }
             def named = t.iterator()
@@ -653,26 +659,47 @@ workflow ELEMENTS {
     out
 }
 
-// ZIP adds to each instance, whose fork of the zipped root has the index
-// token tk[token], the partner element of a stage's output there,
-// posted by the instance of that stage agreeing with it on the stage's
-// roots, at positions at, or, where it has none, its absent record, which
-// reads null or a missing element as mrp reads the output's element there.
-// With limits, only an instance that meets one gets it (within).
+// COUNTS is the count records of a root, its forks' indices under each fork
+// of its outer roots, as ELEMENTS gives them, keyed as a node's outs are:
+// [outer key, [record]].
+workflow COUNTS {
+    take:
+    records
+
+    main:
+    out = records.map { o, _own, e, _t, _rec -> [o, [e]] }
+    emit:
+    out
+}
+
+// partnerAt is the partner element of m, an instance's by name, at the index
+// tokens path, the outermost collection's first: or, where it has none, the
+// absent record of the innermost collection there on the way to it.
+def partnerAt(Map m, List path, String absent) {
+    return m[path.join('.')] ?: (path.size() - 1..0).findResult { n -> m[(path.take(n) + [absent]).join('.')] }
+}
+
+// ZIP adds to each instance, whose forks of the roots the zipped rows are
+// split over have the index tokens tk[tokens], the partner element of a
+// stage's output there, posted by the instance of that stage agreeing with
+// it on the stage's roots, at positions at, or, where it has none, an
+// absent record, which reads null or a missing element as mrp reads the
+// output's element there (partnerAt). With limits, only an instance that meets
+// one gets it (within).
 workflow ZIP {
     take:
     inst
     forks
     at
     partner
-    token
+    tokens
     absent
     limits
 
     main:
     out = inst.map { k, fs, es, tk -> [k[at], k, fs, es, tk] }.combine(forks.map { kq, ds -> [kq, ds.findAll { e -> itemParent(e) == partner }.collectEntries { e -> [(itemName(e)): e] }] }, by: 0).map { _q, k, fs, es, tk, m ->
         def mine = !limits || limits.any { l -> within(k, l) }
-        [k, fs, mine ? es + ([m[tk[token]] ?: m[absent]] - [null]) : es, tk]
+        [k, fs, mine ? es + ([partnerAt(m, tk[tokens], absent)] - [null]) : es, tk]
     }
     emit:
     out

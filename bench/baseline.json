@@ -142,6 +142,28 @@
     "wchar_bytes": 2640998,
     "restaged_bytes": 0
   },
+  "maprows_w4": {
+    "refs": 17,
+    "plumbing_tasks": 2,
+    "tasks": 23,
+    "stage_tasks": 21,
+    "mrp_jobs": 21,
+    "processes": 5,
+    "multiplier": 1.062,
+    "wchar_bytes": 4824206,
+    "restaged_bytes": 0
+  },
+  "maprows_w8": {
+    "refs": 65,
+    "plumbing_tasks": 2,
+    "tasks": 75,
+    "stage_tasks": 73,
+    "mrp_jobs": 73,
+    "processes": 5,
+    "multiplier": 1.016,
+    "wchar_bytes": 17237920,
+    "restaged_bytes": 0
+  },
   "mapsplit_w4": {
     "refs": 4,
     "plumbing_tasks": 2,

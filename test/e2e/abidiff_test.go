@@ -554,7 +554,13 @@ func mrpForkNode(fork string) (string, bool, error) {
 			return "", false, fmt.Errorf("%w: %w", errABIMeta, err)
 		}
 
-		switch n := graph.NodeClosure()[strings.ReplaceAll(rel, string(filepath.Separator), ".")].(type) {
+		// A fork within one of a map call over keys lies below its dir.
+		nodes := graph.NodeClosure()
+		for strings.HasPrefix(filepath.Base(rel), "fork") && nodes[strings.ReplaceAll(rel, string(filepath.Separator), ".")] == nil {
+			rel = filepath.Dir(rel)
+		}
+
+		switch n := nodes[strings.ReplaceAll(rel, string(filepath.Separator), ".")].(type) {
 		case *syntax.CallGraphStage:
 			return n.Call().DecId, true, nil
 		case *syntax.CallGraphPipeline:

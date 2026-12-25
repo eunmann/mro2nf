@@ -131,6 +131,16 @@ type holds no file and whose JSON is at most 4 KiB
 ([`cg.MaxValueBytes`](../internal/cg/values.go)) travels as a value record in
 the channel. Any other is a staged bundle.
 
+**Rows.** A map call over a row of a stage's nested output (`map call USE(f =
+split self.fs)` within a map call over `split ROWS.fss`) reads its element of
+the row, not the row. `ROWS`'s post writes, per fork, the element at its index
+of each collection; the row's own fork without the row, for nodes that do not
+read it; and how many forks each row fixes
+([`internal/cg/counts.go`](../internal/cg/counts.go)). `mrp` counts a map
+call's forks by resolving the collection they come from; a stage that gathers
+them is given the count instead, and fails if it has neither the count nor a
+gate that explains why there is none.
+
 **Split stages.** The split task writes chunk definitions and a
 `resources.tsv` that sizes each chunk and the join. Each chunk is a task; the
 join waits for all of them with `groupTuple` on a `groupKey` of the chunk
@@ -252,7 +262,7 @@ when the plumbing task count differs between widths, a lane's stage tasks
 differ from `mrp`'s job count, the most bytes one stage task stages grows with
 the width, a file is copied or uploaded once more per fork, a plumbing task
 touches a published file's bytes, or a lane exceeds `bench/baseline.json`.
-`make test-scale` runs the shapes but `chain` and `mapgather`, and a wide
+`make test-scale` runs the shapes but `chain`, `mapgather` and `maprows`, and a wide
 fan-in, at up to 10,000 forks or chunks.
 `make gen-diff` and `TestCorpusStubDiff` hold every run's stage tasks to the
 jobs `mrp` ran. `TestStandInStagesOnlyWhatItReads` holds to the staging rule

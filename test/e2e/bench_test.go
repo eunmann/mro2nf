@@ -91,6 +91,10 @@ func benchLanes() []benchLane {
 		// reads them, so its staging grows with the width.
 		{key: "mapgather_w4", dir: "mapgather", mro: "pipeline_w4.mro", probe: "MRE_BENCH_MAPGATHER_PROBE", producers: 2 * 4, mrpJobs: 1 + 4*4, gathers: []string{"B_LIT", "B_RUN"}},
 		{key: "mapgather_w16", dir: "mapgather", mro: "pipeline_w16.mro", probe: "MRE_BENCH_MAPGATHER_PROBE", producers: 2 * 16, mrpJobs: 1 + 4*16, gathers: []string{"B_LIT", "B_RUN"}},
+		// MKROWS, then per row a USE per file and a TOT over their sizes: each
+		// USE task stages its one file, and TOT's none.
+		{key: "maprows_w4", dir: "maprows", mro: "pipeline_w4.mro", probe: "MRE_BENCH_MAPROWS_PROBE", producers: 4 * 4, mrpJobs: 1 + 4*4 + 4, valueGathers: []string{"TOT"}},
+		{key: "maprows_w8", dir: "maprows", mro: "pipeline_w8.mro", probe: "MRE_BENCH_MAPROWS_PROBE", producers: 8 * 8, mrpJobs: 1 + 8*8 + 8, valueGathers: []string{"TOT"}},
 		// MKREF, then per sample ALIGN's split, 2 chunks and join, whose
 		// chunks and join read MKREF's ref.
 		{key: "splitbroadcast_w4", dir: "splitbroadcast", mro: "pipeline_w4.mro", probe: "MRE_BENCH_SPLITBROADCAST_PROBE", producers: 1, mrpJobs: 1 + 4*4},

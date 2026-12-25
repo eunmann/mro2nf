@@ -15,17 +15,18 @@ import (
 // The records the package reads back from the items a task staged, which
 // the driver never reads: an instance stamp beside an outs bundle's
 // data.json, the task record beside a posted outs bundle's stamp, the fork
-// record of a fork element dir, and the record of a partner element dir
-// (partnerJSON).
+// record of a fork element dir, the record of a partner element dir
+// (partnerJSON), and a count record (countJSON).
 const (
 	instanceFile = "instance.json"
 	taskFile     = "task.json"
 	elementFile  = "fork.json"
 	partnerFile  = "partner.json"
+	countFile    = "count.json"
 )
 
 var (
-	errNotItem = errors.New("not an instance bundle, a fork element or a partner element")
+	errNotItem = errors.New("not an instance bundle, a fork element, a partner element or a count")
 	errLens    = errors.New("fork counts do not match the fork's parts")
 )
 
@@ -227,9 +228,9 @@ func (el Element) encode() elementJSON {
 }
 
 // itemKind reports which record dir holds: instanceFile, elementFile,
-// partnerFile, or "" for none.
+// partnerFile, countFile, or "" for none.
 func itemKind(dir string) string {
-	for _, name := range []string{instanceFile, elementFile, partnerFile} {
+	for _, name := range []string{instanceFile, elementFile, partnerFile, countFile} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
 			return name
 		}

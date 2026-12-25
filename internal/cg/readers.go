@@ -32,12 +32,16 @@ type rootKey struct {
 	Outer []string         `json:"outer"`
 }
 
-// fedRoot is a root whose forks the post writes, and the types its fork
-// elements are read as, which decide the files each holds.
+// fedRoot is a root whose forks the post writes, the types its fork
+// elements are read as, which decide the files each holds, whether a node
+// gets the forks without them (BareDir), and whether one reads their count
+// (countedBy).
 type fedRoot struct {
-	Root  rootKey   `json:"root"`
-	Outer []rootKey `json:"outer"`
-	Reads []string  `json:"reads"`
+	Root    rootKey   `json:"root"`
+	Outer   []rootKey `json:"outer"`
+	Reads   []string  `json:"reads"`
+	Bare    bool      `json:"bare"`
+	Counted bool      `json:"counted"`
 
 	reads []syntax.Type
 }
@@ -72,8 +76,11 @@ func (g *Graph) postReaders(st *syntax.CallGraphStage) (postReaders, error) {
 	}
 
 	for _, root := range g.writtenBy(st.Fqid) {
-		reads := g.ownReads[root.Fqid]
-		out.Roots = append(out.Roots, fedRoot{Root: g.rootKey(root), Outer: g.rootKeys(g.outerRoots(root)), Reads: typeNames(reads), reads: reads})
+		reads := g.own.types[root.Fqid]
+		out.Roots = append(out.Roots, fedRoot{
+			Root: g.rootKey(root), Outer: g.rootKeys(g.outerRoots(root)), Reads: typeNames(reads), reads: reads,
+			Bare: g.own.bare[root.Fqid], Counted: g.counted()[root.Fqid],
+		})
 	}
 
 	ps, err := g.partners(st.Fqid)
