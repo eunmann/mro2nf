@@ -204,7 +204,9 @@ func (f *runFlags) split(ctx context.Context, g *cg.Graph, in job.Instance, args
 }
 
 // since makes started the start of the instance's split, where the record at
-// path, one of its chunks dir, holds it.
+// path, one of its chunks dir, holds it and this node's clock puts it before
+// the task's own start: on a node whose clock is behind the split's, what the
+// task writes would else look older than the instance.
 func (f *runFlags) since(path string) error {
 	var rec struct {
 		Split *time.Time `json:"split"`
@@ -214,7 +216,7 @@ func (f *runFlags) since(path string) error {
 		return fmt.Errorf("split's start: %w", err)
 	}
 
-	if rec.Split != nil {
+	if rec.Split != nil && rec.Split.Before(f.started) {
 		f.started = *rec.Split
 	}
 

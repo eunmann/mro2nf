@@ -72,15 +72,18 @@ func TestOutsMustBeAnObject(t *testing.T) {
 
 // TestSplitStartReachesItsInstance: a chunk and the join of a run whose tasks
 // share the host judge the host's files by when their split began, as its
-// chunks dir records, and in any other run a split records nothing.
+// chunks dir records, or by their own start where their node's clock is behind
+// the split's, as it stamps what they write. In any other run a split records
+// nothing.
 func TestSplitStartReachesItsInstance(t *testing.T) {
 	defs := &core.StageDefs{ChunkDefs: []*core.ChunkDef{{}}, JoinDef: &core.JobResources{Threads: 2}}
 	split, own := time.Date(2026, 1, 2, 3, 4, 5, 678, time.UTC), time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	ahead := own.Add(time.Minute)
 
 	for _, tc := range []struct {
 		name        string
 		start, want *time.Time
-	}{{"shared host", &split, &split}, {"isolated", nil, &own}} {
+	}{{"shared host", &split, &split}, {"a node whose clock is behind", &ahead, &own}, {"isolated", nil, &own}} {
 		dir := filepath.Join(t.TempDir(), "chunks")
 
 		w := untypedWriter()
