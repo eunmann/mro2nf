@@ -60,6 +60,98 @@ func TestWitnessCoversFlagSets(t *testing.T) {
 	}
 }
 
+// zippedCountMRO zips the rows of a mapped stage W with the entry's flags,
+// which null leave the number of ROW's forks to a stage.
+const zippedCountMRO = shapeDecls + `
+stage W(
+    in  int   n,
+    out int[] xs,
+    out int   y,
+    src py    "stages/w",
+)
+
+stage SUM(
+    in  int[] ys,
+    out int   s,
+    src py    "stages/sum",
+)
+
+pipeline ROW(
+    in int[] xs,
+    in bool  off,
+)
+{
+    map call WORK(
+        x = split self.xs,
+    ) using (
+        disabled = self.off,
+    )
+
+    return ()
+}
+
+pipeline P(
+    in  int    n,
+    in  bool[] offs,
+    out int    s,
+)
+{
+    call LIST(
+        n = self.n,
+    )
+
+    map call W(
+        n = split LIST.xs,
+    )
+
+    map call ROW(
+        xs  = split W.xs,
+        off = split self.offs,
+    )
+
+    call SUM(
+        ys = W.y,
+    )
+
+    return (
+        s = SUM.s,
+    )
+}
+
+call P(
+    n    = 2,
+    offs = [],
+)
+`
+
+// TestWitnessReadsOnlyPostedCounts: a map call zipping W's rows with the
+// entry's flags gives W's forks their number, but for null flags; only then
+// does SUM read W's count, which no stage of the project posts.
+func TestWitnessReadsOnlyPostedCounts(t *testing.T) {
+	src, err := readSource(zippedCountMRO, "pipeline.mro", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, topo, err := src.Witness(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	feeders := map[string][]string{}
+	for _, r := range topo.Roots {
+		feeders[r.Fqid] = r.Producers
+	}
+
+	for _, n := range topo.Nodes {
+		for _, r := range n.Reads {
+			if root, ok := CountRoot(r.Node); ok && len(feeders[root]) == 0 {
+				t.Errorf("%s reads the count of %s, whose forks no stage posts", n.Fqid, root)
+			}
+		}
+	}
+}
+
 // TestCollapsibleOnlyWhereARootDrops: only the readers of gated stages can
 // run on fewer roots, so the stages that read the sample itself take no
 // operators for it.

@@ -1,0 +1,21 @@
+# A pipeline whose outs publish a directory holding a named pipe. mrp publishes
+# the directory as the stage wrote it, and the run succeeds; mro2nf fails the
+# delivery instead, as no copy of a pipe ends (divergences.json, dir-pipe).
+# Exercised by TestMrpDiffFailureParity.
+stage MKPIPE(
+    out path d,
+    src py   "stages/mkpipe",
+)
+
+pipeline DPO(
+    out path d,
+)
+{
+    call MKPIPE()
+
+    return (
+        d = MKPIPE.d,
+    )
+}
+
+call DPO()

@@ -1,0 +1,96 @@
+# A call mapped over what a sub-pipeline returns, which a stage's flag
+# disables, as it is here (SRC): its collection has no kind Martian records.
+# COUNT reads the null such a call gathers. SUB returns it too, which the
+# pipeline outs leave out, and mrp fails resolving SUB's outs, so
+# expected/outs.json is worked out by hand: what the stages return for null.
+# PLAN refuses the pipeline that returns WORK's outs itself, which no run
+# finishes (TestKindlessSource).
+stage GATE(
+    in  bool v,
+    out bool off,
+    src py   "stages/gate",
+)
+
+stage LIST(
+    in  int[] xs,
+    out int[] xs,
+    src py    "stages/list",
+)
+
+stage WORK(
+    in  int x,
+    out int y,
+    src py  "stages/work",
+)
+
+stage COUNT(
+    in  int[] ys,
+    out bool  none,
+    out int   n,
+    src py    "stages/count",
+)
+
+pipeline SRC(
+    in  int[] xs,
+    out int[] xs,
+)
+{
+    call LIST(
+        xs = self.xs,
+    )
+
+    return (
+        xs = LIST.xs,
+    )
+}
+
+pipeline SUB(
+    in  int[] xs,
+    out int[] ys,
+    out bool  none,
+    out int   n,
+)
+{
+    map call WORK(
+        x = split self.xs,
+    )
+
+    call COUNT(
+        ys = WORK.y,
+    )
+
+    return (
+        ys   = WORK.y,
+        none = COUNT.none,
+        n    = COUNT.n,
+    )
+}
+
+pipeline GATED_SUB_SOURCE(
+    out bool off,
+    out bool none,
+    out int  n,
+)
+{
+    call GATE(
+        v = true,
+    )
+
+    call SRC(
+        xs = [1, 2],
+    ) using (
+        disabled = GATE.off,
+    )
+
+    call SUB(
+        xs = SRC.xs,
+    )
+
+    return (
+        off  = GATE.off,
+        none = SUB.none,
+        n    = SUB.n,
+    )
+}
+
+call GATED_SUB_SOURCE()

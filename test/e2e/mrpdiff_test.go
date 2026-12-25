@@ -931,9 +931,15 @@ var mrpOutcomeCases = []mrpOutcomeCase{
 	// reaches nothing. mrp publishes the link and succeeds; mro2nf fails the
 	// delivery.
 	{name: "dir_dangling_link_out", mrp: runOutcome{}, divergence: "dir-dangling-link"},
+	// Outs publishing a directory holding a named pipe. mrp publishes it and
+	// succeeds; mro2nf fails the delivery.
+	{name: "dir_pipe_out", mrp: runOutcome{}, divergence: "dir-pipe"},
 	// #522, #606: nested map calls whose inner forks are all empty. mrp panics
 	// while it makes the pipestance, before any stage runs; mro2nf runs them.
 	{name: "nested_empty_forks", mrp: runOutcome{Failed: true}, divergence: "nested-empty-forks", outs: "expected/outs.json"},
+	// A map call over what a sub-pipeline a stage's flag disables returns,
+	// which only an inner pipeline returns.
+	{name: "gated_sub_source", mrp: failedIn(failError, ""), divergence: "gated-sub-source", outs: "expected/outs.json"},
 	// #602: a map call's forks vary with an outer map call its source's
 	// producer is not forked on, over two elements. mrp fails resolving the
 	// consumer's forks; mro2nf fails the producer's post.

@@ -36,7 +36,9 @@ on every fixture.
 | a file below an array of two or more dimensions in a pipeline output, or bound to a `string` or untyped `map` one | ⚠️ published-tree, permanent | [`unpublished-file-paths`](#unpublished-file-paths) |
 | pipeline outs publishing a directory and a file inside it | ⚠️ outcome, permanent | [`dir-and-inner-file`](#dir-and-inner-file) |
 | pipeline outs publishing a directory holding a link that reaches nothing, or a directory that holds the link | ⚠️ outcome, permanent | [`dir-dangling-link`](#dir-dangling-link) |
+| pipeline outs publishing a named pipe, a socket or a device | ⚠️ outcome, permanent | [`dir-pipe`](#dir-pipe) |
 | failure messages and where a failure is recorded | ⚠️ outcome, permanent | [`failure-report-details`](#failure-report-details) |
+| a map call over what a disabled sub-pipeline returns, whose outs a pipeline other than the top one returns | ⚠️ outcome, permanent | [`gated-sub-source`](#gated-sub-source) |
 | a stage opening files beside a file input | ⚠️ outcome, permanent | [`input-file-siblings`](#input-file-siblings) |
 | an entry input named with a Groovy or Nextflow keyword | ⚠️ outcome, permanent | [`keyword-input`](#keyword-input) |
 | a nested map call over an outer split whose elements are all empty | ⚠️ outcome, permanent | [`nested-empty-forks`](#nested-empty-forks) |
@@ -102,6 +104,14 @@ The run publishes copies (Nextflow's `mode 'copy'`), and Nextflow 26.04 fails th
 
 Tests: `TestMrpDiffFailureParity/dir_dangling_link_out`, `TestWriteOutsRefusesAStageDanglingLink`, `TestWriteOutsRefusesAGivenDanglingLink`, `TestMrpDiff/dir_dangling_link`, `TestMrpDiff/dir_odd_links`, `TestRemovingAnOutcomeEntryFailsItsCase`.
 
+### `dir-pipe`
+
+When the outs publish a named pipe, a socket or a device, or a directory holding one, written by a stage or given to the run, mrp publishes it as it is, and the run succeeds; mro2nf fails the run loudly, naming its path in the outs. A stage reading a directory another stage wrote sees its pipes and sockets under both, and a run that publishes none of them succeeds. A stage whose own output reaches a device through a link fails, naming the link. The null device is the exception: it passes between stages and is published as an empty file.
+
+The run publishes copies, and a copy of a pipe nobody writes to never ends: Nextflow waited on it for ever. An object store holds none of them, so a bundle records a pipe or a socket beside the leaf and each reader makes it again; making a device needs root, and a copy of its bytes may have no end.
+
+Tests: `TestMrpDiffFailureParity/dir_pipe_out`, `TestWriteOutsRefusesAStagePipe`, `TestWriteOutsRefusesAGivenPipe`, `TestWriteOutsPublishesTheNullDevice`, `TestReaderRestoresPipes`, `TestOnlyTheNullDeviceIsCopied`, `TestMrpDiffHostWrites`, `TestRemovingAnOutcomeEntryFailsItsCase`.
+
 ### `failure-report-details`
 
 A failed run's messages differ: mre words its own errors and Nextflow adds context, and mro2nf records an output-validation failure in the task that ran the phase, where mrp records it at the fork.
@@ -110,11 +120,19 @@ The failure contract is whether the run fails, which stages it blames and whethe
 
 Tests: `TestMrpDiffFailureParity`, `TestOutcomeRulesNeedTheirEntries`.
 
+### `gated-sub-source`
+
+When a stage's flag disables a sub-pipeline, a map call (`B`) runs over the collection it returns, and an inner pipeline returns what `B` gathers, mrp runs every stage, then fails resolving that pipeline's outs. mro2nf passes null for what `B` gathers, as mrp does to a stage that reads it, and publishes the outs. Where the flag is off, both fail: mrp panics with `invalid fork mode unknown`, and mro2nf fails the task that returns the collection, naming `B`. Where the top pipeline returns what `B` gathers, no run finishes under either, and PLAN refuses it.
+
+Martian records no kind, an array's or a map's, for such a collection (`RefExp.CallMode`), so it can neither fork a call over it nor gather one. mro2nf resolves only the outs of the top pipeline, as no stage reads an inner pipeline's as such, so what mrp fails on is never read.
+
+Tests: `TestMrpDiffFailureParity/gated_sub_source`, `TestKindlessSource`, `TestRemovingAnOutcomeEntryFailsItsCase`.
+
 ### `input-file-siblings`
 
-A stage that opens a companion file beside a file input, such as an index beside a BAM, finds it under mrp, which passes a stage output's path in its producer's job dir, beside every file the producer wrote, and an entry input's path in the invocation, and the run succeeds. Under mro2nf a stage finds nothing beside a stage output and fails, because its task stages only the files the producer's outs name. Beside an entry input it finds what mrp finds where the run reads the input in place: on `standard` and the grid profiles, whose tasks read a head-node path where it is, and on `awsbatch` for an `s3://` input read through the S3 mount of its bucket. Beside an input Nextflow stages, a head-node path on the container profiles and a URI on any profile, it finds nothing, as the file arrives alone.
+A stage that opens a companion file beside a file input, such as an index beside a BAM, finds it under mrp, which passes a stage output's path in its producer's job dir, beside every file the producer wrote, and an entry input's path in the invocation, and the run succeeds. Under mro2nf a stage finds nothing beside a stage output and fails, because its task stages only the files the producer's outs name. Beside an entry input it finds what mrp finds where the run reads the input in place: on `standard` and the grid profiles, whose tasks read a head-node path where it is, and on `awsbatch` for an `s3://` input read through the S3 mount of its bucket. Beside an input Nextflow stages, a head-node path on the container profiles and a URI on any profile, it finds nothing, as the file arrives alone. A host file a stage names by its path and did not write stays at that path on `standard` and the grid, with the files beside it; it is copied, and so arrives alone, where it was changed less than two seconds before the stage began, or where another program wrote, linked or changed the mode of it while the stage ran.
 
-A task sees only the files its inputs name: on an isolated worker or an object-store work dir a producer passes on only its outs, not its task's directory, and a container task sees only what it stages, not the host's paths; staging either directory would copy files no input names. A stage that needs a companion file gets it as its own input, which a producing stage declares as its own output, or as a file in a directory input ([Companion files](usage.md#companion-files)).
+A task sees only the files its inputs name: on an isolated worker or an object-store work dir a producer passes on only its outs, not its task's directory, and a container task sees only what it stages, not the host's paths; staging either directory would copy files no input names. A file's change time is all that tells whether the stage wrote it, and it does not name who changed it; a copy holds the same bytes. A stage that needs a companion file gets it as its own input, which a producing stage declares as its own output, or as a file in a directory input ([Companion files](usage.md#companion-files)).
 
 Tests: `TestMrpDiffFailureParity/output_file_sibling`, `TestMrpDiff/entry_file_sibling`, `TestRemovingAnOutcomeEntryFailsItsCase`.
 

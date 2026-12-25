@@ -98,6 +98,26 @@ func TestPostUnderAGateItDoesNotHold(t *testing.T) {
 	}
 }
 
+// TestPostOfAFlagPerRow: of a call over what a call gated by its row's flag
+// returns, each instance of the mapped stage that gives the flags writes the
+// forks of its own row alone, none where its flag is on.
+func TestPostOfAFlagPerRow(t *testing.T) {
+	const flags, after = "GATED_MAP_CHAIN.FLAGS", "GATED_MAP_CHAIN.FLAGGED.AFTER"
+
+	f := loadFixture(t, "gated_map_chain")
+
+	wrote := make([][]string, 3)
+	for i, off := range []string{"false", "true", "false"} {
+		outs := f.outs(flags, Fork{f.part(flags, ArrayIndex(i))}, `{"off":`+off+`}`)
+		wrote[i] = itemNames(elementItems(t, f.post(outs), BareDir(after)))
+	}
+
+	want := [][]string{{"0000.0000", "0000.0001"}, {}, {"0002.0000", "0002.0001"}}
+	if d := cmp.Diff(want, wrote); d != "" {
+		t.Errorf("AFTER's forks each instance of FLAGS writes (-want +got):\n%s", d)
+	}
+}
+
 // TestTopologyRefusesGatesOverRoots: where mrp fails unless the gate is on,
 // over a sub-pipeline's own input, the rows of a gated map call or an element
 // of what another map call returned, and where the gate is about one element

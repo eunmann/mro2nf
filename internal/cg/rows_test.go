@@ -431,24 +431,24 @@ call P()
 }
 
 // siblingOuts is a pipeline P that maps ROW over the rows of src, whose TWO
-// splits the inputs two.
-func siblingOuts(src, two string) string {
+// splits the inputs two, unless the entry's off, given as off, disables it.
+func siblingOuts(src, two, off string) string {
 	return `stage SRC(in int[][] xss, out int[][] xss, src py "stages/src",)
 stage ONE(in int x, out int y, src py "stages/one",)
 stage TWO(in int x, in int y, out int z, src py "stages/two",)
-pipeline ROW(in int[] xs, out int[] zs,)
+pipeline ROW(in int[] xs, in bool off, out int[] zs,)
 {
     map call ONE(x = split self.xs,)
-    map call TWO(` + two + `)
+    map call TWO(` + two + `) using (disabled = self.off,)
     return (zs = TWO.z,)
 }
-pipeline P(in int[][] xss, out ROW[] rows,)
+pipeline P(in int[][] xss, in bool off, out ROW[] rows,)
 {
     call SRC(xss = self.xss,)
-    map call ROW(xs = split ` + src + `,)
+    map call ROW(xs = split ` + src + `, off = self.off,)
     return (rows = ROW,)
 }
-call P(xss = [[1, 2], [3]],)
+call P(xss = [[1, 2], [3]], off = ` + off + `,)
 `
 }
 
@@ -456,7 +456,8 @@ call P(xss = [[1, 2], [3]],)
 // over the same row has its forks from what fixes the row. One over the
 // sibling's outs first, or alone, is refused before a stage runs, by the
 // transpile over a stage's rows and by PLAN over the entry's of different
-// lengths, as mrp gathers nothing from it.
+// lengths, as mrp gathers nothing from it; but not where the entry's flag
+// disables it, until a launch turns that flag off.
 func TestTopologySiblingOuts(t *testing.T) {
 	const (
 		zipped  = "\n        x = split self.xs,\n        y = split ONE.y,\n"
@@ -466,30 +467,32 @@ func TestTopologySiblingOuts(t *testing.T) {
 	)
 
 	for _, tc := range []struct {
-		name, src, two string
-		producers      []string
-		refused        bool
-		plan           error
+		name, src, two, off string
+		producers           []string
+		// literal, plan and on are what the transpile's check of its own
+		// invocation, PLAN of that one, and PLAN with TWO on give.
+		literal, plan, on error
 	}{
-		{name: "zipped", src: "SRC.xss", two: zipped, producers: []string{"P.SRC"}},
-		{name: "zipped literal", src: literal, two: zipped},
-		{name: "sibling first", src: "SRC.xss", two: sibling, refused: true},
-		{name: "alone", src: "SRC.xss", two: alone, refused: true},
-		{name: "alone over the entry's rows", src: "self.xss", two: alone, plan: ErrShapeUnsupported},
+		{name: "zipped", src: "SRC.xss", two: zipped, off: "false", producers: []string{"P.SRC"}},
+		{name: "zipped literal", src: literal, two: zipped, off: "false"},
+		{name: "sibling first", src: "SRC.xss", two: sibling, off: "false", producers: []string{"P.SRC"}, literal: ErrShapeUnsupported, plan: ErrShapeUnsupported, on: ErrShapeUnsupported},
+		{name: "alone", src: "SRC.xss", two: alone, off: "false", producers: []string{"P.SRC"}, literal: ErrShapeUnsupported, plan: ErrShapeUnsupported, on: ErrShapeUnsupported},
+		{name: "alone, disabled", src: "SRC.xss", two: alone, off: "true", producers: []string{"P.SRC"}, on: ErrShapeUnsupported},
+		{name: "alone over the entry's rows", src: "self.xss", two: alone, off: "false", plan: ErrShapeUnsupported, on: ErrShapeUnsupported},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			src, err := readSource(siblingOuts(tc.src, tc.two), "pipeline.mro", nil)
+			src, err := readSource(siblingOuts(tc.src, tc.two, tc.off), "pipeline.mro", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 
 			_, topo, err := src.Witness(nil)
-			if tc.refused != errors.Is(err, ErrShapeUnsupported) {
-				t.Fatalf("witness: %v, want refused %v", err, tc.refused)
+			if err != nil {
+				t.Fatal(err)
 			}
 
-			if tc.refused {
-				return
+			if err := src.CoversLiteral(topo, nil); !errors.Is(err, tc.literal) {
+				t.Errorf("literal: %v, want %v", err, tc.literal)
 			}
 
 			for _, r := range topo.Roots {
@@ -504,6 +507,14 @@ func TestTopologySiblingOuts(t *testing.T) {
 
 			if _, err := MakePlan(src, src.Invocation, nil, t.TempDir(), ReadInPlace{Host: true}); !errors.Is(err, tc.plan) {
 				t.Errorf("plan: %v, want %v", err, tc.plan)
+			}
+
+			on := *src.Invocation
+			on.Args = maps.Clone(on.Args)
+			on.Args["off"] = json.RawMessage("false")
+
+			if _, err := MakePlan(src, &on, nil, t.TempDir(), ReadInPlace{Host: true}); !errors.Is(err, tc.on) {
+				t.Errorf("plan with TWO on: %v, want %v", err, tc.on)
 			}
 		})
 	}

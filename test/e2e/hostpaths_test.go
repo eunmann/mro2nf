@@ -187,6 +187,8 @@ func hostPathsFixture(t *testing.T, outside bool) (string, string) {
 // task wrote stays at its path where every task sees the host, as under mrp:
 // each reader's _args names it there, no task but OUTS, which publishes it,
 // holds a copy, and the run publishes what mrp does, from scratch dirs too.
+// The runs share their inputs, which neither changes: a file's change time
+// tells the other run's stages whether they wrote it.
 func TestMrpDiffNamedHostPaths(t *testing.T) {
 	t.Parallel()
 
@@ -196,16 +198,13 @@ func TestMrpDiffNamedHostPaths(t *testing.T) {
 
 	shardSkip(t)
 
+	dir, in := hostPathsFixture(t, true)
+	tmp := t.TempDir()
+	runMrpAt(t, bin, dir, "pipeline.mro", tmp)
+
 	for _, cloud := range []bool{false, true} {
 		t.Run(fmt.Sprintf("cloud=%t", cloud), func(t *testing.T) {
 			t.Parallel()
-
-			// Inputs of its own: OUTS hard-links those it publishes, which
-			// changes their change time, by which another run beside it would
-			// take them for its stage's and copy them.
-			dir, in := hostPathsFixture(t, true)
-			tmp := t.TempDir()
-			runMrpAt(t, bin, dir, "pipeline.mro", tmp)
 
 			proj := transpileDir(t, dir)
 			args := mrpPoolArgs(t, proj)

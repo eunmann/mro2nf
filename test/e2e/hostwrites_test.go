@@ -11,8 +11,9 @@ import (
 )
 
 // hostWritesMRO returns, by a string, the path of a file a chunk wrote
-// outside its work dir, which the split's join returns as a file, and a dir
-// of the host a stage wrote deep inside of.
+// outside its work dir, which the split's join returns as a file, a dir of
+// the host a stage wrote deep inside of, and one it made there that holds a
+// named pipe, which the pipeline does not publish.
 const hostWritesMRO = `filetype txt;
 
 stage SCATTER(
@@ -27,12 +28,14 @@ stage SCATTER(
 stage CACHE(
     in  string dir,
     out path   cache,
+    out path   pipes,
     src py     "stages/cache",
 )
 
 stage READ(
     in  txt    wrote,
     in  path   cache,
+    in  path   pipes,
     out string seen,
     src py     "stages/read",
 )
@@ -55,6 +58,7 @@ pipeline HOST_WRITES(
     call READ(
         wrote = SCATTER.wrote,
         cache = CACHE.cache,
+        pipes = CACHE.pipes,
     )
 
     return (
@@ -92,19 +96,24 @@ def join(args, outs, chunk_defs, chunk_outs):
     outs.wrote = chunk_outs[0].at
 `
 	hostCachePy = `import os
+import tempfile
 
 
 def main(args, outs):
     outs.cache = os.path.join(args.dir, "cache")
     with open(os.path.join(outs.cache, "a", "b", "index.txt"), "w") as f:
         f.write("the index")
+    outs.pipes = tempfile.mkdtemp(dir=args.dir)
+    os.mkfifo(os.path.join(outs.pipes, "pipe"))
 `
 	hostReadPy = `import os
+import stat
 
 
 def main(args, outs):
     with open(args.wrote) as f, open(os.path.join(args.cache, "a", "b", "index.txt")) as g:
         outs.seen = f.read() + ", " + g.read()
+    outs.seen += ", a pipe: %s" % stat.S_ISFIFO(os.stat(os.path.join(args.pipes, "pipe")).st_mode)
 `
 )
 
@@ -129,7 +138,8 @@ func writeFixture(t *testing.T, files map[string]string) string {
 // TestMrpDiffHostWrites: a file a stage's chunk wrote outside its work dir
 // is the stage's own to its join, though older than the join's job, and a
 // host dir a job wrote deep inside of is the job's: each is copied into the
-// outs, as it may be gone before a reader opens it.
+// outs, as it may be gone before a reader opens it. So is a dir that holds a
+// named pipe, which no task may open.
 func TestMrpDiffHostWrites(t *testing.T) {
 	t.Parallel()
 

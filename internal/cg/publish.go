@@ -863,8 +863,8 @@ func (p *pipestance) emptyDirAt(rel, dir string) (published, error) {
 
 // publishedAt is the entry at rel in the tree published from src: a file
 // a stage task wrote from where its task keeps it, and any other from its
-// copy below dir, external/<n>/, as Nextflow publishes only a file a task
-// wrote.
+// copy below dir, external/<n>/ (standIn), as Nextflow publishes only a file
+// a task wrote.
 func (p *pipestance) publishedAt(rel string, src placedSource, dir string) (published, error) {
 	if src.external == "" {
 		return published{Path: rel, Source: src.task}, nil
@@ -878,11 +878,41 @@ func (p *pipestance) publishedAt(rel string, src placedSource, dir string) (publ
 		return published{}, fmt.Errorf("publish outs/%s: %w", rel, err)
 	}
 
-	if err := shim.CopyTree(src.external, at); err != nil {
+	if err := p.standIn(src.external, at); err != nil {
 		return published{}, fmt.Errorf("publish outs/%s: %w", rel, err)
 	}
 
 	return published{Path: rel, Source: local, Local: true}, nil
+}
+
+// standIn copies the file or dir external, which no task wrote, to at, from
+// which the run publishes it. The run may publish over the paths external
+// lies at, reaches or lies above, such as an earlier run's output it was
+// given, and in any order, so at holds the bytes, not a link. Nor is a file
+// hard-linked, but one the task staged in its own dir: that changes the
+// file's change time, by which a stage of another run tells whether it wrote
+// the file (shim.Confinement.LeaveHostFiles).
+func (p *pipestance) standIn(external, at string) error {
+	task, err := filepath.EvalSymlinks(p.task)
+	if err != nil {
+		return fmt.Errorf("resolve %s: %w", p.task, err)
+	}
+
+	target, err := filepath.EvalSymlinks(external)
+	if err != nil {
+		return fmt.Errorf("resolve %s: %w", external, err)
+	}
+
+	place := shim.CopyBytes
+	if within(target, task) {
+		place = shim.CopyTree
+	}
+
+	if err := place(external, at); err != nil {
+		return fmt.Errorf("copy %s: %w", external, err)
+	}
+
+	return nil
 }
 
 // source is the source of the entry d at at, rel in outs/, and whether it
@@ -913,15 +943,29 @@ func (p *pipestance) source(at, rel string, d fs.DirEntry) (placedSource, bool, 
 	case info.IsDir():
 		return src, true, p.reachesAll(at, rel)
 	default:
-		return src, false, nil
+		return src, false, refuseSpecial(info.Mode(), rel)
 	}
 }
 
-// reachesAll fails on a link below the placed dir at at, rel in outs/,
-// that no copy can hold: one the dir came with (refuseStageLink), or the
-// one PostProcess leaves, reaching nothing, where it moved out an entry the
-// pipeline outs publish apart from the dir. The dir is PostProcess's link to
-// it for a Linked dir.
+// refuseSpecial fails on the entry of mode, rel in outs/, a stage's or the
+// run's input, that is a named pipe, a socket or a device, for each of which
+// shim.CopyShape places a pipe: the run publishes copies, and one of a pipe
+// nobody writes to never ends.
+func refuseSpecial(mode fs.FileMode, rel string) error {
+	if mode.IsRegular() || mode.IsDir() {
+		return nil
+	}
+
+	return fmt.Errorf("%w: outs/%s is a named pipe, a socket or a device; "+
+		"mrp publishes it as it is and succeeds, but the run publishes copies, and it has none (keep it out of what the pipeline returns)",
+		errUnpublished, rel)
+}
+
+// reachesAll fails on an entry below the placed dir at at, rel in outs/,
+// that no copy can hold: a pipe, socket or device (refuseSpecial), a link the
+// dir came with (refuseStageLink), or the one PostProcess leaves, reaching
+// nothing, where it moved out an entry the pipeline outs publish apart from
+// the dir. The dir is PostProcess's link to it for a Linked dir.
 func (p *pipestance) reachesAll(at, rel string) error {
 	root, err := filepath.EvalSymlinks(at)
 	if err != nil {
@@ -929,11 +973,15 @@ func (p *pipestance) reachesAll(at, rel string) error {
 	}
 
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.Type()&fs.ModeSymlink == 0 {
+		if err != nil {
 			return err
 		}
 
 		at := rel + filepath.ToSlash(strings.TrimPrefix(path, root))
+
+		if d.Type()&fs.ModeSymlink == 0 {
+			return refuseSpecial(d.Type(), at)
+		}
 
 		if _, err := os.Stat(path); err != nil {
 			return p.danglingLink(path, at, err)

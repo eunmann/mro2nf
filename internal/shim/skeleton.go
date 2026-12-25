@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	"github.com/eunmann/mro2nf/internal/fileio"
+	"golang.org/x/sys/unix"
 )
 
 // SkeletonFile names the file in a bundle dir that holds the bundle's
@@ -116,7 +117,9 @@ func ordinalRecord(rel string) bool {
 // CopyShape writes at dst the shape of the tree at src: each dir, an empty
 // file at each file, links followed as CopyTree copies the tree, and a link
 // that reaches nothing, or a dir that holds it, as itself, as a reader of
-// the leaf restores it. It reads no file's bytes.
+// the leaf restores it. A named pipe stands for each pipe, socket and device
+// but the null device, for the reader of the shape to refuse. It reads no
+// file's bytes.
 func CopyShape(src, dst string) error {
 	return walkTree(src, shapeNode{dst: dst})
 }
@@ -149,7 +152,13 @@ func (s shapeNode) cycle(src string, above treeNode) error {
 	return cycleError(src)
 }
 
-func (s shapeNode) file(string, fs.FileInfo) error { return writeRaw(s.dst, nil) }
+func (s shapeNode) file(_ string, info fs.FileInfo) error {
+	if special(info) {
+		return restoreSpecial(s.dst, unix.S_IFIFO|fileio.FilePerm)
+	}
+
+	return writeRaw(s.dst, nil)
+}
 
 func (s shapeNode) dir() error {
 	if err := os.MkdirAll(s.dst, fileio.DirPerm); err != nil {

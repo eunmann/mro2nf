@@ -149,13 +149,46 @@ type TopoRoot struct {
 // planned reports whether PLAN writes forks of r.
 func (r TopoRoot) planned() bool { return len(r.Producers) == 0 || r.Entry }
 
-// Topology computes g's topology, failing on a shape whose data the
+// Topology is the topology of an invocation to run, g: its wiring, failing
+// also on a root of stage-fed forks mrp loses the outs of (resolvable) or
+// cannot expand (kindless), and on one another call leaves no fork (emptied).
+func (g *Graph) Topology() (Topology, error) {
+	t, err := g.wiring()
+	if err != nil {
+		return Topology{}, err
+	}
+
+	for _, r := range t.Roots {
+		root := g.roots[r.Fqid]
+		if err := g.emptied(root); err != nil {
+			return Topology{}, err
+		}
+
+		if len(g.rootCount(root).stages) == 0 {
+			continue
+		}
+
+		if err := g.resolvable(root); err != nil {
+			return Topology{}, err
+		}
+
+		if err := g.kindless(root); err != nil {
+			return Topology{}, err
+		}
+	}
+
+	return t, nil
+}
+
+// wiring computes g's topology, failing on a shape whose data the
 // stage tasks cannot exchange: a fork whose forks of a root several stages
 // fix at once, or that no one stage enumerates (soleFeeders), a disable
 // binding a fork of which no one stage decides, or whose fork one cannot
 // tell (gateOf), or a fork root's outer root that a node forked on it is
-// not forked on first.
-func (g *Graph) Topology() (Topology, error) {
+// not forked on first. A witness is only wired, never run: a call whose outs
+// mrp would lose there may be one another invocation's flag disables or that
+// has no fork in it.
+func (g *Graph) wiring() (Topology, error) {
 	t := Topology{}
 
 	for _, fqid := range slices.Sorted(maps.Keys(g.roots)) {
@@ -223,12 +256,6 @@ func (g *Graph) soleFeeders(root *syntax.CallGraphStage) error {
 	c := g.rootCount(root)
 	if c.joint {
 		return sharedForks(root, c.stages, "the count of one fork reads several of them")
-	}
-
-	if len(c.stages) > 0 {
-		if err := g.resolvable(root); err != nil {
-			return err
-		}
 	}
 
 	if _, ok := g.rowFed[root.Fqid]; ok {
@@ -867,13 +894,24 @@ func (t Topology) withVariant(v Topology) Topology {
 		}
 
 		n := &t.Nodes[x]
-		n.Reads = mergeReads(n.Reads, vn.Reads, sh)
-		n.Collapsible = n.Collapsible || (len(vn.Roots) < len(n.Roots) && subset(n.Roots, vn.Roots))
+		n.Reads = mergeReads(n.Reads, t.posted(vn.Reads), sh)
+		n.Collapsible = n.Collapsible || vn.Collapsible || (len(vn.Roots) < len(n.Roots) && subset(n.Roots, vn.Roots))
 	}
 
-	t.Outs = mergeReads(t.Outs, v.Outs, sh)
+	t.Outs = mergeReads(t.Outs, t.posted(v.Outs), sh)
 
 	return t
+}
+
+// posted is reads, of another invocation, less those of the counts of a root
+// whose forks no stage posts in t: t does not cover an invocation in which
+// one does.
+func (t Topology) posted(reads []Read) []Read {
+	return slices.DeleteFunc(slices.Clone(reads), func(r Read) bool {
+		root, ok := CountRoot(r.Node)
+
+		return ok && !slices.ContainsFunc(t.Roots, func(x TopoRoot) bool { return x.Fqid == root && len(x.Producers) > 0 })
+	})
 }
 
 // mergeReads is have with each item want reads that it does not cover

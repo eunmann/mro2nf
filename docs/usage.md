@@ -199,7 +199,9 @@ A run publishes only once every stage has finished, so a failed run publishes
 nothing, whichever stage failed. No run clears `results/`: after a failed
 run it still holds the last successful run's outputs, and after a successful
 one also any file only an earlier run published. Trust it only when
-`nextflow run` exits 0, or give each run its own `-output-dir <dir>`.
+`nextflow run` exits 0, or give each run its own `-output-dir <dir>`. A run may
+take a file there as an input: the run replaces the file only by an output of its
+name, or of a directory's it is in, once every stage has finished.
 
 `-output-dir <dir>`, or `outputDir = '<dir>'` in a `-c` config, publishes
 elsewhere, an `s3://` prefix included.
@@ -778,6 +780,10 @@ nextflow run main.nf -profile docker --mro2nf_image <image> \
   symlink to a file outside, and a directory in which anything changed since
   the stage began, whoever changed it: do not return one that something else is
   writing to.
+- A stage that returns its own directory holding a link to its input can leave a
+  hard link to that input in `work/`. A run at the same time that names the
+  input then may not find the files beside it, and an edit of the input in place
+  changes the copy a later `-resume` reads.
 
 ### Companion files
 
@@ -921,6 +927,7 @@ with the fixed code. If tasks that succeeded run that code too, leave out
 |---|---|
 | `project transpiled by <build>, mre is <build>` | run the `mre` of the build that transpiled the project (`PATH`, `--mro2nf_mre`, or that release's runtime image), or transpile again |
 | `the node compiles to another spec than the run's plan holds` | the `.mro` or the image's code changed since the transpile: transpile again and rebuild the image |
+| `this project cannot run with the value of <input>` or `the invocation's call graph is not within the transpiled one` | the launch value, often a null, an empty list or a flag, changes which stages fork: pass one shaped like the value in the call the project was transpiled from |
 | `load call graph: read invocation: open <path>: no such file or directory` | the task cannot see the code at its transpile-time path: `COPY` it there in the image |
 | `entry override of a non-scalar type cannot be a string` | pass the array, map or struct in a `-params-file` |
 | `entry override of a split input must be {"split": [...]} or {"split": {...}}` | pass the split input in Martian's split form |

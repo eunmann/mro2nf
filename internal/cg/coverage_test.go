@@ -27,6 +27,9 @@ func TestWitnessCoversLaunch(t *testing.T) {
 		{name: "null source of an on-gated split", mro: "testdata/rt_gate_split_on/pipeline.mro", input: "some", value: "null"},
 		{name: "null source of gated empty forks", mro: "testdata/empty_fork_gated/pipeline.mro", input: "none", value: "null"},
 		{name: "null source of a gated map chain", mro: "bench/mapchain/pipeline_w4.mro", input: "xs", value: "null"},
+		{name: "a flag per fork, all off", mro: "testdata/gated_map_chain/pipeline.mro", input: "offs", value: "[false,false,false]"},
+		{name: "a flag per fork, all on", mro: "testdata/gated_map_chain/pipeline.mro", input: "offs", value: "[true,true]"},
+		{name: "a flag per fork, differing", mro: "testdata/gated_map_chain/pipeline.mro", input: "offs", value: "[true,false,true]"},
 		{name: "uniform nested collections", mro: "testdata/merge_unforked_pipeline/pipeline.mro", input: "xss", value: `[["a","b","c"],["d","e","f"]]`},
 	} {
 		t.Run(c.name, func(t *testing.T) {

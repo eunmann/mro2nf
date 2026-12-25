@@ -1,6 +1,7 @@
 package cg
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -92,7 +93,7 @@ func MakePlan(src Source, inv *core.InvocationData, mroPaths []string, scratch s
 	}
 
 	if err := wt.Covers(rt); err != nil {
-		return Plan{}, err
+		return Plan{}, src.causes(err, wt, inv, mroPaths)
 	}
 
 	p := Plan{Call: src.runCall(call)}
@@ -142,6 +143,58 @@ func MakePlan(src Source, inv *core.InvocationData, mroPaths []string, scratch s
 	}
 
 	return p, nil
+}
+
+// causes is err, why wt does not cover inv, led by the inputs whose values
+// are the cause: each that alone is, as with the transpiled call's value in
+// its place wt covers inv, or where none is, each whose value wt does not
+// cover in the transpiled call.
+func (s Source) causes(err error, wt Topology, inv *core.InvocationData, mroPaths []string) error {
+	var changed []string
+
+	for _, id := range slices.Sorted(maps.Keys(inv.Args)) {
+		own, ok := s.Invocation.Args[id]
+		if ok && !bytes.Equal(own, inv.Args[id]) && slices.Contains(s.Invocation.SplitArgs, id) == slices.Contains(inv.SplitArgs, id) {
+			changed = append(changed, id)
+		}
+	}
+
+	covered := func(base, from *core.InvocationData, id string) bool {
+		with := *base
+		with.Args = maps.Clone(base.Args)
+		with.Args[id] = from.Args[id]
+
+		return s.within(wt, &with, mroPaths)
+	}
+
+	alone := slices.DeleteFunc(slices.Clone(changed), func(id string) bool { return !covered(inv, s.Invocation, id) })
+	if len(alone) > 0 {
+		return fmt.Errorf("this project cannot run with the value of %s; pass one shaped like the value it was transpiled with: %w", strings.Join(alone, " or "), err)
+	}
+
+	each := slices.DeleteFunc(changed, func(id string) bool { return covered(s.Invocation, inv, id) })
+	if len(each) > 0 {
+		return fmt.Errorf("this project cannot run with the values of %s; pass each shaped like the value it was transpiled with: %w", strings.Join(each, " and "), err)
+	}
+
+	return err
+}
+
+// within reports whether wt covers inv.
+func (s Source) within(wt Topology, inv *core.InvocationData, mroPaths []string) bool {
+	text, err := s.Rebuild(inv, mroPaths)
+	if err != nil {
+		return false
+	}
+
+	g, err := Compile([]byte(text), s.Path(), mroPaths)
+	if err != nil {
+		return false
+	}
+
+	t, err := g.Topology()
+
+	return err == nil && wt.Covers(t) == nil
 }
 
 // planOuts is the pipeline and the entry files its outs read.

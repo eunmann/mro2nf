@@ -815,9 +815,15 @@ func CopyTree(src, dst string) error {
 	return walkTree(src, copyNode{dst: dst})
 }
 
+// CopyBytes copies src to dst as CopyTree does, but hard-links no file.
+func CopyBytes(src, dst string) error {
+	return walkTree(src, copyNode{dst: dst, pol: copyPolicy{copyOnly: true}})
+}
+
 // copyNode copies the path it visits to dst. While shape is non-nil, it
-// records the shape of the leaf it copies: each empty dir below it and each
-// link that reaches nothing, where a copy without one leaves it out.
+// records the shape of the leaf it copies: each empty dir below it, each
+// link that reaches nothing and each named pipe and socket. A copy without
+// one leaves out such a link and fails on such a file.
 type copyNode struct {
 	dst   string
 	shape *shapeRecorder
@@ -852,7 +858,15 @@ func (c copyNode) cycle(src string, above treeNode) error {
 }
 
 func (c copyNode) file(src string, info fs.FileInfo) error {
-	if !c.pol.copyOnly {
+	if special(info) {
+		if c.shape == nil {
+			return fmt.Errorf("copy %s: %w", src, errSpecial)
+		}
+
+		return c.shape.special(src, c.dst, info)
+	}
+
+	if !c.pol.copyOnly && info.Mode().IsRegular() {
 		if err := os.Link(src, c.dst); err == nil {
 			return nil
 		}

@@ -17,9 +17,10 @@ import (
 // what of the leaf's tree its bundle cannot carry through an object store,
 // which mrp hands a reader as the stage wrote it: each empty dir, which an
 // upload of the bundle creates no object for, each link the stage wrote that
-// reaches nothing, which an upload refuses (aws s3 cp exits 2 on it), and
-// each that reaches a dir holding it, whose copy would have no end. A reader
-// recreates what it records (Staged.Restore).
+// reaches nothing, which an upload refuses (aws s3 cp exits 2 on it), each
+// that reaches a dir holding it, whose copy would have no end, and each named
+// pipe and socket, whose read may have none. A reader recreates what it
+// records (Staged.Restore).
 const shapeFile = ".mre-shape"
 
 var (
@@ -33,8 +34,9 @@ var (
 // leafShape is a leaf's shape record. Each path is slash-separated and
 // relative to the leaf's ordinal dir, so it begins with the leaf's name.
 type leafShape struct {
-	Dirs  []string    `json:"dirs,omitempty"`
-	Links []shapeLink `json:"links,omitempty"`
+	Dirs    []string       `json:"dirs,omitempty"`
+	Links   []shapeLink    `json:"links,omitempty"`
+	Special []shapeSpecial `json:"special,omitempty"`
 }
 
 // shapeLink is a link the bundle does not hold, by its path and the target
@@ -69,11 +71,11 @@ func (r *shapeRecorder) link(src, dst string) error {
 	return nil
 }
 
-// ownerWrite is the mode bit a reader needs of a dir it restores links in.
+// ownerWrite is the mode bit a reader needs of a dir it restores entries in.
 const ownerWrite = 0o200
 
 // leaveDir records the copy's dir dst when it is empty, and reports whether
-// the shape records a link directly in it.
+// the shape records a link, a pipe or a socket directly in it.
 func (r *shapeRecorder) leaveDir(dst string, empty bool) (bool, error) {
 	rel, err := r.rel(dst)
 	if err != nil {
@@ -84,7 +86,8 @@ func (r *shapeRecorder) leaveDir(dst string, empty bool) (bool, error) {
 		r.shape.Dirs = append(r.shape.Dirs, rel)
 	}
 
-	return slices.ContainsFunc(r.shape.Links, func(l shapeLink) bool { return path.Dir(l.Path) == rel }), nil
+	return slices.ContainsFunc(r.shape.Links, func(l shapeLink) bool { return path.Dir(l.Path) == rel }) ||
+		slices.ContainsFunc(r.shape.Special, func(s shapeSpecial) bool { return path.Dir(s.Path) == rel }), nil
 }
 
 func (r *shapeRecorder) rel(dst string) (string, error) {
@@ -99,7 +102,7 @@ func (r *shapeRecorder) rel(dst string) (string, error) {
 // write writes the shape into the ordinal dir, and nothing when it records
 // nothing.
 func (r *shapeRecorder) write() error {
-	if len(r.shape.Dirs) == 0 && len(r.shape.Links) == 0 {
+	if len(r.shape.Dirs) == 0 && len(r.shape.Links) == 0 && len(r.shape.Special) == 0 {
 		return nil
 	}
 
@@ -162,21 +165,33 @@ func restoreShape(ordinal string) error {
 	}
 
 	for _, l := range shape.Links {
-		at, err := shapePath(ordinal, l.Path)
-		if err != nil {
+		if err := restoreAt(ordinal, l.Path, func(at string) error { return restoreLink(at, l.Target) }); err != nil {
 			return err
 		}
+	}
 
-		if err := os.MkdirAll(filepath.Dir(at), fileio.DirPerm); err != nil {
-			return fmt.Errorf("create %s: %w", filepath.Dir(at), err)
-		}
-
-		if err := restoreLink(at, l.Target); err != nil {
+	for _, s := range shape.Special {
+		if err := restoreAt(ordinal, s.Path, func(at string) error { return restoreSpecial(at, s.Mode) }); err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+// restoreAt restores the entry at the shape's path rel, in a dir that an
+// object store's copy of the leaf may lack.
+func restoreAt(ordinal, rel string, restore func(at string) error) error {
+	at, err := shapePath(ordinal, rel)
+	if err != nil {
+		return err
+	}
+
+	if err := os.MkdirAll(filepath.Dir(at), fileio.DirPerm); err != nil {
+		return fmt.Errorf("create %s: %w", filepath.Dir(at), err)
+	}
+
+	return restore(at)
 }
 
 // shapePath is the path in the ordinal dir that the shape's path rel names.

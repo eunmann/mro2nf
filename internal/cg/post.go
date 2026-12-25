@@ -334,26 +334,33 @@ func (w forkWriter) level(root *syntax.CallGraphStage, fixed, prefix counted, re
 // instance's, fix root's forks under prefix, or some fork's of it. Of a gated
 // root, the instance another fork's row is the outs of writes that row's
 // (siblingRow); of one no gate can disable, which mrp fails on, w fails
-// reading it.
+// reading it. Where only a gate about the forks reads w's node, the instance
+// it takes the flag of writes them.
 func (w forkWriter) fixes(root *syntax.CallGraphStage, own, prefix Fork) bool {
 	c := w.r.g.countAt(root, prefix.indexMap())
 	if !slices.Contains(c.stages, w.node) {
 		return false
 	}
 
-	named := false
+	row, flag := false, false
 
 	for _, r := range c.reads {
 		if r.ref.Id != w.node {
 			continue
 		}
 
-		if named = true; own.within(prefix, r.ref.Forks) {
+		if own.within(prefix, r.ref.Forks) {
 			return true
 		}
+
+		row, flag = row || !r.gate, flag || r.gate
 	}
 
-	return !named || len(root.Disabled()) == 0
+	if row {
+		return len(root.Disabled()) == 0
+	}
+
+	return !flag
 }
 
 // siblingRow is the stage output root's forks under outer come from where
@@ -477,8 +484,12 @@ func (w forkWriter) elements(root *syntax.CallGraphStage, fixed Fork, outerAt co
 func (w forkWriter) expand(root *syntax.CallGraphStage, outer Fork) (indexed, *splitSource, []syntax.CollectionIndex, error) {
 	if w.values {
 		c, source, err := w.source(root, outer)
-		if err != nil || source != nil {
-			return c, source, c.indices, err
+		if err != nil {
+			return indexed{}, nil, nil, w.r.unexpanded(root, outer, err)
+		}
+
+		if source != nil {
+			return c, source, c.indices, nil
 		}
 	}
 

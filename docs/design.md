@@ -56,7 +56,10 @@ only for some values ([`addVariants`](../internal/cg/variants.go)): one input
 null, one flag true, uniform nested lengths, and for each distinct set of gates,
 every input at once that leaves those gates alone. The last finds a stage that
 drops a fork root only when several flags are true, without compiling each
-combination of flags. At run time PLAN checks the real invocation fits
+combination of flags. A call that takes nothing of its fork but a flag of an
+entry collection runs once where those flags agree, so where a witness whose
+flags differ element to element forks a node on more roots, the project is
+wired by that one. At run time PLAN checks the real invocation fits
 ([`Topology.Covers`](../internal/cg/topology.go)).
 
 **Topology.** [`Graph.Topology`](../internal/cg/topology.go) reduces the call
@@ -192,9 +195,11 @@ count, and fails the run if the count differs.
 skeletons of the bundles the pipeline outs read: paths and records, no file
 bytes. It runs Martian's `Pipestance.PostProcess` over them, writes
 `pipeline_outs.json` and a manifest, and the workflow outputs copy each file
-once, from the task that wrote it. It is held (`HELD` in `stage.nf`) until
-every instance any node took has posted, whether the outs read that node or
-not, so a failed run publishes nothing, as `mrp` writes no `outs/`.
+once, from the task that wrote it. A file no task wrote it copies first, by its
+bytes, as the run may publish over it: an earlier run's output given to this one.
+It is held (`HELD` in `stage.nf`) until every instance any node took has posted,
+whether the outs read that node or not, so a failed run publishes nothing, as
+`mrp` writes no `outs/`.
 
 **Cache keys.** Every stage task keys on the run's call, its node's spec digest
 and resources, the mro2nf build, its staged inputs and value records, and the
@@ -278,9 +283,10 @@ files and records with `mrp`'s modes.
   args, chunk definitions and chunk outs name it.
 - **Linked args.** A task links its args' leaves below its args directory
   rather than copying them.
-- **Shapes.** An object store keeps no empty directory or dangling link, and a
-  link to a directory that holds it has no finite copy, so a bundle records
-  them beside the leaf and each reader restores them.
+- **Shapes.** An object store keeps no empty directory, dangling link, named
+  pipe or socket, and a link to a directory that holds it has no finite copy,
+  so a bundle records them beside the leaf and each reader restores them. No
+  task opens a pipe or a device, whose read may never end.
 - **Confinement.** A stage may name in its outputs a file it did not write and
   was not given, such as a path it read from a config file. Where every task
   sees the host's files, that file stays the path it is, as under `mrp`. One

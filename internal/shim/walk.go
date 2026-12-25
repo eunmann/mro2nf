@@ -66,7 +66,11 @@ func walkNode(src string, n treeNode, ancestors map[dirID]treeNode) error {
 	}
 
 	if !info.IsDir() {
-		return n.file(resolved, info)
+		if err := n.file(resolved, info); err != nil {
+			return fmt.Errorf("%s: %w", src, err)
+		}
+
+		return nil
 	}
 
 	release, above := enterDir(info, n, ancestors)
