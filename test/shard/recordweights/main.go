@@ -1,5 +1,5 @@
-// Command recordweights rewrites the e2e shard weights from the logs of a
-// PR Validation run, read from stdin (make shard-weights, run from the repo
+// Command recordweights rewrites the e2e shard weights of the tests a CI run
+// ran, from its logs, read from stdin (make shard-weights, run from the repo
 // root).
 package main
 
@@ -21,12 +21,17 @@ func main() {
 }
 
 func record(path string) error {
-	weights, err := shard.Record(os.Stdin)
+	ran, err := shard.Record(os.Stdin)
 	if err != nil {
 		return fmt.Errorf("record: %w", err)
 	}
 
-	data, err := json.MarshalIndent(weights, "", "  ")
+	weights, err := shard.Recorded()
+	if err != nil {
+		return fmt.Errorf("read the committed weights: %w", err)
+	}
+
+	data, err := json.MarshalIndent(shard.Merge(weights, ran), "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode: %w", err)
 	}

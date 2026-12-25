@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -78,6 +79,31 @@ func TestPlanBalances(t *testing.T) {
 
 	if got := NewPlan(map[string]int{"a": 5, "b": 3, "c": 2}, 2); got.Of("a") == got.Of("b") || got.Of("b") != got.Of("c") {
 		t.Errorf("weights 5, 3 and 2 on two shards: %v, want 5 alone", got.of)
+	}
+}
+
+// TestWithout checks a plan of a run that skips tests weighs none of them nor
+// their subtests, and leaves the given weights as they are.
+func TestWithout(t *testing.T) {
+	weights := map[string]int{"TestA": 1, "TestAB": 2, "TestB/TestA": 3, "TestA/x": 4}
+
+	got := Without(weights, regexp.MustCompile(`^TestA$|^TestC`))
+	if diff := cmp.Diff(map[string]int{"TestAB": 2, "TestB/TestA": 3}, got); diff != "" {
+		t.Errorf("weights (-want +got):\n%s", diff)
+	}
+
+	if len(weights) != 4 {
+		t.Errorf("Without changed the weights it was given to %v", weights)
+	}
+}
+
+// TestMerge checks a run's weights replace all those of the tests it ran, a
+// subtest gone since included, and keep those of the tests it left out.
+func TestMerge(t *testing.T) {
+	got := Merge(map[string]int{"TestA/x": 1, "TestA/gone": 2, "TestNightly/x": 3}, map[string]int{"TestA/x": 5, "TestNew": 6})
+
+	if diff := cmp.Diff(map[string]int{"TestA/x": 5, "TestNew": 6, "TestNightly/x": 3}, got); diff != "" {
+		t.Errorf("weights (-want +got):\n%s", diff)
 	}
 }
 

@@ -3,16 +3,86 @@
 package e2e
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 )
 
 // suiteJobs are each workflow's jobs that run the Nextflow suites, each with
 // the make target it runs.
 var suiteJobs = map[string]map[string]string{
 	gateWorkflow:    {"e2e-shard": "make test-e2e", "e2e-docker": "make test-e2e-docker"},
-	nightlyWorkflow: {"e2e": "make test-e2e", "docker": "make test-e2e-docker"},
+	nightlyWorkflow: {"e2e": "make test-e2e-full", "docker": "make test-e2e-docker"},
+}
+
+// makeSkip is the -skip pattern of the go test command make target runs.
+func makeSkip(t *testing.T, target string) *regexp.Regexp {
+	t.Helper()
+
+	cmd := exec.Command("make", "-n", target)
+	cmd.Dir = root
+
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("make -n %s: %v\n%s", target, err, out)
+	}
+
+	m := regexp.MustCompile(`(?m)^go test .* -skip '([^']+)'$`).FindSubmatch(out)
+	if m == nil {
+		t.Fatalf("make -n %s runs no go test -skip:\n%s", target, out)
+	}
+
+	return regexp.MustCompile(string(m[1]))
+}
+
+// nightlyOnlyTests are the tests of the nightly's e2e suite a PR does not run:
+// generated and corpus programs beyond the fixtures, and tests that measure
+// scaling.
+var nightlyOnlyTests = []string{
+	"TestCorpusStubDiff", "TestGenDiff", "TestGroupingScalesLinearly", "TestLaunchEdges", "TestMrpDiffBenchJobs",
+}
+
+// TestE2ETargetsPartitionTheSuite: make test-e2e, which a PR runs, holds every
+// test of make test-e2e-full, which the nightly runs, but nightlyOnlyTests.
+func TestE2ETargetsPartitionTheSuite(t *testing.T) {
+	requireTools(t, "make")
+
+	pr, full := makeSkip(t, "test-e2e"), makeSkip(t, "test-e2e-full")
+
+	files, err := filepath.Glob(filepath.Join(root, "test", "e2e", "*_test.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var nightly []string
+
+	for _, file := range files {
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for _, m := range testFunc.FindAllSubmatch(src, -1) {
+			switch name := string(m[1]); {
+			case full.MatchString(name) && !pr.MatchString(name):
+				t.Errorf("a PR runs %s and the nightly's make test-e2e-full does not", name)
+			case pr.MatchString(name) && !full.MatchString(name):
+				nightly = append(nightly, name)
+			}
+		}
+	}
+
+	slices.Sort(nightly)
+
+	if diff := cmp.Diff(nightlyOnlyTests, nightly); diff != "" {
+		t.Errorf("tests the nightly alone runs (-want +got):\n%s", diff)
+	}
 }
 
 const uploadArtifact = "actions/upload-artifact@"

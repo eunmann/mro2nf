@@ -33,6 +33,36 @@ func Recorded() (map[string]int, error) {
 	return weights, nil
 }
 
+// Without is weights less those of the tests skip, a go test -skip pattern
+// of top-level tests, leaves out: a plan balances only what the run holds.
+func Without(weights map[string]int, skip *regexp.Regexp) map[string]int {
+	out := maps.Clone(weights)
+	maps.DeleteFunc(out, func(name string, _ int) bool { return skip.MatchString(topLevel(name)) })
+
+	return out
+}
+
+// Merge is weights with those of recorded, a later run's, in place of every
+// weight of the top-level tests it ran.
+func Merge(weights, recorded map[string]int) map[string]int {
+	ran := make(map[string]bool, len(recorded))
+	for name := range recorded {
+		ran[topLevel(name)] = true
+	}
+
+	out := maps.Clone(weights)
+	maps.DeleteFunc(out, func(name string, _ int) bool { return ran[topLevel(name)] })
+	maps.Copy(out, recorded)
+
+	return out
+}
+
+func topLevel(name string) string {
+	top, _, _ := strings.Cut(name, "/")
+
+	return top
+}
+
 // Plan is one assignment of tests to total shards. Every shard computes the
 // same Plan and asks it for each test's shard by name alone, so each test,
 // weighed or not, runs on exactly one.

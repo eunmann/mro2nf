@@ -205,7 +205,7 @@ jobs:
     steps:
       - id: set
         run: |
-          shards='[0, 1, 2, 3]'
+          shards='[0, 1, 2, 3, 4]'
           total=$(echo "$shards" | jq 'length')
           echo "$shards" | jq -e 'to_entries | all(.key == .value)' >/dev/null \
             || { echo "shard list $shards is not the contiguous range 0..$((total-1))"; exit 1; }
@@ -217,16 +217,20 @@ jobs:
   # the same fixture: published tree, _outs and every stage's _args/_outs.
   #
   # Sharded across runners: every `nextflow run` is a fresh JVM, so the suite is
-  # JVM-boot-bound and core-throttled — one runner serializes ~130 runs. The
-  # E2E_SHARD_* pair partitions the runs by subtest name and recorded duration
-  # (harness shardSkip), so N runners share the load near-linearly. Full
-  # coverage is the union of shards, enforced by the `e2e` gate below. To change
-  # the shard count, edit only the e2e-config shard list — the total derives.
+  # JVM-boot-bound and core-throttled. Five shards are the fewest that keep each
+  # under 8 minutes by the recorded weights. The E2E_SHARD_* pair partitions the
+  # runs by subtest name and recorded duration (harness shardSkip), so N runners
+  # share the load near-linearly. Full coverage is the union of shards, enforced
+  # by the `e2e` gate below. To change the shard count, edit only the e2e-config
+  # shard list — the total derives.
   e2e-shard:
     name: E2E shard ${{ matrix.shard }}
     needs: e2e-config
     # Explicit: the implicit success() also checks transitive needs, so a
     # failed `changes` would skip the shards even though e2e-config ran.
+  # The generated and corpus programs and the scaling tests run nightly
+  # (make test-e2e-full).
+  #
     if: ${{ !cancelled() && needs.e2e-config.result == 'success' }}
     runs-on: ubuntu-latest
     # Setup and make test-e2e's 30-minute go-test timeout, with headroom,
