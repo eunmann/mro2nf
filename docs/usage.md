@@ -133,6 +133,8 @@ A process is named by its stage call's path below the entry pipeline, with
 - A pipeline call that would share a name with something else in the generated
   code, such as `READ`, `Count` or `ALIGN_MAIN`, has an underscore added:
   `READ_:ALIGN_MAIN`.
+- AWS Batch cuts a job's name at 128 characters, which a deep call's path can
+  pass. The trace's `native_id` is the job's id.
 
 Only the path decides a name, so no edit elsewhere in the `.mro` changes it.
 The exception is a pipeline of more than about 150 stage calls of its own (not
