@@ -114,6 +114,35 @@ func TestHostFilesStayThroughOldLinksOnly(t *testing.T) {
 	}
 }
 
+// TestHostDirChangedDeepInside: a host dir a job wrote deep inside of is
+// copied, though its own change time is old, and one no job touched stays.
+func TestHostDirChangedDeepInside(t *testing.T) {
+	e := newConfineEnv(t)
+	deep := filepath.Join(e.hostDir, "a", "b")
+	mkdirs(t, deep)
+
+	time.Sleep(20 * time.Millisecond)
+
+	start := time.Now()
+
+	conf := e.leaveHost(t, false, start)
+	conf.shared = start
+
+	if stays, err := conf.leaves(e.hostDir); err != nil || !stays {
+		t.Errorf("an old host dir stays its path: %t (%v), want true", stays, err)
+	}
+
+	time.Sleep(20 * time.Millisecond)
+	writeTestFile(t, filepath.Join(deep, "new.txt"), "new")
+
+	conf = e.leaveHost(t, false, start)
+	conf.shared = start
+
+	if stays, err := conf.leaves(e.hostDir); err != nil || stays {
+		t.Errorf("a host dir the job wrote in stays its path: %t (%v), want false", stays, err)
+	}
+}
+
 // TestHostFilesStrictStillRefused: a strict confinement refuses a host file
 // whatever the job did to it, and one of a run whose tasks share the host
 // copies a file of the run's own work dir, which another task wrote.

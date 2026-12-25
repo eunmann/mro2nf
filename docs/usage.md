@@ -767,9 +767,12 @@ nextflow run main.nf -profile docker --mro2nf_image <image> \
   a path: on `awsbatch` write `/mnt/s3/<bucket>/<key>`.
 - `-resume` keys such a file on its path. Give changed data a new path, or run
   without `-resume`.
-- A file the job itself wrote outside its work directory, such as in the
-  host's `/tmp`, is copied in on `standard` and the grid. An output that is the
-  stage's own symlink to a file outside is copied in too.
+- On `standard` and the grid, a file the stage itself wrote outside its work
+  directory, such as in the host's `/tmp`, is copied in, whichever of its
+  split, chunks and join wrote it. So is an output that is the stage's own
+  symlink to a file outside, and a directory in which anything changed since
+  the stage began, whoever changed it: do not return one that something else is
+  writing to.
 
 ### Companion files
 
