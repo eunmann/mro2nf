@@ -130,14 +130,10 @@ func TestNightlyFailureReport(t *testing.T) {
 
 var manifestFloor = regexp.MustCompile(`(?m)^manifest\.nextflowVersion = '!>=([0-9.]+)'$`)
 
-// nightlySuiteJobs are the nightly jobs that run an e2e suite on the Nextflow
-// matrix.
-var nightlySuiteJobs = []string{"e2e", "docker"}
+// nextflowFloor is the oldest Nextflow the generated nextflow.config declares.
+func nextflowFloor(t *testing.T) string {
+	t.Helper()
 
-// TestNightlyNextflowFloor requires every nightly suite matrix to run the
-// Nextflow floor the generated nextflow.config declares, and latest stable,
-// so a floor bump in the emitter moves the CI floor with it.
-func TestNightlyNextflowFloor(t *testing.T) {
 	proj := transpile(t, "file_min")
 
 	cfg, err := os.ReadFile(filepath.Join(proj, "nextflow.config"))
@@ -150,12 +146,24 @@ func TestNightlyNextflowFloor(t *testing.T) {
 		t.Fatalf("generated nextflow.config declares no manifest.nextflowVersion floor:\n%s", cfg)
 	}
 
+	return string(m[1])
+}
+
+// nightlySuiteJobs are the nightly jobs that run an e2e suite on the Nextflow
+// matrix.
+var nightlySuiteJobs = []string{"e2e", "docker"}
+
+// TestNightlyNextflowFloor requires every nightly suite matrix to run the
+// Nextflow floor the generated nextflow.config declares, and latest stable,
+// so a floor bump in the emitter moves the CI floor with it.
+func TestNightlyNextflowFloor(t *testing.T) {
+	floor := nextflowFloor(t)
 	jobs := readWorkflow(t, nightlyWorkflow).get("jobs")
 
 	for _, id := range nightlySuiteJobs {
 		got := jobs.get(id).get("strategy").get("matrix").get("nextflow").list()
 
-		for _, want := range []string{string(m[1]), "latest-stable"} {
+		for _, want := range []string{floor, "latest-stable"} {
 			if !slices.Contains(got, want) {
 				t.Errorf("%s %s matrix nextflow %q lacks %q", nightlyWorkflow, id, got, want)
 			}

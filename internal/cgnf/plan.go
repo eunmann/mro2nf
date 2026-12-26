@@ -99,7 +99,9 @@ func (p *project) publications() map[int][]string {
 // are published below Nextflow's outputDir: each entry from where the task
 // that wrote it keeps it to its path in the tree, so no other task moves a
 // stage's file's bytes (#610), as copies, so an object-store or HealthOmics
-// output dir holds the files themselves. A -preview run publishes nothing:
+// output dir holds the files themselves. The outs JSON names its path, as
+// Nextflow 26.04 makes an output with none a dir <outputDir>/., a key some
+// object stores refuse. A -preview run publishes nothing:
 // it runs no task, and Nextflow 26.04 to 26.10 then waits forever on an
 // enabled output's channel.
 const publication = `    publish:
@@ -111,6 +113,7 @@ output {
     pipeline_outs {
         enabled !workflow.preview
         mode 'copy'
+        path { f -> f >> 'pipeline_outs.json' }
     }
     results {
         enabled !workflow.preview

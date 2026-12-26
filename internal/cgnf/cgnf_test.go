@@ -456,20 +456,22 @@ func TestEmitLocatesOutsInputs(t *testing.T) {
 // Nextflow's outputDir, which only the healthomics profile sets, to the
 // HealthOmics pubdir; no param names it. A -preview run, which runs no
 // task, publishes nothing, as an enabled output would hang it
-// (TestLaunchEdges).
+// (TestLaunchEdges). A run that does not publish an output fails
+// (TestUnpublishedRunFails).
 func TestEmitPublishesThroughWorkflowOutputs(t *testing.T) {
 	tree := readTree(t, emitFixture(t, "dir_out"))
 
 	checkContains(t, tree, "main.nf",
 		"workflow {\n    main:\n    if (",
+		"\n    failUnpublished()\n",
 		"\n    publish:\n    pipeline_outs = OUTS.out.json\n    results = OUTS.out.manifest.flatMap { m -> published(m) }\n}\n",
-		"\noutput {\n    pipeline_outs {\n        enabled !workflow.preview\n        mode 'copy'\n    }\n"+
+		"\noutput {\n    pipeline_outs {\n        enabled !workflow.preview\n        mode 'copy'\n        path { f -> f >> 'pipeline_outs.json' }\n    }\n"+
 			"    results {\n        enabled !workflow.preview\n        mode 'copy'\n        path { e -> e[0] >> e[1] }\n    }\n}\n",
 	)
 	checkContains(t, tree, "stage.nf",
 		"    path 'pipeline_outs.json', emit: json\n    path 'publish', emit: manifest\n",
-		"new groovy.json.JsonSlurper().parseText(p.resolve('publish.json').text).collect { e -> [publishedSource(p, e), e.path] }",
-		"    if (!e.local) {\n        return pathOf(e.source)\n    }\n    def src = p.resolve(e.source)\n    if (e.dir) {\n        src.mkdirs()\n    }\n    return src\n",
+		"new groovy.json.JsonSlurper().parseText(p.resolve('publish.json').text).withIndex().collect { e, i -> [publishedSource(p, e, p.parent.resolve(\"links/${i}\")), e.path] }",
+		"    if (!e.local) {\n        return publishable(pathOf(e.source), link)\n    }\n    def src = p.resolve(e.source)\n    if (e.dir) {\n        src.mkdirs()\n    }\n    return src\n",
 	)
 	checkContains(t, tree, "conf/healthomics.config", "\noutputDir = '/mnt/workflow/pubdir'\n")
 

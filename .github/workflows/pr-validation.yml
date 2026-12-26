@@ -283,6 +283,18 @@ jobs:
           path: ~/.nextflow
           key: nextflow-${{ runner.os }}-${{ steps.nxf.outputs.ver }}
       - run: make test-e2e
+      # Nextflow before 26.10 publishes in its own way, which the generated
+      # project works around, so a PR runs the tests of that on the floor too;
+      # the nightly runs the whole suite on it. The harness runs Nextflow
+      # offline, so `nextflow -version` downloads the release first.
+      - name: Publish on the oldest Nextflow supported
+        if: ${{ matrix.shard == 0 }}
+        env:
+          NXF_VER: "26.04.0"
+          E2E_SHARD_TOTAL: "1" # one shard runs both tests, whichever theirs are
+        run: |
+          nextflow -version
+          go test -tags e2e -count=1 -v -run '^TestBlankNamesPublish$|^TestUnpublishedRunFails$' ./test/e2e/
       # A failed test keeps its run.log, .nextflow.log, traces and the failed
       # tasks' .command.* logs in artifacts/e2e/ (test/e2e/runlogs_test.go).
       - if: ${{ failure() }}

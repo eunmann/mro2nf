@@ -552,16 +552,18 @@ def refBundles(List items) {
 // stage task wrote, as Nextflow publishes no other file. A stage chooses
 // its files' names, so the driver globs none.
 def published(Path p) {
-    return new groovy.json.JsonSlurper().parseText(p.resolve('publish.json').text).collect { e -> [publishedSource(p, e), e.path] }
+    return new groovy.json.JsonSlurper().parseText(p.resolve('publish.json').text).withIndex().collect { e, i -> [publishedSource(p, e, p.parent.resolve("links/${i}")), e.path] }
 }
 
-// publishedSource is the source of the manifest entry e. An empty dir
+// publishedSource is the source of the manifest entry e, whose link, if it
+// needs one (publishable), lies at link: in OUTS's task dir, which the driver
+// made, not below p, which a container's user may own. An empty dir
 // (e.dir) OUTS made below p the driver makes again, as an upload to an
 // object store creates no object for an empty dir, and nf-amazon makes a
 // dir as an empty `<key>/` object.
-def publishedSource(Path p, Map e) {
+def publishedSource(Path p, Map e, Path link) {
     if (!e.local) {
-        return pathOf(e.source)
+        return publishable(pathOf(e.source), link)
     }
     def src = p.resolve(e.source)
     if (e.dir) {
@@ -570,15 +572,71 @@ def publishedSource(Path p, Map e) {
     return src
 }
 
+// endsBlank is whether Nextflow refuses to read a path from the text at
+// (FileHelper.asPath), as it ends in a blank by Java's regular expressions:
+// a space, a tab, a line break, a form feed or a vertical tab, or one of
+// those before a Unicode line end.
+def endsBlank(String at) {
+    return at.find('\\s$') != null
+}
+
+// publishable is src, a file or dir a task wrote, by a path the run's
+// Nextflow publishes from. Before 26.10 the publisher reads each source's
+// path back from its text (PublishDir.dedupPaths), which fails on one that
+// ends in a blank (endsBlank), and publishes nothing after it. So such a dir
+// goes by its own entry `.`, and such a file by a link to it at link, whose
+// target is what a copy copies. An object store holds no link: there src goes
+// as it is, and the run fails, naming it (failUnpublished).
+def publishable(Path src, Path link) {
+    if (!endsBlank(src.toString()) || !nextflow.version.matches('<26.10.0') || src.fileSystem != java.nio.file.FileSystems.default) {
+        return src
+    }
+    if (src.isDirectory()) {
+        return src.resolve('.')
+    }
+    if (!java.nio.file.Files.isSymbolicLink(link)) {
+        link.parent.mkdirs()
+        java.nio.file.Files.createSymbolicLink(link, src)
+    }
+    return link
+}
+
 // pathOf is the path at names, a glob's characters its own. file() refuses
-// one that ends in a blank, as a stage's file name may, so each such name is
-// resolved from its dir.
+// one that ends in a blank (endsBlank), as a stage's file name may, so each
+// such name is resolved from its dir.
 def pathOf(String at) {
-    if (at == at.trim()) {
+    if (!endsBlank(at)) {
         return file(at, glob: false)
     }
     def cut = at.lastIndexOf('/')
     return pathOf(at.substring(0, cut)).resolve(at.substring(cut + 1))
+}
+
+// failUnpublished fails a run that Nextflow before 26.10 ends with exit 0
+// though it did not publish an output. There an exception while publishing
+// ends the output it is in (PublishOp.safeExecute), and is raised again only
+// where the run's completion prints the outputs (OutputDsl.apply), whose
+// caller logs it and goes on (WorkflowMetadata.invokeOnComplete). This reads
+// the outputs as that does, and aborts the run on what they raise, before
+// every other completion handler, so each sees a failed run. From 26.10
+// publishing aborts the run itself.
+def failUnpublished() {
+    if (!nextflow.version.matches('<26.10.0')) {
+        return
+    }
+    def session = nextflow.Global.session
+    def metadata = session.workflowMetadata
+    metadata.onCompleteActions.add(0) {
+        if (!session.isSuccess()) {
+            return
+        }
+        try {
+            metadata.onCompleteActions.collect { a -> a.owner }.find { o -> o instanceof nextflow.script.OutputDsl }.getOutput()
+        } catch (Throwable e) {
+            log.error("the run did not publish all of its outputs: ${e.message}", e)
+            session.abort(e)
+        }
+    }
 }
 
 // OUTS resolves the pipeline outs from the stage outs and the entry files

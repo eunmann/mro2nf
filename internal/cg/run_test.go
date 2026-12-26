@@ -745,7 +745,7 @@ func TestWriteOutsPublishesEmptyForkDirs(t *testing.T) {
 			tree := map[string]string{}
 
 			for i, k := range keys {
-				manifest = append(manifest, published{Path: k, Source: fmt.Sprintf("external/%d/%s", i+1, k), Local: true, Dir: true})
+				manifest = append(manifest, published{Path: k, Source: fmt.Sprintf("external/%d", i+1), Local: true, Dir: true})
 				tree[k+"/"] = ""
 			}
 
