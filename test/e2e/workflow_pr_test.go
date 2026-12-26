@@ -85,6 +85,31 @@ func TestE2ETargetsPartitionTheSuite(t *testing.T) {
 	}
 }
 
+// TestPRPublishesOnTheFloor: a PR runs the tests of what Nextflow before 26.10
+// publishes otherwise on the floor the generated nextflow.config declares,
+// once, in the suite's job after the suite, and unsharded, so neither test
+// skips itself there.
+func TestPRPublishesOnTheFloor(t *testing.T) {
+	steps := readWorkflow(t, gateWorkflow).get("jobs").get("e2e-shard").get("steps").items
+	suite := slices.IndexFunc(steps, func(s *yamlNode) bool { return scalarOf(s.get("run")) == "make test-e2e" })
+	at := slices.IndexFunc(steps, func(s *yamlNode) bool { return s.get("env").get("NXF_VER") != nil })
+
+	if suite < 0 || at < suite {
+		t.Fatalf("%s e2e-shard: make test-e2e at step %d and one setting NXF_VER at %d; want that after the suite", gateWorkflow, suite, at)
+	}
+
+	step := steps[at]
+	got := []string{scalarOf(step.get("if")), scalarOf(step.get("env").get("NXF_VER")), scalarOf(step.get("env").get("E2E_SHARD_TOTAL"))}
+
+	if d := cmp.Diff([]string{"${{ matrix.shard == 0 }}", nextflowFloor(t), "1"}, got); d != "" {
+		t.Errorf("the floor step's if, NXF_VER and E2E_SHARD_TOTAL (-want +got):\n%s", d)
+	}
+
+	if run := scalarOf(step.get("run")); !strings.Contains(run, "nextflow -version\n") || !strings.Contains(run, " -run '^TestBlankNamesPublish$|^TestUnpublishedRunFails$' ") {
+		t.Errorf("the floor step runs %q, want it to download Nextflow and run TestBlankNamesPublish and TestUnpublishedRunFails", run)
+	}
+}
+
 const uploadArtifact = "actions/upload-artifact@"
 
 // TestSuitesUploadRunLogsOnFailure requires each suite job to upload, after
