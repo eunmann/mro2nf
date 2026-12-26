@@ -581,6 +581,33 @@ def pathOf(String at) {
     return pathOf(at.substring(0, cut)).resolve(at.substring(cut + 1))
 }
 
+// failUnpublished fails a run that Nextflow before 26.10 ends with exit 0
+// though it did not publish an output. There an exception while publishing
+// ends the output it is in (PublishOp.safeExecute), and is raised again only
+// where the run's completion prints the outputs (OutputDsl.apply), whose
+// caller logs it and goes on (WorkflowMetadata.invokeOnComplete). This reads
+// the outputs as that does, and aborts the run on what they raise, before
+// every other completion handler, so each sees a failed run. From 26.10
+// publishing aborts the run itself.
+def failUnpublished() {
+    if (!nextflow.version.matches('<26.10.0')) {
+        return
+    }
+    def session = nextflow.Global.session
+    def metadata = session.workflowMetadata
+    metadata.onCompleteActions.add(0) {
+        if (!session.isSuccess()) {
+            return
+        }
+        try {
+            metadata.onCompleteActions.collect { a -> a.owner }.find { o -> o instanceof nextflow.script.OutputDsl }.getOutput()
+        } catch (Throwable e) {
+            log.error("the run did not publish all of its outputs: ${e.message}", e)
+            session.abort(e)
+        }
+    }
+}
+
 // OUTS resolves the pipeline outs from the stage outs and the entry files
 // they read and lays out what the run publishes with mrp's own
 // post-processing, from the skeletons of the outs, none of the bytes of

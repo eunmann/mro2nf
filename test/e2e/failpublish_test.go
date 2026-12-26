@@ -80,6 +80,56 @@ func TestFailedRunPublishesNothing(t *testing.T) {
 	}
 }
 
+// TestUnpublishedRunFails: a run that does not publish an output fails and
+// says why, and a launch's own completion handler sees it failed, whether the
+// output dir cannot be made or Nextflow refuses the index a launch asks for,
+// an exception that before 26.10 it only logs, and exits 0.
+func TestUnpublishedRunFails(t *testing.T) {
+	t.Parallel()
+
+	requireTools(t, "nextflow", "java")
+	shardSkip(t)
+
+	// The dir would lie below a file, which fails for root too.
+	below := filepath.Join(writeTestFile(t, filepath.Join(t.TempDir(), "file"), ""), "results")
+
+	for _, tc := range []struct {
+		name, config, log string
+		args              []string
+	}{
+		{name: "output_dir", args: []string{"-output-dir", below}, log: below},
+		{name: "index", config: "workflow.output.index.path = 'index.txt'\n", log: "Invalid extension 'txt' for index file"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			proj := transpile(t, "cli_typed")
+			config := writeTestFile(t, filepath.Join(proj, "launch.config"), tc.config+"workflow.onComplete = { println \"completed: ${workflow.success}\" }\n")
+
+			if err := runNextflowAllowingFailedAttempts(t, proj, append(tc.args, "-c", config, "-with-trace", "trace.txt")...); err == nil {
+				t.Error("the run that did not publish its outputs exited 0")
+			}
+
+			log, err := os.ReadFile(filepath.Join(proj, "run.log"))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			for _, want := range []string{tc.log, "completed: false"} {
+				if !strings.Contains(string(log), want) {
+					t.Errorf("the run's log lacks %q:\n%s", want, tail(log, 40))
+				}
+			}
+
+			for _, r := range readTrace(t, filepath.Join(proj, "trace.txt")) {
+				if r.Status != "COMPLETED" {
+					t.Errorf("%s %s, want every task completed", r.Name, r.Status)
+				}
+			}
+		})
+	}
+}
+
 // failThenRepairMrp runs the fixture under mrp in tmp, which must fail and
 // write no outs/, and restarts its pipestance with QC repaired.
 func failThenRepairMrp(t *testing.T, bin, tmp string) {
