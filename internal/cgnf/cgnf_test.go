@@ -470,8 +470,8 @@ func TestEmitPublishesThroughWorkflowOutputs(t *testing.T) {
 	)
 	checkContains(t, tree, "stage.nf",
 		"    path 'pipeline_outs.json', emit: json\n    path 'publish', emit: manifest\n",
-		"new groovy.json.JsonSlurper().parseText(p.resolve('publish.json').text).collect { e -> [publishedSource(p, e), e.path] }",
-		"    if (!e.local) {\n        return pathOf(e.source)\n    }\n    def src = p.resolve(e.source)\n    if (e.dir) {\n        src.mkdirs()\n    }\n    return src\n",
+		"new groovy.json.JsonSlurper().parseText(p.resolve('publish.json').text).withIndex().collect { e, i -> [publishedSource(p, e, p.parent.resolve(\"links/${i}\")), e.path] }",
+		"    if (!e.local) {\n        return publishable(pathOf(e.source), link)\n    }\n    def src = p.resolve(e.source)\n    if (e.dir) {\n        src.mkdirs()\n    }\n    return src\n",
 	)
 	checkContains(t, tree, "conf/healthomics.config", "\noutputDir = '/mnt/workflow/pubdir'\n")
 

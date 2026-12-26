@@ -206,6 +206,10 @@ name, or of a directory's it is in, once every stage has finished.
 `-output-dir <dir>`, or `outputDir = '<dir>'` in a `-c` config, publishes
 elsewhere, an `s3://` prefix included.
 
+With a work directory on an object store, use Nextflow 26.10 or later to publish
+a stage's file or directory whose name ends in a space, a tab or a line break:
+an older one fails the run, naming it.
+
 ### Resume
 
 `nextflow run main.nf -params-file inputs.json -resume` reuses every task

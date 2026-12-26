@@ -883,8 +883,8 @@ func TestWriteOutsPublishesEmptyDirs(t *testing.T) {
 
 			leaf := "s3://bucket" + work + "/outs/d/f/L0000/d"
 			manifest := []published{
-				{Path: "d/deep/er", Source: "external/2/er", Local: true, Dir: true},
-				{Path: "d/empty", Source: "external/3/empty", Local: true, Dir: true},
+				{Path: "d/deep/er", Source: "external/2", Local: true, Dir: true},
+				{Path: "d/empty", Source: "external/3", Local: true, Dir: true},
 				{Path: "d/sub", Source: leaf + "/sub"},
 				{Path: "d/y.txt", Source: leaf + "/y.txt"},
 			}

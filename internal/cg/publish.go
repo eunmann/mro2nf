@@ -849,10 +849,10 @@ func holdsEmptyDir(dir string) (bool, error) {
 }
 
 // emptyDirAt is the entry of the empty dir at rel in the tree: an empty
-// dir below dir, external/<n>/, which the run publishes as the empty dir.
+// dir below dir, external/<n>, which the run publishes as the empty dir.
 func (p *pipestance) emptyDirAt(rel, dir string) (published, error) {
 	p.n++
-	local := path.Join(externalDir, strconv.Itoa(p.n), path.Base(rel))
+	local := path.Join(externalDir, strconv.Itoa(p.n))
 
 	if err := os.MkdirAll(filepath.Join(dir, filepath.FromSlash(local)), fileio.DirPerm); err != nil {
 		return published{}, fmt.Errorf("publish outs/%s: %w", rel, err)
@@ -863,15 +863,16 @@ func (p *pipestance) emptyDirAt(rel, dir string) (published, error) {
 
 // publishedAt is the entry at rel in the tree published from src: a file
 // a stage task wrote from where its task keeps it, and any other from its
-// copy below dir, external/<n>/ (standIn), as Nextflow publishes only a file
-// a task wrote.
+// copy below dir, external/<n> (standIn), as Nextflow publishes only a file
+// a task wrote. A copy's own name is no part of the tree, whose names Nextflow
+// before 26.10 may fail to publish from (stage.nf publishable).
 func (p *pipestance) publishedAt(rel string, src placedSource, dir string) (published, error) {
 	if src.external == "" {
 		return published{Path: rel, Source: src.task}, nil
 	}
 
 	p.n++
-	local := path.Join(externalDir, strconv.Itoa(p.n), path.Base(rel))
+	local := path.Join(externalDir, strconv.Itoa(p.n))
 	at := filepath.Join(dir, filepath.FromSlash(local))
 
 	if err := os.MkdirAll(filepath.Dir(at), fileio.DirPerm); err != nil {
