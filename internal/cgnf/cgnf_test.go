@@ -465,7 +465,7 @@ func TestEmitPublishesThroughWorkflowOutputs(t *testing.T) {
 		"workflow {\n    main:\n    if (",
 		"\n    failUnpublished()\n",
 		"\n    publish:\n    pipeline_outs = OUTS.out.json\n    results = OUTS.out.manifest.flatMap { m -> published(m) }\n}\n",
-		"\noutput {\n    pipeline_outs {\n        enabled !workflow.preview\n        mode 'copy'\n    }\n"+
+		"\noutput {\n    pipeline_outs {\n        enabled !workflow.preview\n        mode 'copy'\n        path { f -> f >> 'pipeline_outs.json' }\n    }\n"+
 			"    results {\n        enabled !workflow.preview\n        mode 'copy'\n        path { e -> e[0] >> e[1] }\n    }\n}\n",
 	)
 	checkContains(t, tree, "stage.nf",
